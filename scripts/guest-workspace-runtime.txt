@@ -41,9 +41,11 @@ document.addEventListener('DOMContentLoaded',()=>{
  main.append(view);$('guest-tx-date').value=day();
  $('guest-transaction-form').addEventListener('submit',e=>{
   e.preventDefault();const amount=num($('guest-tx-amount').value),name=$('guest-tx-name').value.trim(),when=$('guest-tx-date').value,type=$('guest-tx-type').value;
-  if(!name||amount<=0||!when){toast('Enter a description, positive amount, and date.',true);return}
+  if(!name||!Number.isFinite(amount)||amount<=0||!when||!['expense','income'].includes(type)){toast('Enter a description, positive amount, and date.',true);return}
   if(when>day()){toast('Use the calendar or paycheck tools for future income and bills.',true);return}
-  state.manualTransactions??=[];state.manualTransactions.push({id:uid(),name,amount,date:when,type});state.balance+=type==='expense'?-amount:amount;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
+  const cents=Math.round(amount*100), balanceCents=Math.round(state.balance*100);
+  if(!Number.isSafeInteger(cents)||cents<=0||!Number.isSafeInteger(balanceCents+(type==='expense'?-cents:cents))){toast('Enter a valid currency amount.',true);return}
+  state.manualTransactions??=[];state.manualTransactions.push({id:uid(),name,amount:cents/100,date:when,type});state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
  });
  const originalSwitch=switchPage;switchPage=function(page){originalSwitch(page);if(page==='guest-activity'){$('header-page-title').textContent='Manual Transactions & Activity';renderGuestActivity()}};
  // Optional costs and pending deductions can be edited in the guest's own settings.
@@ -53,6 +55,6 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('btn-settings').addEventListener('click',()=>{$('guest-essentials').value=state.essentialSpending;$('guest-pending').value=state.pendingTransactions;});
  $('fp-welcome').hidden=true;
  const notice=document.createElement('p');notice.className='text-xs text-slate-500 dark:text-slate-300';notice.textContent='Guest tools run locally. Bank linking, cloud sync, and sign-in settings are available in the signed-in app.';settings.append(notice);
- loadGuestBudget();reorder();render();renderGuestActivity();save();
+ loadGuestBudget();reorder();render();renderGuestActivity();
 });
 
