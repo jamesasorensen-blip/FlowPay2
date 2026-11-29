@@ -44,12 +44,30 @@ function guestCorrectTransaction(id,replacement){
  state=next;
  return next.balance;
 }
+function guestManageTransaction(tx){
+ const action=window.prompt('Transaction: '+tx.name+'\nType EDIT to correct it or DELETE to remove it.','EDIT');
+ if(action===null)return;
+ try{
+  if(action.trim().toUpperCase()==='DELETE'){
+   if(!window.confirm('Delete this transaction? '+(tx.affectsBalance===true?'Its effect on your balance will be reversed.':'Your confirmed balance will remain unchanged.')))return;
+   guestCorrectTransaction(tx.id,null);
+  }else if(action.trim().toUpperCase()==='EDIT'){
+   const name=window.prompt('Description',tx.name);if(name===null)return;
+   const amount=window.prompt('Amount',String(tx.amount));if(amount===null)return;
+   const date=window.prompt('Date (YYYY-MM-DD)',tx.date);if(date===null)return;
+   const type=window.prompt('Type: expense or income',tx.type);if(type===null)return;
+   if(!name.trim()||name.trim().length>120||!/^\d+(\.\d{1,2})?$/.test(amount.trim())||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw Error('Invalid transaction details');
+   guestCorrectTransaction(tx.id,{name:name.trim(),amount:Number(amount),date,type:type.trim().toLowerCase()});
+  }else{return;}
+  render();renderGuestActivity();toast('Transaction updated in this browser.');
+ }catch{toast('Transaction could not be updated. Check the details or reload before retrying.',true);}
+}
 function renderGuestActivity(){
  const list=$('guest-manual-list');if(!list)return;list.replaceChildren();
  for(const tx of [...(state.manualTransactions||[])].reverse()){
   const row=document.createElement('div');row.className='flex justify-between gap-3 p-3 border-b border-slate-200 dark:border-slate-700';
   const label=document.createElement('div');label.textContent=tx.name+' · '+tx.date;
-  const amount=document.createElement('strong');amount.textContent=(tx.type==='expense'?'-':'+')+money(tx.amount);row.append(label,amount);list.append(row);
+  const amount=document.createElement('strong');amount.textContent=(tx.type==='expense'?'-':'+')+money(tx.amount);row.append(label,amount);row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label','Edit or delete '+tx.name);row.title='Edit or delete transaction';row.addEventListener('click',()=>guestManageTransaction(tx));row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();guestManageTransaction(tx);}});list.append(row);
  }
  if(!list.childElementCount)list.textContent='No manual transactions yet. Add an expense or deposit below.';
  const recent=$('guest-recent-activity');recent.replaceChildren();
