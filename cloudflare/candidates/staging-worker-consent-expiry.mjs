@@ -337,6 +337,12 @@ export async function recordWebhookReceipt(env, event, verificationToken) {
        SELECT ?, 1 WHERE changes() = 1
        ON CONFLICT(connection_id) DO UPDATE SET generation = generation + 1`
     ).bind(connection.id));
+    if (event.webhook_type === "ITEM" && event.webhook_code === "PENDING_DISCONNECT") {
+      statements.push(env.DB.prepare(
+        `UPDATE bank_connections SET pending_disconnect_receipt = ?
+         WHERE id = ? AND user_id = ? AND changes() = 1`
+      ).bind(receiptId, connection.id, connection.user_id));
+    }
   } else if (event.webhook_type === "ITEM" && event.webhook_code === "ERROR" &&
              event.error?.error_code === "ITEM_LOGIN_REQUIRED") {
     statements.push(env.DB.prepare(
@@ -1258,7 +1264,14 @@ export default {
           env.DB.prepare(
             `INSERT INTO security_audit_log (id, user_id, action, resource_type, resource_id)
              SELECT ?, ?, 'bank_reconnected', 'bank_connection', ? WHERE changes() = 1`
-          ).bind(crypto.randomUUID(), user.id, connection.id)
+          ).bind(crypto.randomUUID(), user.id, connection.id),
+          env.DB.prepare(
+            `UPDATE bank_connections SET pending_disconnect_receipt = NULL
+             WHERE id = ? AND user_id = ? AND pending_disconnect_receipt = ?
+               AND EXISTS (SELECT 1 FROM user_consents u WHERE u.user_id = ?
+                 AND u.consent_type = 'bank_connection' AND u.withdrawn_at IS NULL
+                 AND (u.connection_id IS NULL OR u.connection_id = bank_connections.id))`
+          ).bind(connection.id, user.id, connection.pending_disconnect_receipt ?? null, user.id)
         ]);
         if (!(await getConnection(env, user.id, connection.id))) return send({error: "Connection not found"}, 404);
         if (!(await hasBankConsent(env, user.id, connection.id))) {
@@ -1362,6 +1375,10 @@ export default {
       if (url.pathname === "/diagnostics/fire-webhook" && request.method === "POST") {
         if (!allowed) return send({ error: "Origin not allowed" }, 403);
         const body = await readJson(request);
+        const webhookCode = body?.webhook_code ?? "SYNC_UPDATES_AVAILABLE";
+        if (!["SYNC_UPDATES_AVAILABLE", "PENDING_DISCONNECT"].includes(webhookCode)) {
+          return send({error: "Unsupported Sandbox webhook"}, 400);
+        }
         if (typeof body?.connection_id !== "string" ||
             !/^[0-9a-f-]{36}$/i.test(body.connection_id)) {
           return send({ error: "Invalid connection_id" }, 400);
@@ -1382,8 +1399,8 @@ export default {
         }
         await plaid(env, "/sandbox/item/fire_webhook", {
           access_token: accessToken,
-          webhook_type: "TRANSACTIONS",
-          webhook_code: "SYNC_UPDATES_AVAILABLE"
+          webhook_type: webhookCode === "PENDING_DISCONNECT" ? "ITEM" : "TRANSACTIONS",
+          webhook_code: webhookCode
         });
         return send({ success: true, accepted_by_plaid: true, delivery_verified: false });
       }
@@ -1436,11 +1453,13 @@ export default {
         const consentStatus = await hasBankConsent(env, user.id, connection.id)
           ? itemConsentStatus(await readConnectionItem(env, connection, await decryptToken(connection, env)))
           : null;
+        const pendingDisconnect = consentStatus !== null && !!connection.pending_disconnect_receipt;
         return send({
           pending: !!job && job.generation > job.processed_generation,
           requires_reconnect: job?.last_error_code === "ITEM_LOGIN_REQUIRED" ||
-            consentStatus === "expired" || consentStatus === "expiring",
+            consentStatus === "expired" || consentStatus === "expiring" || pendingDisconnect,
           consent_status: consentStatus,
+          pending_disconnect: pendingDisconnect,
           sync_blocked: job?.last_error_code === "ITEM_LOGIN_REQUIRED" || consentStatus === "expired",
           running: !!job && job.lease_until > Math.floor(Date.now() / 1000),
           attempts: job?.attempts || 0,

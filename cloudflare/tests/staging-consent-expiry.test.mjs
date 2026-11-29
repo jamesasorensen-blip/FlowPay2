@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { itemConsentStatus, recordWebhookReceipt } from "../candidates/staging-worker-consent-expiry.mjs";
@@ -30,6 +31,7 @@ test("verified expiry notices enqueue only the eligible owner's Item and dedupli
       INSERT INTO bank_connections VALUES ('owned', 'tester', 'item-owned'), ('foreign', 'another', 'item-foreign');
       INSERT INTO user_consents VALUES ('consent', 'tester', 'bank_connection', NULL, 'owned', CURRENT_TIMESTAMP);
     `);
+    sql.exec(readFileSync(new URL("../staging-migrations/001-pending-disconnect.sql", import.meta.url), "utf8"));
     const db = {
       prepare(query) {
         const statement = sql.prepare(query);
@@ -46,12 +48,20 @@ test("verified expiry notices enqueue only the eligible owner's Item and dedupli
     const env = {DB: db, STAGING_TEST_USER_ID: "tester"};
     const notice = {webhook_type: "ITEM", webhook_code: "PENDING_DISCONNECT", item_id: "item-owned"};
     await recordWebhookReceipt(env, notice, "fixture-delivery");
+    const readMarker = id => sql.prepare("SELECT pending_disconnect_receipt AS marker FROM bank_connections WHERE id=?").get(id).marker;
+    const marker = readMarker("owned");
+    assert.match(marker, /^[a-f0-9]{64}$/);
     await recordWebhookReceipt(env, notice, "fixture-delivery");
     await recordWebhookReceipt(env, {...notice, item_id: "item-foreign"}, "foreign-delivery");
     sql.exec("UPDATE user_consents SET withdrawn_at = CURRENT_TIMESTAMP");
     await recordWebhookReceipt(env, notice, "withdrawn-delivery");
     assert.equal(sql.prepare("SELECT count(*) AS count FROM plaid_sync_jobs").get().count, 1);
     assert.equal(sql.prepare("SELECT generation FROM plaid_sync_jobs WHERE connection_id='owned'").get().generation, 1);
+    assert.equal(readMarker("owned"), marker);
+    assert.equal(readMarker("foreign"), null);
+    sql.exec("UPDATE bank_connections SET pending_disconnect_receipt = NULL WHERE id='owned'; UPDATE user_consents SET withdrawn_at=NULL");
+    await recordWebhookReceipt(env, notice, "fixture-delivery");
+    assert.equal(readMarker("owned"), null);
   } finally {
     sql.close();
   }

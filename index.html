@@ -2044,6 +2044,7 @@ window.addEventListener('DOMContentLoaded',init);
         reconnect.hidden = !job.requires_reconnect;
         jobStatus.textContent = job.consent_status === 'expired' ? 'Bank consent expired. Reconnect this bank to resume sync.'
           : job.requires_reconnect && (job.sync_blocked ?? true) ? 'Bank sign-in required. Reconnect this bank to resume sync.'
+          : job.pending_disconnect ? 'Bank access is ending soon. Reconnect this bank to keep syncing.'
           : job.consent_status === 'expiring' ? 'Bank consent expires soon. Reconnect this bank to renew it.'
           : job.running ? 'Sync in progress.'
           : job.pending ? 'Sync pending. The automatic retry will run when due.'
