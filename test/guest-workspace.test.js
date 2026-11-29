@@ -59,3 +59,19 @@ test('invalid saved budget is never replaced by sample data',()=>{
  assert.throws(()=>vm.runInContext("guestStorage.setItem('budget',JSON.stringify({balance:2840}))",context));
  assert.equal(records.get(key),'{broken');
 });
+
+test('manual transaction corrections apply only the difference and persist before updating state',()=>{
+ const runtime=fs.readFileSync('scripts/guest-workspace-runtime.txt','utf8');
+ const code=runtime.slice(runtime.indexOf('function guestCorrectTransaction('),runtime.indexOf('function renderGuestActivity()'));
+ let fail=false, saved;
+ const context=vm.createContext({state:{balance:1000,manualTransactions:[{id:'a',name:'Groceries',amount:50,type:'expense',date:'2026-11-01'}]},structuredClone,day:()=> '2026-11-29',guestStorage:{setItem:(k,v)=>{if(fail)throw Error('storage failed');saved=JSON.parse(v)}}});
+ vm.runInContext(code,context);
+ assert.equal(vm.runInContext("guestCorrectTransaction('a',{amount:30})",context),1020);
+ assert.equal(saved.manualTransactions[0].amount,30);
+ fail=true;
+ assert.throws(()=>vm.runInContext("guestCorrectTransaction('a',null)",context),/storage failed/);
+ assert.equal(vm.runInContext('state.balance',context),1020);
+ fail=false;
+ assert.equal(vm.runInContext("guestCorrectTransaction('a',null)",context),1050);
+ assert.equal(saved.manualTransactions.length,0);
+});
