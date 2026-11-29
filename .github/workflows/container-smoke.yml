@@ -1,0 +1,36 @@
+name: Frontend container smoke
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - server.js
+      - index.html
+      - manifest.json
+      - icon-*.png
+      - cloudflare/flowpay-mfa*.mjs
+      - scripts/check-container-assets.mjs
+      - .github/workflows/container-smoke.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: docker build -t flowpay-smoke .
+      - name: Verify packaged frontend
+        shell: bash
+        run: |
+          docker run -d --name flowpay-smoke -e PORT=10000 -p 127.0.0.1:10000:10000 flowpay-smoke
+          trap 'docker logs flowpay-smoke; docker rm -f flowpay-smoke' EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:10000/ > /dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/check-container-assets.mjs http://127.0.0.1:10000
