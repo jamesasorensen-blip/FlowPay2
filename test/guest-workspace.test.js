@@ -87,3 +87,13 @@ test('reconciled and legacy transactions do not change confirmed balance',()=>{
  assert.equal(vm.runInContext("guestCorrectTransaction('reconciled',null)",context),800);
  assert.equal(vm.runInContext("guestCorrectTransaction('new',null)",context),825);
 });
+
+test('monthly recurring bills retain original due day across short months and leap years',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ for(const [year,feb] of [[2027,'28'],[2028,'29']]){
+  const dates=vm.runInContext(`JSON.stringify(occurrences({id:'rent',frequency:'monthly',dueDate:'${year}-01-31'},'${year}-01-01','${year}-04-30').map(o=>o.date))`,context);
+  assert.deepEqual(JSON.parse(dates),[`${year}-01-31`,`${year}-02-${feb}`,`${year}-03-31`,`${year}-04-30`]);
+ }
+});
