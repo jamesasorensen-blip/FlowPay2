@@ -1118,6 +1118,75 @@ window.addEventListener('DOMContentLoaded',init);
     const msg = document.createElement('p'); msg.id = 'supabase-auth-message';
     msg.setAttribute('role', 'status'); msg.className = 'text-xs text-indigo-300';
     google.after(msg);
+    const recoveryDialog = document.createElement('dialog');
+    recoveryDialog.setAttribute('aria-labelledby', 'recovery-title');
+    recoveryDialog.className = 'm-auto w-full max-w-md rounded-2xl bg-slate-900 p-6 text-slate-100 backdrop:bg-slate-950';
+    recoveryDialog.innerHTML = `
+      <h2 id="recovery-title" class="text-xl font-semibold">Reset your FlowPay password</h2>
+      <form class="mt-4 space-y-4" hidden>
+        <label class="block">New password
+          <input class="mt-1 block w-full rounded-lg bg-slate-800 p-3" type="password"
+            autocomplete="new-password" minlength="8" required>
+        </label>
+        <button class="w-full rounded-lg bg-indigo-600 p-3 font-semibold" type="submit">Save new password</button>
+      </form>
+      <p class="mt-3 text-sm" role="status"></p>
+      <button class="mt-4 underline" type="button" hidden>Return to sign in</button>`;
+    document.body.append(recoveryDialog);
+    const recoveryForm = recoveryDialog.querySelector('form');
+    const newPassword = recoveryForm.querySelector('input');
+    const savePassword = recoveryForm.querySelector('button');
+    const recoveryStatus = recoveryDialog.querySelector('[role="status"]');
+    const returnToSignIn = recoveryDialog.querySelector('button[type="button"]');
+    let recoveryPending = new URLSearchParams(location.hash.slice(1)).get('type') === 'recovery'
+      || new URLSearchParams(location.search).get('type') === 'recovery';
+    let recoveryUserId = null;
+    function showRecovery(message) {
+      gate(null);
+      recoveryStatus.textContent = message;
+      recoveryForm.hidden = !recoveryUserId;
+      returnToSignIn.hidden = recoveryPending || !!recoveryUserId;
+      if (!recoveryDialog.open) recoveryDialog.showModal();
+      if (recoveryUserId) newPassword.focus();
+    }
+    recoveryDialog.addEventListener('cancel', event => event.preventDefault());
+    returnToSignIn.addEventListener('click', () => {
+      recoveryDialog.close();
+      setAuthMode('login');
+    });
+    recoveryForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!recoveryUserId || savePassword.disabled) return;
+      const expectedUserId = recoveryUserId;
+      savePassword.disabled = true;
+      recoveryStatus.textContent = '';
+      try {
+        const {data} = await client.auth.getSession();
+        if (recoveryUserId !== expectedUserId || data.session?.user?.id !== expectedUserId) {
+          recoveryUserId = null;
+          recoveryForm.reset();
+          showRecovery('Your recovery session expired. Request a fresh password reset email.');
+          return;
+        }
+        const {data: updated, error} = await client.auth.updateUser({password:newPassword.value});
+        if (error) {
+          recoveryStatus.textContent = error.code === 'weak_password'
+            ? 'Choose a stronger password and try again.'
+            : 'Could not save your password. Try again or request a fresh reset email.';
+          return;
+        }
+        recoveryForm.reset();
+        if (recoveryUserId !== expectedUserId) return;
+        recoveryUserId = null;
+        recoveryDialog.close();
+        gate(updated.user);
+        toast('Password updated.');
+      } catch {
+        recoveryStatus.textContent = 'Could not save your password. Try again.';
+      } finally {
+        savePassword.disabled = false;
+      }
+    });
     const localWarning = document.createElement('div');
     localWarning.id = 'flowpay-local-storage-warning';
     localWarning.setAttribute('role', 'status');
@@ -1140,6 +1209,7 @@ window.addEventListener('DOMContentLoaded',init);
     }
     document.body.append(localWarning);
     gate(null);
+    if (recoveryPending) showRecovery('Checking your password reset link…');
     // Capture these events before the old browser-local login handlers run.
     $auth('tab-register').addEventListener('click', e => { e.stopImmediatePropagation(); setAuthMode('register'); }, true);
     $auth('tab-login').addEventListener('click', e => { e.stopImmediatePropagation(); setAuthMode('login'); }, true);
@@ -1257,6 +1327,21 @@ window.addEventListener('DOMContentLoaded',init);
       }
 
       client.auth.onAuthStateChange((event, session) => {
+        if (event === 'PASSWORD_RECOVERY' && session?.user) {
+          recoveryPending = false;
+          recoveryUserId = session.user.id;
+          history.replaceState(history.state, '', location.pathname);
+          showRecovery('');
+          return;
+        }
+        if (recoveryDialog.open) {
+          if (recoveryUserId && (event === 'SIGNED_OUT' || (session?.user && session.user.id !== recoveryUserId))) {
+            recoveryUserId = null;
+            recoveryForm.reset();
+            showRecovery('Your recovery session ended. Request a fresh password reset email.');
+          }
+          return;
+        }
         if (event === 'SIGNED_OUT') gate(null);
         else if (session?.user) gate(session.user);
         if (session?.access_token && ['TOKEN_REFRESHED','SIGNED_IN','MFA_CHALLENGE_VERIFIED'].includes(event)) {
@@ -1265,14 +1350,18 @@ window.addEventListener('DOMContentLoaded',init);
         }
       });
       const {data, error} = await client.auth.getSession();
+      if (recoveryDialog.open) {
+        // Supabase can dispatch PASSWORD_RECOVERY after getSession resolves.
+        setTimeout(() => {
+          if (!recoveryPending) return;
+          recoveryPending = false;
+          history.replaceState(history.state, '', location.pathname);
+          showRecovery('This password reset link is invalid or expired. Request a fresh email.');
+        }, 0);
+        return;
+      }
       if (error) throw error;
       gate(data.session?.user || null);
-      // Supabase recovery links may land on the home page with recovery session.
-      const url = new URL(location.href);
-      if (url.searchParams.get('type') === 'recovery' || location.hash.includes('type=recovery')) {
-        const pw = prompt('Enter your new FlowPay password (at least 8 characters):');
-        if (pw) { const {error:resetError} = await client.auth.updateUser({password:pw}); notify(resetError ? resetError.message : 'Password updated.', !!resetError); }
-      }
     } catch(err) { gate(null); notify('Supabase setup error: ' + err.message, true); }
   });
 })();
