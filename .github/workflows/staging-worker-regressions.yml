@@ -1,0 +1,24 @@
+name: Staging Worker request and signing-key regressions
+
+on:
+  pull_request:
+    paths:
+      - 'cloudflare/**'
+      - 'tests/staging-worker-*.test.mjs'
+      - '.github/workflows/staging-worker-regressions.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify request limits and issuer-isolated signing keys
+        run: node --test tests/staging-worker-request-limits.test.mjs tests/staging-worker-signing-key-cache.test.mjs
