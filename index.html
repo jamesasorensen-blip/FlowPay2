@@ -168,7 +168,7 @@ body{padding-bottom:80px}
                     <label for="auth-password" class="block font-medium text-slate-700 dark:text-slate-300 mb-1">Password</label>
                     <div class="flex items-center gap-2">
                         <input type="password" id="auth-password" required autocomplete="current-password" placeholder="••••••••" class="w-full min-w-0 px-4 py-2.5 bg-slate-100 dark:bg-slate-700 border-none rounded-xl text-sm focus:ring-2 focus:ring-indigo-500">
-                        <button type="button" id="auth-password-visibility" aria-controls="auth-password" aria-pressed="false" aria-label="Show password" class="shrink-0 rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200" hidden>Show</button>
+                        <button type="button" id="auth-password-visibility" aria-controls="auth-password" aria-pressed="false" aria-label="Show password" class="shrink-0 rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200">Show</button>
                     </div>
                 </div>
                 <div id="mfa-container" class="space-y-1">
@@ -1117,7 +1117,6 @@ window.addEventListener('DOMContentLoaded',init);
     $auth('tab-login').classList.toggle('bg-white', !register);
     $auth('auth-password').autocomplete = register ? 'new-password' : 'current-password';
     setPasswordVisibility(false);
-    $auth('auth-password-visibility').hidden = register;
   };
   document.addEventListener('DOMContentLoaded', async function () {
     $auth('auth-password-visibility').addEventListener('click', () => {
