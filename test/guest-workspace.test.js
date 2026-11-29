@@ -35,3 +35,27 @@ test('guest persistence ignores production records and never writes production k
  assert.equal(records.get('sb-session'),'secret-session');
 });
 
+
+test('guest adapter preserves existing balances, backups and newer tab writes',()=>{
+ const key='flowpay_guest_v2:budget', backup='flowpay_guest_v2:autosave-backup';
+ const original=JSON.stringify({balance:0,bills:[],paychecks:[]});
+ const records=new Map([[key,original]]);
+ const storage={getItem:k=>records.has(k)?records.get(k):null,setItem:(k,v)=>records.set(k,v),removeItem:k=>records.delete(k)};
+ const context=vm.createContext({localStorage:storage,window:{},Intl,Number,String,Date});
+ vm.runInContext(scripts[0],context);
+ assert.equal(vm.runInContext("guestStorage.getItem('budget')",context),original);
+ vm.runInContext("guestStorage.setItem('budget',JSON.stringify({balance:-12.34}))",context);
+ assert.equal(records.get(backup),original);
+ const newer=JSON.stringify({balance:987.65});
+ records.set(key,newer);
+ assert.throws(()=>vm.runInContext("guestStorage.setItem('budget',JSON.stringify({balance:1}))",context),/another tab/);
+ assert.equal(records.get(key),newer);
+});
+test('invalid saved budget is never replaced by sample data',()=>{
+ const key='flowpay_guest_v2:budget',records=new Map([[key,'{broken']]);
+ const context=vm.createContext({localStorage:{getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,v)},window:{},Intl,Number,String,Date});
+ vm.runInContext(scripts[0],context);
+ assert.throws(()=>vm.runInContext("guestStorage.getItem('budget')",context));
+ assert.throws(()=>vm.runInContext("guestStorage.setItem('budget',JSON.stringify({balance:2840}))",context));
+ assert.equal(records.get(key),'{broken');
+});
