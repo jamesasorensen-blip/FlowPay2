@@ -45,7 +45,10 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(when>day()){toast('Use the calendar or paycheck tools for future income and bills.',true);return}
   const cents=Math.round(amount*100), balanceCents=Math.round(state.balance*100);
   if(!Number.isSafeInteger(cents)||cents<=0||!Number.isSafeInteger(balanceCents+(type==='expense'?-cents:cents))){toast('Enter a valid currency amount.',true);return}
-  state.manualTransactions??=[];state.manualTransactions.push({id:uid(),name,amount:cents/100,date:when,type});state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
+  state.manualTransactions??=[];
+  const duplicate=state.manualTransactions.some(tx=>tx.type===type&&tx.date===when&&Math.round(tx.amount*100)===cents&&String(tx.name).trim().toLowerCase()===name.toLowerCase());
+  if(duplicate&&!window.confirm('An identical transaction already exists. Record another one?'))return;
+  state.manualTransactions.push({id:uid(),name,amount:cents/100,date:when,type});state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
  });
  const originalSwitch=switchPage;switchPage=function(page){originalSwitch(page);if(page==='guest-activity'){$('header-page-title').textContent='Manual Transactions & Activity';renderGuestActivity()}};
  // Optional costs and pending deductions can be edited in the guest's own settings.
