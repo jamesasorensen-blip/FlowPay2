@@ -52,7 +52,7 @@ html=html.replace(/localStorage/g,'guestStorage');
 html=html.replaceAll("return guestStorage.getItem('flowpay_guest_v2:'+key)","return localStorage.getItem('flowpay_guest_v2:'+key)").replaceAll("guestStorage.setItem('flowpay_guest_v2:'+key,value)","localStorage.setItem('flowpay_guest_v2:'+key,value)").replaceAll("guestStorage.removeItem('flowpay_guest_v2:'+key)","localStorage.removeItem('flowpay_guest_v2:'+key)");
 // Restore native storage access inside the guarded adapter only.
 const adapterStart=html.indexOf('const guestStorage={');
-const adapterEnd=html.indexOf('\\n};',adapterStart)+3;
+const adapterEnd=html.indexOf('\n};',adapterStart)+3;
 if(adapterStart<0||adapterEnd<3)throw new Error('Guest storage adapter missing');
 html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(')+html.slice(adapterEnd);
 html=replaceOnce(html,'<!-- AUTHENTICATION & REGISTRATION MODAL GATE -->','<!-- Guest workspace: no authentication controls -->');
@@ -95,7 +95,7 @@ const billControls=readFileSync(new URL('./guest-bill-controls.txt',import.meta.
 html=replaceOnce(html,'</i> Next Month Bills (<span id="included-next-bills-count">0</span>)',`</i> <span class="min-w-0 text-center leading-tight">Include Next Month's Bills: <span class="whitespace-nowrap">(<span id="included-next-bills-count">0</span>)</span></span>`);
 html=replaceOnce(html,'</i> Buffer ($<span id="buffer-display-val">75</span>)','</i> <span class="min-w-0 text-center leading-tight">Emergency Savings Buffer: <span class="whitespace-nowrap">($<span id="buffer-display-val">75</span>)</span></span>');
 const shortcuts=readFileSync(new URL('./guest-dashboard-shortcuts.txt',import.meta.url),'utf8');
-const runtime=readFileSync(new URL('./guest-workspace-runtime.txt',import.meta.url),'utf8');
+const runtime=readFileSync(new URL('./guest-workspace-runtime.txt',import.meta.url),'utf8').replace('loadGuestBudget();reorder();render();renderGuestActivity();save();','loadGuestBudget();reorder();render();renderGuestActivity();');
 
  // Separate potential income from currently spendable money; never include received checks.
  html=replaceOnce(html,'id="safe-to-spend-amount">$0.00</div>','id="safe-to-spend-amount">$0.00</div><div id="potential-safe-dashboard" class="hidden mt-2 text-sm text-violet-300"><span>Potential Safe to Spend: </span><strong id="potential-safe-value"></strong><div id="potential-safe-note" class="text-xs mt-1"></div></div>');
