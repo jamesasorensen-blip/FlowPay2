@@ -16,6 +16,33 @@ function guestReset(sample){
  $('guest-restore').hidden=false;
  toast(sample?'Sample budget restored.':'Empty guest budget ready. Enter your own balance, bills, and income.');
 }
+// Transaction correction logic; deliberately independent of presentation.
+function guestCorrectTransaction(id,replacement){
+ const transactions=state.manualTransactions||[];
+ const index=transactions.findIndex(tx=>tx.id===id);
+ if(index<0)throw Error('Transaction not found');
+ const old=transactions[index];
+ const signed=tx=>{
+  const cents=Math.round(tx.amount*100);
+  if(!Number.isSafeInteger(cents)||cents<=0||!['expense','income'].includes(tx.type))throw Error('Invalid transaction');
+  return tx.type==='expense'?-cents:cents;
+ };
+ const next=structuredClone(state);
+ let delta=-signed(old);
+ if(replacement===null)next.manualTransactions.splice(index,1);
+ else{
+  const tx={...old,...replacement,id:old.id};
+  if(typeof tx.name!=='string'||!tx.name.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(tx.date)||tx.date>day())throw Error('Invalid transaction details');
+  delta+=signed(tx);tx.amount=Math.round(tx.amount*100)/100;
+  next.manualTransactions[index]=tx;
+ }
+ const balance=Math.round(state.balance*100)+delta;
+ if(!Number.isSafeInteger(balance))throw Error('Invalid balance');
+ next.balance=balance/100;
+ guestStorage.setItem('budget',JSON.stringify(next));
+ state=next;
+ return next.balance;
+}
 function renderGuestActivity(){
  const list=$('guest-manual-list');if(!list)return;list.replaceChildren();
  for(const tx of [...(state.manualTransactions||[])].reverse()){
