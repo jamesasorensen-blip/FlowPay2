@@ -4,6 +4,8 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
+      - package.json
+      - package-lock.json
       - server.js
       - index.html
       - manifest.json
