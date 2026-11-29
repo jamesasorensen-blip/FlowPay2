@@ -28,12 +28,13 @@ function guestCorrectTransaction(id,replacement){
   return tx.type==='expense'?-cents:cents;
  };
  const next=structuredClone(state);
- let delta=-signed(old);
+ const affectsBalance=old.affectsBalance===true;
+ let delta=affectsBalance?-signed(old):0;
  if(replacement===null)next.manualTransactions.splice(index,1);
  else{
   const tx={...old,...replacement,id:old.id};
   if(typeof tx.name!=='string'||!tx.name.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(tx.date)||tx.date>day())throw Error('Invalid transaction details');
-  delta+=signed(tx);tx.amount=Math.round(tx.amount*100)/100;
+  const corrected=signed(tx);if(affectsBalance)delta+=corrected;tx.affectsBalance=affectsBalance;tx.amount=Math.round(tx.amount*100)/100;
   next.manualTransactions[index]=tx;
  }
  const balance=Math.round(state.balance*100)+delta;
@@ -79,7 +80,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const duplicate=state.manualTransactions.some(tx=>tx.type===type&&tx.date===when&&Math.round(tx.amount*100)===cents&&String(tx.name).trim().toLowerCase()===name.toLowerCase());
   if(duplicate&&!window.confirm('An identical transaction already exists. Record another one?'))return;
   const before=structuredClone(state);
-  state.manualTransactions.push({id:uid(),name,amount:cents/100,date:when,type});state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));try{guestStorage.setItem('budget',JSON.stringify(state));}catch{state=before;toast('Transaction not saved. Your previous budget is unchanged. Reload or export your budget before retrying.',true);return}
+  state.manualTransactions.push({id:uid(),name,amount:cents/100,date:when,type,affectsBalance:true});state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));try{guestStorage.setItem('budget',JSON.stringify(state));}catch{state=before;toast('Transaction not saved. Your previous budget is unchanged. Reload or export your budget before retrying.',true);return}
   change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
  });
  const originalSwitch=switchPage;switchPage=function(page){originalSwitch(page);if(page==='guest-activity'){$('header-page-title').textContent='Manual Transactions & Activity';renderGuestActivity()}};
