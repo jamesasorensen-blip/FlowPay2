@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
 COPY index.html server.js manifest.json icon-192.png icon-512.png ./
-COPY scripts/build-guest-demo.mjs scripts/guest-workspace-runtime.txt scripts/guest-date-format.txt ./scripts/
+COPY scripts/build-guest-demo.mjs scripts/guest-date-format.txt scripts/guest-bill-controls.txt scripts/guest-dashboard-shortcuts.txt scripts/guest-workspace-runtime.txt scripts/guest-upcoming-paychecks-runtime.txt ./scripts/
 RUN node scripts/build-guest-demo.mjs
 EXPOSE 10000
 USER node
