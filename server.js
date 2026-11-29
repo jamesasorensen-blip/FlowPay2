@@ -12,6 +12,12 @@ app.use((req, res, next) => {
   next();
 });
 
+// Frontend process health only; banking and Auth have separate acceptance checks.
+app.get('/healthz', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({ status: 'ok' });
+});
+
 // Legacy Plaid endpoints were unauthenticated and are permanently disabled.
 // The frontend uses the authenticated Cloudflare Worker API instead.
 app.use('/api', (_req, res) => res.status(410).json({ error: 'Legacy API retired' }));
