@@ -2040,9 +2040,11 @@ window.addEventListener('DOMContentLoaded',init);
       try {
         const job = await api('/diagnostics/sync-status?connection_id='+encodeURIComponent(id));
         if (gen !== generation) return;
-        sync.dataset.syncBlocked = String(job.running || job.requires_reconnect);
+        sync.dataset.syncBlocked = String(job.running || (job.sync_blocked ?? job.requires_reconnect));
         reconnect.hidden = !job.requires_reconnect;
-        jobStatus.textContent = job.requires_reconnect ? 'Bank sign-in required. Reconnect this bank to resume sync.'
+        jobStatus.textContent = job.consent_status === 'expired' ? 'Bank consent expired. Reconnect this bank to resume sync.'
+          : job.requires_reconnect && (job.sync_blocked ?? true) ? 'Bank sign-in required. Reconnect this bank to resume sync.'
+          : job.consent_status === 'expiring' ? 'Bank consent expires soon. Reconnect this bank to renew it.'
           : job.running ? 'Sync in progress.'
           : job.pending ? 'Sync pending. The automatic retry will run when due.'
           : job.last_synced_at ? 'Last synced '+job.last_synced_at+' UTC.' : 'No completed sync yet.';
