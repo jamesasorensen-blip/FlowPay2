@@ -64,7 +64,7 @@ test('manual transaction corrections apply only the difference and persist befor
  const runtime=fs.readFileSync('scripts/guest-workspace-runtime.txt','utf8');
  const code=runtime.slice(runtime.indexOf('function guestCorrectTransaction('),runtime.indexOf('function renderGuestActivity()'));
  let fail=false, saved;
- const context=vm.createContext({state:{balance:1000,manualTransactions:[{id:'a',name:'Groceries',amount:50,type:'expense',date:'2026-11-01'}]},structuredClone,day:()=> '2026-11-29',guestStorage:{setItem:(k,v)=>{if(fail)throw Error('storage failed');saved=JSON.parse(v)}}});
+ const context=vm.createContext({state:{balance:1000,manualTransactions:[{id:'a',name:'Groceries',amount:50,type:'expense',date:'2026-11-01',affectsBalance:true}]},structuredClone,day:()=> '2026-11-29',guestStorage:{setItem:(k,v)=>{if(fail)throw Error('storage failed');saved=JSON.parse(v)}}});
  vm.runInContext(code,context);
  assert.equal(vm.runInContext("guestCorrectTransaction('a',{amount:30})",context),1020);
  assert.equal(saved.manualTransactions[0].amount,30);
@@ -74,4 +74,16 @@ test('manual transaction corrections apply only the difference and persist befor
  fail=false;
  assert.equal(vm.runInContext("guestCorrectTransaction('a',null)",context),1050);
  assert.equal(saved.manualTransactions.length,0);
+});
+
+test('reconciled and legacy transactions do not change confirmed balance',()=>{
+ const runtime=fs.readFileSync('scripts/guest-workspace-runtime.txt','utf8');
+ const code=runtime.slice(runtime.indexOf('function guestCorrectTransaction('),runtime.indexOf('function renderGuestActivity()'));
+ const state={balance:800,manualTransactions:[{id:'old',name:'Old expense',amount:50,type:'expense',date:'2026-11-01'},{id:'reconciled',name:'Deposit',amount:100,type:'income',date:'2026-11-02',affectsBalance:false},{id:'new',name:'New expense',amount:25,type:'expense',date:'2026-11-29',affectsBalance:true}]};
+ const context=vm.createContext({state,structuredClone,day:()=> '2026-11-29',guestStorage:{setItem(){}}});
+ vm.runInContext(code,context);
+ assert.equal(vm.runInContext("guestCorrectTransaction('old',null)",context),800);
+ assert.equal(vm.runInContext("guestCorrectTransaction('reconciled',{amount:200})",context),800);
+ assert.equal(vm.runInContext("guestCorrectTransaction('reconciled',null)",context),800);
+ assert.equal(vm.runInContext("guestCorrectTransaction('new',null)",context),825);
 });
