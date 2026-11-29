@@ -18,9 +18,10 @@ html=replaceOnce(html,'<head>',`<head>
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; manifest-src 'none'">
 <script>
+let guestBudgetRead=false, guestBudgetRaw=null, guestBudgetBlocked=false;
 const guestStorage={
- getItem(key){try{return localStorage.getItem('flowpay_guest_v2:'+key)}catch{return null}},
- setItem(key,value){localStorage.setItem('flowpay_guest_v2:'+key,value)},
+ getItem(key){try{const raw=localStorage.getItem('flowpay_guest_v2:'+key);if(key==='budget'){guestBudgetRead=true;guestBudgetRaw=raw;if(raw!==null){try{const parsed=JSON.parse(raw);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||typeof parsed.balance!=='number'||!Number.isFinite(parsed.balance))throw Error('Invalid budget')}catch{guestBudgetBlocked=true;throw Error('Saved budget requires recovery')}}}return raw}catch(e){if(key==='budget'){guestBudgetBlocked=true;throw e}return null}},
+ setItem(key,value){if(key==='budget'){if(!guestBudgetRead||guestBudgetBlocked)throw Error('Budget storage requires recovery');const current=localStorage.getItem('flowpay_guest_v2:'+key);if(current!==guestBudgetRaw){guestBudgetBlocked=true;throw Error('Budget changed in another tab')}if(current===value)return;if(current!==null)localStorage.setItem('flowpay_guest_v2:autosave-backup',current);localStorage.setItem('flowpay_guest_v2:'+key,value);guestBudgetRaw=value;return}localStorage.setItem('flowpay_guest_v2:'+key,value)},
  removeItem(key){localStorage.removeItem('flowpay_guest_v2:'+key)}
 };
 ${dateRuntime}
@@ -49,6 +50,11 @@ html=html.replace('function load(){','function loadGuestBudget(){').replace('fun
 html=html.replace(/localStorage/g,'guestStorage');
 // The adapter is the sole direct browser-storage access; all app reads/writes are namespaced.
 html=html.replaceAll("return guestStorage.getItem('flowpay_guest_v2:'+key)","return localStorage.getItem('flowpay_guest_v2:'+key)").replaceAll("guestStorage.setItem('flowpay_guest_v2:'+key,value)","localStorage.setItem('flowpay_guest_v2:'+key,value)").replaceAll("guestStorage.removeItem('flowpay_guest_v2:'+key)","localStorage.removeItem('flowpay_guest_v2:'+key)");
+// Restore native storage access inside the guarded adapter only.
+const adapterStart=html.indexOf('const guestStorage={');
+const adapterEnd=html.indexOf('\\n};',adapterStart)+3;
+if(adapterStart<0||adapterEnd<3)throw new Error('Guest storage adapter missing');
+html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(')+html.slice(adapterEnd);
 html=replaceOnce(html,'<!-- AUTHENTICATION & REGISTRATION MODAL GATE -->','<!-- Guest workspace: no authentication controls -->');
 html=html.replace(/<div id="auth-modal"[\s\S]*?(?=    <!--)/,'');
 html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`<div id="modal-settings" class="fixed inset-0 bg-slate-950/80 z-[110] hidden items-center justify-center p-4">
