@@ -1,7 +1,7 @@
 # Staging bank-sync monitoring preparation
 
-Status: query and local tests prepared; hosted execution, alert routing and delivery
-remain unverified. This does not enable notifications or change hosted settings.
+Status: query and local tests passed; a live read-only tester A query returned zero
+jobs on 2026-11-30. Alert routing and delivery remain unverified. This does not enable notifications or change hosted settings.
 
 ## Read-only inspection
 
@@ -52,3 +52,22 @@ an enqueue timestamp here, so use repeated observations and a controlled fixture
 
 Do not mark monitoring operational until collection, detection, delivery and recovery
 are each verified. Render frontend health is separate from Cloudflare banking health.
+
+
+## Live read-only observation: 2026-11-30
+
+At 1:42:53 PM EST (18:42:53 UTC), the authenticated Cloudflare dashboard executed
+the scoped SELECT in flowpay-plaid-db-staging, database
+c48b67dc-2066-4d82-b357-567541a88548. The dashboard database name and UUID matched
+the staging target before execution. Scope: tester A, the restored authorized tester
+according to the cutover report. Only an aggregate SELECT was submitted.
+
+All returned counts were zero: total_jobs, pending_jobs, reconnect_required,
+retry_waiting, runnable_jobs, leased_jobs, expired_leases,
+runnable_without_due_timestamp. max_scheduled_delay_seconds was also zero.
+The database observation timestamp was 1796064173; reported query time was 0.61 ms.
+
+This establishes that the query runs against the hosted schema and that tester A
+had no sync jobs at that observation. It does not establish successful processing
+of a new webhook, alert detection, alert delivery, or sustained scheduler health.
+No data, Worker settings, credentials or production resources were changed.
