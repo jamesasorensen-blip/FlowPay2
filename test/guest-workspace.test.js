@@ -211,10 +211,11 @@ test('safe to spend reserves bills due on the next confirmed payday',()=>{
 test('calendar displays past entries without replaying historical or potential income',()=>{
  const core=scripts.find(x=>x.includes('const defaults='));
  const cells=[];
+ class FixedDate extends Date {constructor(...args){super(...(args.length?args:['2026-11-15T12:00:00Z']))} static now(){return new FixedDate().getTime()}}
  const grid={innerHTML:'',append(x){cells.push(x)}};
- const context=vm.createContext({document:{addEventListener(){},getElementById:()=>grid,createElement:()=>({dataset:{},classList:{add(){}}})},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ const context=vm.createContext({document:{addEventListener(){},getElementById:()=>grid,createElement:()=>({dataset:{},classList:{add(){}}})},window:{addEventListener(){}},Intl,Date:FixedDate,structuredClone,crypto:require('node:crypto').webcrypto});
  vm.runInContext(core,context);
- vm.runInContext(`day=()=> '2026-11-15';calendarMonth='2026-11';effectiveBalance=()=>1000;state.bills=[];state.paychecks=[{name:'Historical deposit',status:'received',date:'2026-11-10',amount:300},{name:'Possible deposit',status:'potential',date:'2026-11-16',amount:500},{name:'Confirmed deposit',status:'actual',date:'2026-11-17',amount:200}];renderCalendar();`,context);
+ vm.runInContext(`calendarMonth='2026-11';effectiveBalance=()=>1000;state.bills=[];state.paychecks=[{name:'Historical deposit',status:'received',date:'2026-11-10',amount:300},{name:'Possible deposit',status:'potential',date:'2026-11-16',amount:500},{name:'Confirmed deposit',status:'actual',date:'2026-11-17',amount:200}];renderCalendar();`,context);
  const cell=d=>cells.find(c=>c.dataset.calendarDate===d).innerHTML;
  assert.match(cell('2026-11-10'),/Historical deposit/);
  assert.match(cell('2026-11-10'),/—/);
