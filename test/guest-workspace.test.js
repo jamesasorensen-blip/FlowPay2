@@ -138,8 +138,8 @@ test('guest received paycheck lifecycle adjusts balance exactly once and reverse
  const fields={},callbacks={};
  const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto,guestStorage:{setItem(){}},fields,callbacks,confirm:()=>true});
  vm.runInContext(core,context);
- vm.runInContext("state.balance=1000;state.paychecks=[{id:'p',name:'Salary',amount:200,date:day(),status:'actual'}];render=()=>{};toast=()=>{};closeModal=()=>{};log=()=>{};$=id=>fields[id]??={value:''};bind=(id,event,fn)=>callbacks[id]=fn;",context);
- vm.runInContext(handlers,context);
+ vm.runInContext("state.balance=1000;state.paychecks=[{id:'p',name:'Salary',amount:200,date:day(),status:'actual'}];render=()=>{};toast=()=>{};closeModal=()=>{};log=()=>{};",context);
+ vm.runInContext("{const $=id=>fields[id]??={value:''};const bind=(id,event,fn)=>callbacks[id]=fn;"+handlers+"}",context);
  vm.runInContext("fields['receive-paycheck-id']={value:'p'};fields['receive-paycheck-amount']={value:'200'};fields['receive-paycheck-date']={value:day()};",context);
  const event={preventDefault(){}};
  callbacks['form-mark-received'](event);
