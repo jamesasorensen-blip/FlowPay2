@@ -179,3 +179,23 @@ test('paycheck persistence rolls back on storage failure',()=>{
  assert.equal(vm.runInContext('guestPersistPayChange({balance:1000})',isolated),false);
  assert.equal(isolated.state.balance,1000);
 });
+
+test('generated paycheck handlers reconcile deposits and prevent double receipt',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const line=core.split('\n').find(x=>x.includes("bind('form-mark-received','submit'"));
+ assert.ok(line);
+ const handlers={},nodes={};
+ const context=vm.createContext({state:{balance:1000,paychecks:[{id:'a',name:'Salary',amount:500,date:'2026-11-30',status:'actual'}]},bind:(id,event,fn)=>handlers[id]=fn,$:id=>nodes[id]??=( {value:''}),structuredClone,day:()=> '2026-11-30',log(){},money:String,toast(){},closeModal(){},render(){},confirm:()=>true,guestPersistPayChange:()=>true});
+ vm.runInContext(line,context);
+ const submit={preventDefault(){}};
+ Object.assign(nodes,{'receive-paycheck-id':{value:'a'},'receive-paycheck-amount':{value:'500'},'receive-paycheck-date':{value:'2026-11-30'}});
+ handlers['form-mark-received'](submit);
+ assert.equal(context.state.balance,1500);
+ handlers['form-mark-received'](submit);
+ assert.equal(context.state.balance,1500);
+ Object.assign(nodes,{'edit-paycheck-id':{value:'a'},'edit-paycheck-name':{value:'Salary'},'edit-paycheck-amount':{value:'600'},'edit-paycheck-date':{value:'2026-11-30'}});
+ handlers['form-edit-paycheck'](submit);
+ assert.equal(context.state.balance,1600);
+ handlers['paychecks-table-body']({target:{closest:()=>({dataset:{id:'a',payAction:'delete'}})}});
+ assert.equal(context.state.balance,1000);
+});
