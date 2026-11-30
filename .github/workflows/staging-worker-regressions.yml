@@ -5,6 +5,8 @@ on:
     paths:
       - 'cloudflare/**'
       - 'tests/staging-worker-*.test.mjs'
+      - 'tests/staging-sync-health.test.mjs'
+      - 'scripts/staging-sync-health.mjs'
       - '.github/workflows/staging-worker-regressions.yml'
   workflow_dispatch:
 
@@ -26,4 +28,5 @@ jobs:
             cloudflare/tests/account-isolation.test.mjs \
             cloudflare/tests/staging-consent-expiry.test.mjs \
             tests/staging-worker-request-limits.test.mjs \
-            tests/staging-worker-signing-key-cache.test.mjs
+            tests/staging-worker-signing-key-cache.test.mjs \
+            tests/staging-sync-health.test.mjs
