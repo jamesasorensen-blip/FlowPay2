@@ -1,4 +1,4 @@
-name: Staging Worker request and signing-key regressions
+name: Staging Worker banking security regressions
 
 on:
   pull_request:
@@ -20,5 +20,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify request limits and issuer-isolated signing keys
-        run: node --test tests/staging-worker-request-limits.test.mjs tests/staging-worker-signing-key-cache.test.mjs
+      - name: Verify isolation, consent expiry, request limits and signing keys
+        run: |
+          node --test \
+            cloudflare/tests/account-isolation.test.mjs \
+            cloudflare/tests/staging-consent-expiry.test.mjs \
+            tests/staging-worker-request-limits.test.mjs \
+            tests/staging-worker-signing-key-cache.test.mjs
