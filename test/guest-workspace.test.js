@@ -97,3 +97,22 @@ test('monthly recurring bills retain original due day across short months and le
   assert.deepEqual(JSON.parse(dates),[`${year}-01-31`,`${year}-02-${feb}`,`${year}-03-31`,`${year}-04-30`]);
  }
 });
+
+test('guest spending cutoff ignores potential and overdue income and reserves same-day bills',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ const result=vm.runInContext(`
+ state.paychecks=[{status:'potential',date:plusDays(day(),1),amount:900},{status:'actual',date:plusDays(day(),-1),amount:200},{status:'actual',date:plusDays(day(),5),amount:500}];
+ state.bills=[{id:'same',name:'Rent',frequency:'once',dueDate:plusDays(day(),5),amount:100}];
+ state.paidOccurrences=[];state.includedNextMonthBillIds=[];
+ JSON.stringify({cutoff:nextPayDate(),expected:plusDays(day(),5),reserved:safeBreakdown().billTotal})
+ `,context);
+ const value=JSON.parse(result);assert.equal(value.cutoff,value.expected);assert.equal(value.reserved,100);
+});
+test('guest paycheck persistence rolls back on storage failure',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto,guestStorage:{setItem(){throw Error('storage failure')}}});
+ vm.runInContext(core,context);
+ assert.equal(vm.runInContext("toast=()=>{};state.balance=500;const snapshot=structuredClone(state);state.balance=700;guestPersistPayChange(snapshot);state.balance",context),500);
+});
