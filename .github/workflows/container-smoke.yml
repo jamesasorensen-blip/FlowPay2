@@ -1,0 +1,43 @@
+name: Frontend container smoke
+
+on:
+  pull_request:
+    paths:
+      - '.dockerignore'
+      - 'Dockerfile'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'server.js'
+      - 'index.html'
+      - 'manual-*.mjs'
+      - 'manifest.json'
+      - 'icon-*.png'
+      - 'scripts/**'
+      - '.github/workflows/container-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t flowpay-smoke .
+      - name: Verify the packaged frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name flowpay-smoke -e PORT=10000 -p 127.0.0.1:10000:10000 flowpay-smoke
+          trap 'docker logs flowpay-smoke; docker rm -f flowpay-smoke' EXIT
+          base=http://127.0.0.1:10000
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$base/healthz" | grep -Fx '{"status":"ok"}'
+          curl -fsSI "$base/healthz" | grep -qi '^cache-control: no-store'
+          for path in / /guest-demo.html /manual.html /manual-mfa.mjs /manual-mfa-ui.mjs /manifest.webmanifest /icon-192.png /icon-512.png; do
+            curl -fsS "$base$path" -o /dev/null
+          done
+          for path in /server.js /package.json /package-lock.json /.env; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$base$path")" = 404
+          done

@@ -26,6 +26,12 @@ const assetAliases = new Map([
   ['manifest.webmanifest', 'manifest.json'],
   ['favicon.ico', 'icon-192.png']
 ]);
+// This endpoint reports frontend process health only.
+app.get('/healthz', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({ status: 'ok' });
+});
+
 app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.get('/:filename', (req, res, next) => {
   if (!publicAssets.has(req.params.filename)) return next();
