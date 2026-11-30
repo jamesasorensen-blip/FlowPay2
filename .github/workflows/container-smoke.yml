@@ -33,7 +33,8 @@ jobs:
           docker run -d --name flowpay-smoke -e PORT=10000 -p 127.0.0.1:10000:10000 flowpay-smoke
           trap 'docker logs flowpay-smoke; docker rm -f flowpay-smoke' EXIT
           base=http://127.0.0.1:10000
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$base/healthz" | grep -Fx '{"status":"ok"}'
+          health=$(curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --max-time 2 "$base/healthz")
+          test "$health" = '{"status":"ok"}'
           curl -fsSI "$base/healthz" | grep -qi '^cache-control: no-store'
           for path in / /guest-demo.html /manual.html /manual-mfa.mjs /manual-mfa-ui.mjs /manifest.webmanifest /icon-192.png /icon-512.png; do
             curl -fsS "$base$path" -o /dev/null
