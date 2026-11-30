@@ -104,7 +104,7 @@ test('guest spending cutoff ignores potential and overdue income and reserves sa
  vm.runInContext(core,context);
  const result=vm.runInContext(`
  state.paychecks=[{status:'potential',date:plusDays(day(),1),amount:900},{status:'actual',date:plusDays(day(),-1),amount:200},{status:'actual',date:plusDays(day(),5),amount:500}];
- state.bills=[{id:'same',name:'Rent',frequency:'once',dueDate:plusDays(day(),5),amount:100}];
+ state.bills=[{id:'same',name:'Rent',frequency:'monthly',dueDate:plusDays(day(),5),amount:100}];
  state.paidOccurrences=[];state.includedNextMonthBillIds=[];
  JSON.stringify({cutoff:nextPayDate(),expected:plusDays(day(),5),reserved:safeBreakdown().billTotal})
  `,context);
@@ -122,7 +122,15 @@ test('guest calendar excludes speculative and already received income from proje
  const calendar=core.slice(core.indexOf('function renderCalendar(){'),core.indexOf('function renderCalendar(){')+core.slice(core.indexOf('function renderCalendar(){')).indexOf('\n'));
  const cells=[];
  const grid={innerHTML:'',append(cell){cells.push(cell)}};
- const context=vm.createContext({calendarMonth:'2027-01',day:()=> '2027-01-10',effectiveBalance:()=>1000,billsBetween:()=>[],state:{paychecks:[{name:'Potential',date:'2027-01-11',status:'potential',amount:500},{name:'Received',date:'2027-01-12',status:'received',amount:200},{name:'Expected',date:'2027-01-13',status:'actual',amount:300}]},$:()=>grid,document:{createElement:()=>({dataset:{},classList:{add(){}}})},money:n=>'$'+n,num:n=>Number(n)||0,esc:s=>s,showPast:true});
+ const context=vm.createContext({calendarMonth:'2027-01',day:()=> '2027-01-10',effectiveBalance:()=>1000,billsBetween:()=>[],state:{paychecks:[{name:'Potential',date:'2027-01-11',status:'potential',amount:500},{name:'Received',date:'2027-01-12',status:'received',amount:200},{name:'Expected',date:'2027-01-13',status:'actual',amount:300}]},$:()=>grid,document:{createElement:()=>({dataset:{},classList:{add(){}}})},money:n=>'});
+ vm.runInContext(calendar+'\nrenderCalendar()',context);
+ const cell=d=>cells.find(c=>c.dataset.calendarDate==='2027-01-'+d).innerHTML;
+ assert.match(cell('09'),/—/);
+ assert.match(cell('11'),/\$1000<\/div>/);
+ assert.match(cell('12'),/\$1000<\/div>/);
+ assert.match(cell('13'),/\$1300<\/div>/);
+});
++n,num:n=>Number(n)||0,esc:s=>s,showPast:true,potentialIncomeThrough:()=>0});
  vm.runInContext(calendar+'\nrenderCalendar()',context);
  const cell=d=>cells.find(c=>c.dataset.calendarDate==='2027-01-'+d).innerHTML;
  assert.match(cell('09'),/—/);
