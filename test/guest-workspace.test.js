@@ -199,3 +199,25 @@ test('generated paycheck handlers reconcile deposits and prevent double receipt'
  handlers['paychecks-table-body']({target:{closest:()=>({dataset:{id:'a',payAction:'delete'}})}});
  assert.equal(context.state.balance,1000);
 });
+
+test('safe to spend reserves bills due on the next confirmed payday',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ vm.runInContext(`state.balance=1000;state.paychecks=[{status:'actual',date:plusDays(day(),5),amount:500},{status:'potential',date:plusDays(day(),1),amount:900}];state.bills=[{id:'b',name:'Rent',amount:200,frequency:'monthly',dueDate:plusDays(day(),5)}];state.paidOccurrences=[];state.includedNextMonthBillIds=[];state.essentialSpending=0;state.pendingTransactions=0;state.emergencyBuffer=0;effectiveBalance=()=>1000;selectedBankBalance=()=>null;`,context);
+ assert.equal(vm.runInContext('safeBreakdown().billTotal',context),200);
+ assert.equal(vm.runInContext('safeBreakdown().safe',context),800);
+});
+test('calendar displays past entries without replaying historical or potential income',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const cells=[];
+ const grid={innerHTML:'',append(x){cells.push(x)}};
+ const context=vm.createContext({document:{addEventListener(){},getElementById:()=>grid,createElement:()=>({dataset:{},classList:{add(){}}})},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ vm.runInContext(`day=()=> '2026-11-15';calendarMonth='2026-11';effectiveBalance=()=>1000;state.bills=[];state.paychecks=[{name:'Historical deposit',status:'received',date:'2026-11-10',amount:300},{name:'Possible deposit',status:'potential',date:'2026-11-16',amount:500},{name:'Confirmed deposit',status:'actual',date:'2026-11-17',amount:200}];renderCalendar();`,context);
+ const cell=d=>cells.find(c=>c.dataset.calendarDate===d).innerHTML;
+ assert.match(cell('2026-11-10'),/Historical deposit/);
+ assert.match(cell('2026-11-10'),/—/);
+ assert.match(cell('2026-11-16'),/\$1,000\.00/);
+ assert.match(cell('2026-11-17'),/\$1,200\.00/);
+});
