@@ -158,6 +158,9 @@ for(const [from,to] of [
 for(const forbidden of ['supabase.co','workers.dev','cdn.plaid.com','flowpayGetAccessToken','flowpay_session_active','flowpay_user_account','fetch(','XMLHttpRequest','sendBeacon','serviceWorker.register']){
  if(html.includes(forbidden))throw new Error('Guest output contains forbidden integration: '+forbidden);
 }
+// Guest accounting: potential income is not a confirmed funding cutoff.
+html=replaceOnce(html,"function nextPayDate(){return state.paychecks.filter(p=>p.status!=='received'&&p.date>=day())","function nextPayDate(){return state.paychecks.filter(p=>p.status==='actual'&&p.date>=day())");
+html=replaceOnce(html,"o.date<pay","o.date<=pay");
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 console.log('Built isolated guest workspace from original FlowPay layout.');
 
