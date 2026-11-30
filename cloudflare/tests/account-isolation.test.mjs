@@ -1,7 +1,8 @@
-import { test } from 'node:test';
+import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import worker from '../staging-worker.mjs';
+import legacyWorker from '../staging-worker.mjs';
+import candidateWorker from '../candidates/staging-worker-consent-expiry.mjs';
 
 // Entirely local: generated signing keys, synthetic users, in-memory SQLite.
 const A = '11111111-1111-4111-8111-111111111111';
@@ -17,7 +18,7 @@ async function token(id) {
   return text + '.' + Buffer.from(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, keys.privateKey, new TextEncoder().encode(text))).toString('base64url');
 }
 const tokens = { [A]: await token(A), [B]: await token(B) };
-function fixture() {
+function fixture(worker, origin) {
   const sql = new DatabaseSync(':memory:');
   sql.exec(`
     CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -51,15 +52,22 @@ function fixture() {
   };
   return { sql, externalCalls:()=>externalCalls, close() { globalThis.fetch=originalFetch; sql.close(); },
     async call(uid,path,method='GET',body,allowedUser=uid) {
-      const response=await worker.fetch(new Request('https://worker.test'+path, {method, headers:{Origin:'https://flowpay-6aay.onrender.com',Authorization:'Bearer '+tokens[uid],'Content-Type':'application/json'}, ...(body===undefined?{}:{body:JSON.stringify(body)})}),
+      const response=await worker.fetch(new Request('https://worker.test'+path, {method, headers:{Origin:origin,Authorization:'Bearer '+tokens[uid],'Content-Type':'application/json'}, ...(body===undefined?{}:{body:JSON.stringify(body)})}),
         {DB:db,SUPABASE_URL:'https://local-test.supabase.co',PLAID_ENV:'sandbox',STAGING_TEST_USER_ID:allowedUser});
       return {status:response.status,body:await response.json()};
     }
   };
 }
 
+// Test ownership below the optional MFA/session gates using synthetic identities.
+for (const [target, worker, origin] of [
+  ['legacy Worker', legacyWorker, 'https://flowpay-6aay.onrender.com'],
+  ['consent-expiry candidate', candidateWorker, 'https://flowpay-staging.onrender.com']
+]) {
+const test = (name, fn) => nodeTest(target + ': ' + name, fn);
+
 test('a valid second user is rejected by the actual staging allowlist before data access', async()=>{
-  const f=fixture(); try {
+  const f=fixture(worker, origin); try {
     for (const path of ['/me','/user-data','/bank-accounts','/bank-transactions','/consent']) {
       const r=await f.call(B,path,'GET',undefined,A); assert.equal(r.status,403); assert.equal(r.body.error,'Staging access restricted');
     }
@@ -68,7 +76,7 @@ test('a valid second user is rejected by the actual staging allowlist before dat
 });
 
 test('each allowed identity sees only its own data even with forged query user IDs', async()=>{
-  const f=fixture(); try {
+  const f=fixture(worker, origin); try {
     // Switch only the local fixture allowlist to exercise ownership beneath that guard.
     for (const [uid, other, label] of [[A,B,'A'],[B,A,'B']]) {
       for (const [path,field,id] of [['/bank-accounts','accounts','account-'],['/bank-transactions','transactions','tx-'],['/consent','consents','consent-']]) {
@@ -80,7 +88,7 @@ test('each allowed identity sees only its own data even with forged query user I
 });
 
 test('foreign connection sync and disconnect return 404 without Plaid calls or writes', async()=>{
-  const f=fixture(); try {
+  const f=fixture(worker, origin); try {
     const before=JSON.stringify(f.sql.prepare('SELECT * FROM bank_connections ORDER BY id').all());
     for (const [uid,cid] of [[A,CB],[B,CA]]) {
       assert.equal((await f.call(uid,'/sync-transactions','POST',{connection_id:cid})).status,404);
@@ -92,7 +100,7 @@ test('foreign connection sync and disconnect return 404 without Plaid calls or w
 });
 
 test('forged body user_id cannot overwrite the other user cloud data', async()=>{
-  const f=fixture(); try {
+  const f=fixture(worker, origin); try {
     const r=await f.call(A,'/user-data','PUT',{user_id:B,revision:1,data:{owner:'updated A'}}); assert.equal(r.status,200);
     assert.equal(JSON.parse(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(B).data_json).owner,'B');
     assert.equal(JSON.parse(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json).owner,'updated A');
@@ -100,10 +108,12 @@ test('forged body user_id cannot overwrite the other user cloud data', async()=>
 });
 
 test('consent withdrawal affects only the authenticated user', async()=>{
-  const f=fixture(); try {
+  const f=fixture(worker, origin); try {
     const r=await f.call(A,'/consent/withdraw','POST',{consent_type:'bank_connection',user_id:B}); assert.equal(r.status,200); assert.equal(r.body.consents_updated,1);
     assert.equal(f.sql.prepare('SELECT withdrawn_at FROM user_consents WHERE user_id=?').get(B).withdrawn_at,null);
     assert.ok(f.sql.prepare('SELECT withdrawn_at FROM user_consents WHERE user_id=?').get(A).withdrawn_at);
     assert.equal(f.sql.prepare('SELECT user_id FROM security_audit_log').get().user_id,A);
   } finally { f.close(); }
 });
+
+}
