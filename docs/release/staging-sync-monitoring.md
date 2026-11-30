@@ -1,7 +1,7 @@
 # Staging bank-sync monitoring preparation
 
 Status: query and local tests passed; a live read-only tester A query returned zero
-jobs on 2026-11-30. A staging Worker-log monitor is enabled; inbox receipt of its built-in test and live condition detection remain unverified. This does not enable notifications or change hosted settings.
+jobs on 2026-11-30. A staging Worker-log monitor is enabled; the user confirmed receipt of its built-in test on 2026-11-30. Live condition detection remains unverified. This does not enable notifications or change hosted settings.
 
 ## Read-only inspection
 
@@ -83,10 +83,19 @@ notification after 1 hour. The user-selected email recipient was verified in the
 saved destination dialog; the address is intentionally omitted here.
 
 Submitted the built-in Test action and confirmed the Send test notification dialog
-once. The dialog closed without an observed error. Recipient acknowledgment is
-pending; do not equate submission with inbox delivery. No real service failure was
+once. The dialog closed without an observed error. The user subsequently confirmed inbox receipt on 2026-11-30. This verifies the
+built-in test-notification email path, not live error detection. No real service failure was
 induced, and the condition-to-alert detection path is still untested.
 
 This monitor covers error-level Worker logs, not all HTTP 5xx responses or silent
 scheduler failures. It does not execute the D1 query and cannot detect every stalled
 queue. No application/Worker deployment, bank data or production settings changed.
+
+
+## Recipient acknowledgment: 2026-11-30
+
+The user confirmed that the one-time test notification arrived at the configured
+recipient. Built-in test delivery: VERIFIED by recipient acknowledgment. Exact
+mail delivery latency was not measured. Live Worker-error detection, recovery
+notification, silent scheduler failure and D1 backlog alerts remain unverified.
+No additional test email was sent for this acknowledgment.
