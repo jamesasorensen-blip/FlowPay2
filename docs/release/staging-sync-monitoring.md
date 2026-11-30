@@ -1,7 +1,7 @@
 # Staging bank-sync monitoring preparation
 
 Status: query and local tests passed; a live read-only tester A query returned zero
-jobs on 2026-11-30. Alert routing and delivery remain unverified. This does not enable notifications or change hosted settings.
+jobs on 2026-11-30. A staging Worker-log monitor is enabled; inbox receipt of its built-in test and live condition detection remain unverified. This does not enable notifications or change hosted settings.
 
 ## Read-only inspection
 
@@ -71,3 +71,22 @@ This establishes that the query runs against the hosted schema and that tester A
 had no sync jobs at that observation. It does not establish successful processing
 of a new webhook, alert detection, alert delivery, or sustained scheduler health.
 No data, Worker settings, credentials or production resources were changed.
+
+
+## Staging Worker-log email monitor: 2026-11-30
+
+Created and read back the enabled Cloudflare monitor "FlowPay Staging — Worker errors"
+(ID 4212b1e8acd34c2789f6cf3313a644b1). Persisted query-builder configuration:
+Workers Logs dataset; scriptName equals flowpay-plaid-api-staging AND level equals
+error; count rows >= 1 averaged over 1 minute; evaluate every minute; repeat
+notification after 1 hour. The user-selected email recipient was verified in the
+saved destination dialog; the address is intentionally omitted here.
+
+Submitted the built-in Test action and confirmed the Send test notification dialog
+once. The dialog closed without an observed error. Recipient acknowledgment is
+pending; do not equate submission with inbox delivery. No real service failure was
+induced, and the condition-to-alert detection path is still untested.
+
+This monitor covers error-level Worker logs, not all HTTP 5xx responses or silent
+scheduler failures. It does not execute the D1 query and cannot detect every stalled
+queue. No application/Worker deployment, bank data or production settings changed.
