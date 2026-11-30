@@ -169,6 +169,12 @@ html=replaceOnce(html,"const amount=num($('receive-paycheck-amount').value);if(a
 html=replaceOnce(html,"p.status='received';state.balance+=amount;","p.status='received';p.affectsBalance=true;state.balance=Math.round((state.balance+amount)*100)/100;");
 html=replaceOnce(html,"change();closeModal('modal-mark-received')","if(guestPersistPayChange(before)){render();closeModal('modal-mark-received')}");
 html=replaceOnce(html,"function renderPaychecks(){","function guestPersistPayChange(before){try{guestStorage.setItem('budget',JSON.stringify(state));return true}catch{state=before;toast('Paycheck change not saved. Reload before retrying.',true);return false}}\nfunction renderPaychecks(){");
+// Calendar: show historical records without replaying them against today's balance.
+html=replaceOnce(html,"for(const o of billsBetween(start,end)){","for(const o of billsBetween(calendarMonth+'-01'<start?calendarMonth+'-01':start,end)){");
+html=replaceOnce(html,"if(!isPaid(o))eventMap[o.date].at(-1).amount","if(!isPaid(o)&&o.date>=start)eventMap[o.date].at(-1).amount");
+html=replaceOnce(html,"if(p.date>=start&&p.date<=end)(eventMap[p.date]??=[]).push","if(p.date>=(calendarMonth+'-01'<start?calendarMonth+'-01':start)&&p.date<=end)(eventMap[p.date]??=[]).push");
+html=replaceOnce(html,"amount:p.status==='received'?0:num(p.amount)","amount:p.status==='actual'&&p.date>=start?num(p.amount):0");
+html=replaceOnce(html,'${money(running)}</div>','${s<start?"—":money(running)}</div>');
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 console.log('Built isolated guest workspace from original FlowPay layout.');
 
