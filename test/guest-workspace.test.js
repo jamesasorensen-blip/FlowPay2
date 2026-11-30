@@ -116,3 +116,17 @@ test('guest paycheck persistence rolls back on storage failure',()=>{
  vm.runInContext(core,context);
  assert.equal(vm.runInContext("toast=()=>{};state.balance=500;const snapshot=structuredClone(state);state.balance=700;guestPersistPayChange(snapshot);state.balance",context),500);
 });
+
+test('guest calendar excludes speculative and already received income from projected balances',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const calendar=core.slice(core.indexOf('function renderCalendar(){'),core.indexOf('function renderCalendar(){')+core.slice(core.indexOf('function renderCalendar(){')).indexOf('\n'));
+ const cells=[];
+ const grid={innerHTML:'',append(cell){cells.push(cell)}};
+ const context=vm.createContext({calendarMonth:'2027-01',day:()=> '2027-01-10',effectiveBalance:()=>1000,billsBetween:()=>[],state:{paychecks:[{name:'Potential',date:'2027-01-11',status:'potential',amount:500},{name:'Received',date:'2027-01-12',status:'received',amount:200},{name:'Expected',date:'2027-01-13',status:'actual',amount:300}]},$:()=>grid,document:{createElement:()=>({dataset:{},classList:{add(){}}})},money:n=>'$'+n,num:n=>Number(n)||0,esc:s=>s,showPast:true});
+ vm.runInContext(calendar+'\nrenderCalendar()',context);
+ const cell=d=>cells.find(c=>c.dataset.calendarDate==='2027-01-'+d).innerHTML;
+ assert.match(cell('09'),/—/);
+ assert.match(cell('11'),/\$1000<\/div>/);
+ assert.match(cell('12'),/\$1000<\/div>/);
+ assert.match(cell('13'),/\$1300<\/div>/);
+});
