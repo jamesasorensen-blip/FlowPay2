@@ -1,0 +1,54 @@
+# Staging bank-sync monitoring preparation
+
+Status: query and local tests prepared; hosted execution, alert routing and delivery
+remain unverified. This does not enable notifications or change hosted settings.
+
+## Read-only inspection
+
+1. Confirm the current Worker version, Sandbox setting, staging D1 binding and
+   authorized tester against the local cutover runbook. Do not use production.
+2. Generate a scoped query:
+   `node scripts/staging-sync-health.mjs TESTER_UUID > /tmp/staging-sync-health.sql`
+   (On Windows, choose a private local output path instead of `/tmp`.)
+3. Run that file through the existing approved staging D1 read-only command from
+   the cutover runbook. Never substitute an unrestricted production connection.
+4. Record the aggregate output, observation time, Worker version and database ID.
+   The output contains no connection IDs, bank names, tokens or transaction data.
+
+The script only emits a SELECT query. It does not connect, authenticate, provision
+credentials, mutate records or send alerts. Prior-owner jobs are excluded.
+
+| Field | Meaning and response |
+| --- | --- |
+| pending_jobs | Generation exceeds processed generation; observe across scheduler runs. |
+| reconnect_required | Item requires user sign-in; track separately from scheduler failure. |
+| retry_waiting | Eligible pending jobs whose retry time is still in the future. |
+| runnable_jobs | Eligible pending jobs due now without a live lease. |
+| leased_jobs | Pending jobs currently leased; allow normal processing time. |
+| expired_leases | Pending jobs with a nonempty expired lease token; verify reclamation. |
+| max_scheduled_delay_seconds | Lateness of a positive due timestamp among runnable jobs. |
+| runnable_without_due_timestamp | Runnable jobs whose due timestamp is zero; age is unknown. |
+
+These fields are not disjoint totals. A recovered expired lease can also be runnable.
+An empty queue does not prove the scheduler or webhook receiver is working.
+Zero due timestamps cannot establish queue age. The current schema does not expose
+an enqueue timestamp here, so use repeated observations and a controlled fixture.
+
+## Controlled acceptance, still pending
+
+- Confirm the live scheduler cadence and set alert thresholds from that cadence
+  and a measured normal processing baseline; no universal threshold is assumed.
+- In an explicitly authorized disposable staging fixture, enqueue a signed Sandbox
+  webhook and verify its job completes and the aggregate pending count recovers.
+- Exercise retry and expired-lease reclamation only on that fixture. Confirm other
+  owners' records remain unchanged and remove the fixture after verification.
+- Configure a recipient/channel separately. First send an explicitly labeled test
+  event through the actual alert pipeline without causing a real service outage.
+  Record event time, received time, recipient acknowledgment and resolution.
+- Verify persistent runnable jobs or rising retry counts trigger that same pipeline.
+  Confirm reconnect-required Items do not become generic scheduler-outage alerts.
+- Record missing-webhook detection separately: no receipts may mean no bank activity,
+  and this queue query alone cannot distinguish silence from broken delivery.
+
+Do not mark monitoring operational until collection, detection, delivery and recovery
+are each verified. Render frontend health is separate from Cloudflare banking health.
