@@ -130,3 +130,26 @@ test('guest calendar excludes speculative and already received income from proje
  assert.match(cell('12'),/\$1000<\/div>/);
  assert.match(cell('13'),/\$1300<\/div>/);
 });
+
+test('guest received paycheck lifecycle adjusts balance exactly once and reverses edits and deletion',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const handlers=core.split('\n').find(line=>line.includes("bind('form-mark-received','submit'")&&line.includes("bind('form-edit-paycheck','submit'"));
+ assert.ok(handlers);
+ const fields={},callbacks={};
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto,guestStorage:{setItem(){}},fields,callbacks,confirm:()=>true});
+ vm.runInContext(core,context);
+ vm.runInContext("state.balance=1000;state.paychecks=[{id:'p',name:'Salary',amount:200,date:day(),status:'actual'}];render=()=>{};toast=()=>{};closeModal=()=>{};log=()=>{};$=id=>fields[id]??={value:''};bind=(id,event,fn)=>callbacks[id]=fn;",context);
+ vm.runInContext(handlers,context);
+ vm.runInContext("fields['receive-paycheck-id']={value:'p'};fields['receive-paycheck-amount']={value:'200'};fields['receive-paycheck-date']={value:day()};",context);
+ const event={preventDefault(){}};
+ callbacks['form-mark-received'](event);
+ assert.equal(vm.runInContext('state.balance',context),1200);
+ callbacks['form-mark-received'](event);
+ assert.equal(vm.runInContext('state.balance',context),1200);
+ vm.runInContext("fields['edit-paycheck-id']={value:'p'};fields['edit-paycheck-name']={value:'Salary'};fields['edit-paycheck-amount']={value:'250'};fields['edit-paycheck-date']={value:day()};",context);
+ callbacks['form-edit-paycheck'](event);
+ assert.equal(vm.runInContext('state.balance',context),1250);
+ callbacks['paychecks-table-body']({target:{closest:()=>({dataset:{id:'p',payAction:'delete'}})}});
+ assert.equal(vm.runInContext('state.balance',context),1000);
+ assert.equal(vm.runInContext('state.paychecks.length',context),0);
+});
