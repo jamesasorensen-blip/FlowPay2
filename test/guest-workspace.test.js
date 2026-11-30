@@ -153,3 +153,29 @@ test('guest received paycheck lifecycle adjusts balance exactly once and reverse
  assert.equal(vm.runInContext('state.balance',context),1000);
  assert.equal(vm.runInContext('state.paychecks.length',context),0);
 });
+
+test('guest paycheck cutoff excludes potential and overdue income',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ vm.runInContext(`state.paychecks=[{status:'potential',date:plusDays(day(),1),amount:500},{status:'actual',date:plusDays(day(),-1),amount:400},{status:'received',date:plusDays(day(),2),amount:300},{status:'actual',date:plusDays(day(),5),amount:600}]`,context);
+ assert.equal(vm.runInContext('nextPayDate()',context),vm.runInContext('plusDays(day(),5)',context));
+ assert.equal(vm.runInContext('potentialIncomeThrough()',context),500);
+});
+test('paycheck persistence rolls back on storage failure',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ let saved;
+ vm.runInContext("state.balance=1000; state.paychecks=[]; toast=()=>{};",context);
+ context.guestStorageMock={setItem(k,v){saved=JSON.parse(v)}};
+ // Test the generated helper in isolation with an injectable storage adapter.
+ const helper=core.match(/function guestPersistPayChange\(before\)\{[^\n]+/)[0];
+ const isolated=vm.createContext({state:{balance:1500},guestStorage:context.guestStorageMock,toast(){}});
+ vm.runInContext(helper,isolated);
+ assert.equal(vm.runInContext('guestPersistPayChange({balance:1000})',isolated),true);
+ assert.equal(saved.balance,1500);
+ isolated.guestStorage.setItem=()=>{throw Error('quota')};
+ assert.equal(vm.runInContext('guestPersistPayChange({balance:1000})',isolated),false);
+ assert.equal(isolated.state.balance,1000);
+});
