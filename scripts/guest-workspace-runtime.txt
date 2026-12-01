@@ -9,16 +9,65 @@ function guestEmpty(){return {...structuredClone(defaults),balance:0,emergencyBu
 function guestReset(sample){
  try{guestStorage.setItem('previous-budget',JSON.stringify(state));}
  catch{toast('Could not back up this budget. No changes made.',true);return;}
- state=sample?guestSample():guestEmpty();save();reorder();render();renderGuestActivity();
+ const before=state;
+ state=sample?guestSample():guestEmpty();
+ try{guestStorage.setItem('budget',JSON.stringify(state));}catch{state=before;toast('Budget reset could not be saved. Your current budget is unchanged.',true);return;}
+ save();reorder();render();renderGuestActivity();
  $('guest-restore').hidden=false;
  toast(sample?'Sample budget restored.':'Empty guest budget ready. Enter your own balance, bills, and income.');
+}
+// Transaction correction logic; deliberately independent of presentation.
+function guestCorrectTransaction(id,replacement){
+ const transactions=state.manualTransactions||[];
+ const index=transactions.findIndex(tx=>tx.id===id);
+ if(index<0)throw Error('Transaction not found');
+ const old=transactions[index];
+ const signed=tx=>{
+  const cents=Math.round(tx.amount*100);
+  if(!Number.isSafeInteger(cents)||cents<=0||!['expense','income'].includes(tx.type))throw Error('Invalid transaction');
+  return tx.type==='expense'?-cents:cents;
+ };
+ const next=structuredClone(state);
+ const affectsBalance=old.affectsBalance===true;
+ let delta=affectsBalance?-signed(old):0;
+ if(replacement===null)next.manualTransactions.splice(index,1);
+ else{
+  const tx={...old,...replacement,id:old.id};
+  if(typeof tx.name!=='string'||!tx.name.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(tx.date)||tx.date>day())throw Error('Invalid transaction details');
+  const corrected=signed(tx);if(affectsBalance)delta+=corrected;tx.affectsBalance=affectsBalance;tx.amount=Math.round(tx.amount*100)/100;
+  next.manualTransactions[index]=tx;
+ }
+ const balance=Math.round(state.balance*100)+delta;
+ if(!Number.isSafeInteger(balance))throw Error('Invalid balance');
+ next.balance=balance/100;
+ guestStorage.setItem('budget',JSON.stringify(next));
+ state=next;
+ return next.balance;
+}
+function guestManageTransaction(tx){
+ const action=window.prompt('Transaction: '+tx.name+'\nType EDIT to correct it or DELETE to remove it.','EDIT');
+ if(action===null)return;
+ try{
+  if(action.trim().toUpperCase()==='DELETE'){
+   if(!window.confirm('Delete this transaction? '+(tx.affectsBalance===true?'Its effect on your balance will be reversed.':'Your confirmed balance will remain unchanged.')))return;
+   guestCorrectTransaction(tx.id,null);
+  }else if(action.trim().toUpperCase()==='EDIT'){
+   const name=window.prompt('Description',tx.name);if(name===null)return;
+   const amount=window.prompt('Amount',String(tx.amount));if(amount===null)return;
+   const date=window.prompt('Date (YYYY-MM-DD)',tx.date);if(date===null)return;
+   const type=window.prompt('Type: expense or income',tx.type);if(type===null)return;
+   if(!name.trim()||name.trim().length>120||!/^\d+(\.\d{1,2})?$/.test(amount.trim())||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw Error('Invalid transaction details');
+   guestCorrectTransaction(tx.id,{name:name.trim(),amount:Number(amount),date,type:type.trim().toLowerCase()});
+  }else{return;}
+  render();renderGuestActivity();toast('Transaction updated in this browser.');
+ }catch{toast('Transaction could not be updated. Check the details or reload before retrying.',true);}
 }
 function renderGuestActivity(){
  const list=$('guest-manual-list');if(!list)return;list.replaceChildren();
  for(const tx of [...(state.manualTransactions||[])].reverse()){
   const row=document.createElement('div');row.className='flex justify-between gap-3 p-3 border-b border-slate-200 dark:border-slate-700';
   const label=document.createElement('div');label.textContent=tx.name+' · '+tx.date;
-  const amount=document.createElement('strong');amount.textContent=(tx.type==='expense'?'-':'+')+money(tx.amount);row.append(label,amount);list.append(row);
+  const amount=document.createElement('strong');amount.textContent=(tx.type==='expense'?'-':'+')+money(tx.amount);row.append(label,amount);row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label','Edit or delete '+tx.name);row.title='Edit or delete transaction';row.addEventListener('click',()=>guestManageTransaction(tx));row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();guestManageTransaction(tx);}});list.append(row);
  }
  if(!list.childElementCount)list.textContent='No manual transactions yet. Add an expense or deposit below.';
  const recent=$('guest-recent-activity');recent.replaceChildren();
@@ -30,7 +79,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('guest-sample').addEventListener('click',()=>guestReset(true));
  $('guest-clear').textContent='Clear guest budget';
  $('guest-clear').addEventListener('click',()=>guestReset(false));
- restore.addEventListener('click',()=>{try{const prior=JSON.parse(guestStorage.getItem('previous-budget')||'null');if(!prior)return;state=prior;save();reorder();render();renderGuestActivity();toast('Previous guest budget restored.');}catch{toast('Could not restore the previous budget.',true)}});
+ restore.addEventListener('click',()=>{try{const prior=JSON.parse(guestStorage.getItem('previous-budget')||'null');if(!prior||typeof prior.balance!=='number'||!Number.isFinite(prior.balance))throw Error('Invalid backup');guestStorage.setItem('budget',JSON.stringify(prior));state=prior;save();reorder();render();renderGuestActivity();toast('Previous guest budget restored.');}catch{toast('Could not restore the previous budget.',true)}});
  $('guest-export').addEventListener('click',()=>{
   const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='flowpay-guest-budget.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -41,9 +90,16 @@ document.addEventListener('DOMContentLoaded',()=>{
  main.append(view);$('guest-tx-date').value=day();
  $('guest-transaction-form').addEventListener('submit',e=>{
   e.preventDefault();const amount=num($('guest-tx-amount').value),name=$('guest-tx-name').value.trim(),when=$('guest-tx-date').value,type=$('guest-tx-type').value;
-  if(!name||amount<=0||!when){toast('Enter a description, positive amount, and date.',true);return}
+  if(!name||!Number.isFinite(amount)||amount<=0||!when||!['expense','income'].includes(type)){toast('Enter a description, positive amount, and date.',true);return}
   if(when>day()){toast('Use the calendar or paycheck tools for future income and bills.',true);return}
-  state.manualTransactions??=[];state.manualTransactions.push({id:uid(),name,amount,date:when,type});state.balance+=type==='expense'?-amount:amount;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
+  const cents=Math.round(amount*100), balanceCents=Math.round(state.balance*100);
+  if(!Number.isSafeInteger(cents)||cents<=0||!Number.isSafeInteger(balanceCents+(type==='expense'?-cents:cents))){toast('Enter a valid currency amount.',true);return}
+  state.manualTransactions??=[];
+  const duplicate=state.manualTransactions.some(tx=>tx.type===type&&tx.date===when&&Math.round(tx.amount*100)===cents&&String(tx.name).trim().toLowerCase()===name.toLowerCase());
+  if(duplicate&&!window.confirm('An identical transaction already exists. Record another one?'))return;
+  const before=structuredClone(state);
+  state.manualTransactions.push({id:uid(),name,amount:cents/100,date:when,type,affectsBalance:true});state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));try{guestStorage.setItem('budget',JSON.stringify(state));}catch{state=before;toast('Transaction not saved. Your previous budget is unchanged. Reload or export your budget before retrying.',true);return}
+  change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
  });
  const originalSwitch=switchPage;switchPage=function(page){originalSwitch(page);if(page==='guest-activity'){$('header-page-title').textContent='Manual Transactions & Activity';renderGuestActivity()}};
  // Optional costs and pending deductions can be edited in the guest's own settings.
@@ -53,6 +109,6 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('btn-settings').addEventListener('click',()=>{$('guest-essentials').value=state.essentialSpending;$('guest-pending').value=state.pendingTransactions;});
  $('fp-welcome').hidden=true;
  const notice=document.createElement('p');notice.className='text-xs text-slate-500 dark:text-slate-300';notice.textContent='Guest tools run locally. Bank linking, cloud sync, and sign-in settings are available in the signed-in app.';settings.append(notice);
- loadGuestBudget();reorder();render();renderGuestActivity();save();
+ loadGuestBudget();reorder();render();renderGuestActivity();
 });
 

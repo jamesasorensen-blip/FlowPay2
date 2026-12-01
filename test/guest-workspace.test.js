@@ -19,7 +19,7 @@ test('guest persistence ignores production records and never writes production k
  const reads=[],writes=[];
  const storage={getItem:k=>{reads.push(k);return records.get(k)||null},setItem:(k,v)=>{writes.push(k);records.set(k,v)},removeItem:k=>records.delete(k)};
  const nodes={'guest-save-status':{textContent:''}};
- const context=vm.createContext({localStorage:storage,window:{addEventListener(){}},document:{getElementById:id=>nodes[id]},Intl,Number,String,Date,crypto:require('node:crypto').webcrypto,structuredClone,console});
+ const context=vm.createContext({localStorage:storage,window:{addEventListener(){}},document:{getElementById:id=>nodes[id],addEventListener(){}},Intl,Number,String,Date,crypto:require('node:crypto').webcrypto,structuredClone,console});
  vm.runInContext(scripts[0],context);
  const core=scripts.find(x=>x.includes('const defaults='));
  vm.runInContext(core,context);
@@ -35,3 +35,190 @@ test('guest persistence ignores production records and never writes production k
  assert.equal(records.get('sb-session'),'secret-session');
 });
 
+
+test('guest adapter preserves existing balances, backups and newer tab writes',()=>{
+ const key='flowpay_guest_v2:budget', backup='flowpay_guest_v2:autosave-backup';
+ const original=JSON.stringify({balance:0,bills:[],paychecks:[]});
+ const records=new Map([[key,original]]);
+ const storage={getItem:k=>records.has(k)?records.get(k):null,setItem:(k,v)=>records.set(k,v),removeItem:k=>records.delete(k)};
+ const context=vm.createContext({localStorage:storage,window:{},document:{addEventListener(){}},Intl,Number,String,Date});
+ vm.runInContext(scripts[0],context);
+ assert.equal(vm.runInContext("guestStorage.getItem('budget')",context),original);
+ vm.runInContext("guestStorage.setItem('budget',JSON.stringify({balance:-12.34}))",context);
+ assert.equal(records.get(backup),original);
+ const newer=JSON.stringify({balance:987.65});
+ records.set(key,newer);
+ assert.throws(()=>vm.runInContext("guestStorage.setItem('budget',JSON.stringify({balance:1}))",context),/another tab/);
+ assert.equal(records.get(key),newer);
+});
+test('invalid saved budget is never replaced by sample data',()=>{
+ const key='flowpay_guest_v2:budget',records=new Map([[key,'{broken']]);
+ const context=vm.createContext({localStorage:{getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,v)},window:{},document:{addEventListener(){}},Intl,Number,String,Date});
+ vm.runInContext(scripts[0],context);
+ assert.throws(()=>vm.runInContext("guestStorage.getItem('budget')",context));
+ assert.throws(()=>vm.runInContext("guestStorage.setItem('budget',JSON.stringify({balance:2840}))",context));
+ assert.equal(records.get(key),'{broken');
+});
+
+test('manual transaction corrections apply only the difference and persist before updating state',()=>{
+ const runtime=fs.readFileSync('scripts/guest-workspace-runtime.txt','utf8');
+ const code=runtime.slice(runtime.indexOf('function guestCorrectTransaction('),runtime.indexOf('function renderGuestActivity()'));
+ let fail=false, saved;
+ const context=vm.createContext({state:{balance:1000,manualTransactions:[{id:'a',name:'Groceries',amount:50,type:'expense',date:'2026-11-01',affectsBalance:true}]},structuredClone,day:()=> '2026-11-29',guestStorage:{setItem:(k,v)=>{if(fail)throw Error('storage failed');saved=JSON.parse(v)}}});
+ vm.runInContext(code,context);
+ assert.equal(vm.runInContext("guestCorrectTransaction('a',{amount:30})",context),1020);
+ assert.equal(saved.manualTransactions[0].amount,30);
+ fail=true;
+ assert.throws(()=>vm.runInContext("guestCorrectTransaction('a',null)",context),/storage failed/);
+ assert.equal(vm.runInContext('state.balance',context),1020);
+ fail=false;
+ assert.equal(vm.runInContext("guestCorrectTransaction('a',null)",context),1050);
+ assert.equal(saved.manualTransactions.length,0);
+});
+
+test('reconciled and legacy transactions do not change confirmed balance',()=>{
+ const runtime=fs.readFileSync('scripts/guest-workspace-runtime.txt','utf8');
+ const code=runtime.slice(runtime.indexOf('function guestCorrectTransaction('),runtime.indexOf('function renderGuestActivity()'));
+ const state={balance:800,manualTransactions:[{id:'old',name:'Old expense',amount:50,type:'expense',date:'2026-11-01'},{id:'reconciled',name:'Deposit',amount:100,type:'income',date:'2026-11-02',affectsBalance:false},{id:'new',name:'New expense',amount:25,type:'expense',date:'2026-11-29',affectsBalance:true}]};
+ const context=vm.createContext({state,structuredClone,day:()=> '2026-11-29',guestStorage:{setItem(){}}});
+ vm.runInContext(code,context);
+ assert.equal(vm.runInContext("guestCorrectTransaction('old',null)",context),800);
+ assert.equal(vm.runInContext("guestCorrectTransaction('reconciled',{amount:200})",context),800);
+ assert.equal(vm.runInContext("guestCorrectTransaction('reconciled',null)",context),800);
+ assert.equal(vm.runInContext("guestCorrectTransaction('new',null)",context),825);
+});
+
+test('monthly recurring bills retain original due day across short months and leap years',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ for(const [year,feb] of [[2027,'28'],[2028,'29']]){
+  const dates=vm.runInContext(`JSON.stringify(occurrences({id:'rent',frequency:'monthly',dueDate:'${year}-01-31'},'${year}-01-01','${year}-04-30').map(o=>o.date))`,context);
+  assert.deepEqual(JSON.parse(dates),[`${year}-01-31`,`${year}-02-${feb}`,`${year}-03-31`,`${year}-04-30`]);
+ }
+});
+
+test('guest spending cutoff ignores potential and overdue income and reserves same-day bills',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ const result=vm.runInContext(`
+ state.paychecks=[{status:'potential',date:plusDays(day(),1),amount:900},{status:'actual',date:plusDays(day(),-1),amount:200},{status:'actual',date:plusDays(day(),5),amount:500}];
+ state.bills=[{id:'same',name:'Rent',frequency:'monthly',dueDate:plusDays(day(),5),amount:100}];
+ state.paidOccurrences=[];state.includedNextMonthBillIds=[];
+ JSON.stringify({cutoff:nextPayDate(),expected:plusDays(day(),5),reserved:safeBreakdown().billTotal})
+ `,context);
+ const value=JSON.parse(result);assert.equal(value.cutoff,value.expected);assert.equal(value.reserved,100);
+});
+test('guest paycheck persistence rolls back on storage failure',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto,guestStorage:{setItem(){throw Error('storage failure')}}});
+ vm.runInContext(core,context);
+ assert.equal(vm.runInContext("toast=()=>{};state.balance=500;const snapshot=structuredClone(state);state.balance=700;guestPersistPayChange(snapshot);state.balance",context),500);
+});
+
+test('guest calendar excludes speculative and already received income from projected balances',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const calendar=core.slice(core.indexOf('function renderCalendar(){'),core.indexOf('function renderCalendar(){')+core.slice(core.indexOf('function renderCalendar(){')).indexOf('\n'));
+ const cells=[];
+ const grid={innerHTML:'',append(cell){cells.push(cell)}};
+ const context=vm.createContext({calendarMonth:'2027-01',day:()=> '2027-01-10',effectiveBalance:()=>1000,billsBetween:()=>[],state:{paychecks:[{name:'Potential',date:'2027-01-11',status:'potential',amount:500},{name:'Received',date:'2027-01-12',status:'received',amount:200},{name:'Expected',date:'2027-01-13',status:'actual',amount:300}]},$:()=>grid,document:{createElement:()=>({dataset:{},classList:{add(){}}})},money:n=>'$'+n,num:n=>Number(n)||0,esc:s=>s,showPast:true,potentialIncomeThrough:()=>0});
+ vm.runInContext(calendar+'\nrenderCalendar()',context);
+ const cell=d=>cells.find(c=>c.dataset.calendarDate==='2027-01-'+d).innerHTML;
+ assert.match(cell('09'),/—/);
+ assert.match(cell('11'),/\$1000<\/div>/);
+ assert.match(cell('12'),/\$1000<\/div>/);
+ assert.match(cell('13'),/\$1300<\/div>/);
+});
+
+test('guest received paycheck lifecycle adjusts balance exactly once and reverses edits and deletion',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const handlers=core.split('\n').find(line=>line.includes("bind('form-mark-received','submit'")&&line.includes("bind('form-edit-paycheck','submit'"));
+ assert.ok(handlers);
+ const fields={},callbacks={};
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto,guestStorage:{setItem(){}},fields,callbacks,confirm:()=>true});
+ vm.runInContext(core,context);
+ vm.runInContext("state.balance=1000;state.paychecks=[{id:'p',name:'Salary',amount:200,date:day(),status:'actual'}];render=()=>{};toast=()=>{};closeModal=()=>{};log=()=>{};",context);
+ vm.runInContext("{const $=id=>fields[id]??={value:''};const bind=(id,event,fn)=>callbacks[id]=fn;"+handlers+"}",context);
+ vm.runInContext("fields['receive-paycheck-id']={value:'p'};fields['receive-paycheck-amount']={value:'200'};fields['receive-paycheck-date']={value:day()};",context);
+ const event={preventDefault(){}};
+ callbacks['form-mark-received'](event);
+ assert.equal(vm.runInContext('state.balance',context),1200);
+ callbacks['form-mark-received'](event);
+ assert.equal(vm.runInContext('state.balance',context),1200);
+ vm.runInContext("fields['edit-paycheck-id']={value:'p'};fields['edit-paycheck-name']={value:'Salary'};fields['edit-paycheck-amount']={value:'250'};fields['edit-paycheck-date']={value:day()};",context);
+ callbacks['form-edit-paycheck'](event);
+ assert.equal(vm.runInContext('state.balance',context),1250);
+ callbacks['paychecks-table-body']({target:{closest:()=>({dataset:{id:'p',payAction:'delete'}})}});
+ assert.equal(vm.runInContext('state.balance',context),1000);
+ assert.equal(vm.runInContext('state.paychecks.length',context),0);
+});
+
+test('guest paycheck cutoff excludes potential and overdue income',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ vm.runInContext(`state.paychecks=[{status:'potential',date:plusDays(day(),1),amount:500},{status:'actual',date:plusDays(day(),-1),amount:400},{status:'received',date:plusDays(day(),2),amount:300},{status:'actual',date:plusDays(day(),5),amount:600}]`,context);
+ assert.equal(vm.runInContext('nextPayDate()',context),vm.runInContext('plusDays(day(),5)',context));
+ assert.equal(vm.runInContext('potentialIncomeThrough()',context),500);
+});
+test('paycheck persistence rolls back on storage failure',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ let saved;
+ vm.runInContext("state.balance=1000; state.paychecks=[]; toast=()=>{};",context);
+ context.guestStorageMock={setItem(k,v){saved=JSON.parse(v)}};
+ // Test the generated helper in isolation with an injectable storage adapter.
+ const helper=core.match(/function guestPersistPayChange\(before\)\{[^\n]+/)[0];
+ const isolated=vm.createContext({state:{balance:1500},guestStorage:context.guestStorageMock,toast(){}});
+ vm.runInContext(helper,isolated);
+ assert.equal(vm.runInContext('guestPersistPayChange({balance:1000})',isolated),true);
+ assert.equal(saved.balance,1500);
+ isolated.guestStorage.setItem=()=>{throw Error('quota')};
+ assert.equal(vm.runInContext('guestPersistPayChange({balance:1000})',isolated),false);
+ assert.equal(isolated.state.balance,1000);
+});
+
+test('generated paycheck handlers reconcile deposits and prevent double receipt',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const line=core.split('\n').find(x=>x.includes("bind('form-mark-received','submit'"));
+ assert.ok(line);
+ const handlers={},nodes={};
+ const context=vm.createContext({state:{balance:1000,paychecks:[{id:'a',name:'Salary',amount:500,date:'2026-11-30',status:'actual'}]},bind:(id,event,fn)=>handlers[id]=fn,$:id=>nodes[id]??=( {value:''}),structuredClone,day:()=> '2026-11-30',log(){},money:String,toast(){},closeModal(){},render(){},confirm:()=>true,guestPersistPayChange:()=>true});
+ vm.runInContext(line,context);
+ const submit={preventDefault(){}};
+ Object.assign(nodes,{'receive-paycheck-id':{value:'a'},'receive-paycheck-amount':{value:'500'},'receive-paycheck-date':{value:'2026-11-30'}});
+ handlers['form-mark-received'](submit);
+ assert.equal(context.state.balance,1500);
+ handlers['form-mark-received'](submit);
+ assert.equal(context.state.balance,1500);
+ Object.assign(nodes,{'edit-paycheck-id':{value:'a'},'edit-paycheck-name':{value:'Salary'},'edit-paycheck-amount':{value:'600'},'edit-paycheck-date':{value:'2026-11-30'}});
+ handlers['form-edit-paycheck'](submit);
+ assert.equal(context.state.balance,1600);
+ handlers['paychecks-table-body']({target:{closest:()=>({dataset:{id:'a',payAction:'delete'}})}});
+ assert.equal(context.state.balance,1000);
+});
+
+test('safe to spend reserves bills due on the next confirmed payday',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ vm.runInContext(`state.balance=1000;state.paychecks=[{status:'actual',date:plusDays(day(),5),amount:500},{status:'potential',date:plusDays(day(),1),amount:900}];state.bills=[{id:'b',name:'Rent',amount:200,frequency:'monthly',dueDate:plusDays(day(),5)}];state.paidOccurrences=[];state.includedNextMonthBillIds=[];state.essentialSpending=0;state.pendingTransactions=0;state.emergencyBuffer=0;effectiveBalance=()=>1000;selectedBankBalance=()=>null;`,context);
+ assert.equal(vm.runInContext('safeBreakdown().billTotal',context),200);
+ assert.equal(vm.runInContext('safeBreakdown().safe',context),800);
+});
+test('calendar displays past entries without replaying historical or potential income',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const cells=[];
+ class FixedDate extends Date {constructor(...args){super(...(args.length?args:['2026-11-15T12:00:00Z']))} static now(){return new FixedDate().getTime()}}
+ const grid={innerHTML:'',append(x){cells.push(x)}};
+ const context=vm.createContext({document:{addEventListener(){},getElementById:()=>grid,createElement:()=>({dataset:{},classList:{add(){}}})},window:{addEventListener(){}},Intl,Date:FixedDate,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ vm.runInContext(`calendarMonth='2026-11';effectiveBalance=()=>1000;state.bills=[];state.paychecks=[{name:'Historical deposit',status:'received',date:'2026-11-10',amount:300},{name:'Possible deposit',status:'potential',date:'2026-11-16',amount:500},{name:'Confirmed deposit',status:'actual',date:'2026-11-17',amount:200}];renderCalendar();`,context);
+ const cell=d=>cells.find(c=>c.dataset.calendarDate===d).innerHTML;
+ assert.match(cell('2026-11-10'),/Historical deposit/);
+ assert.match(cell('2026-11-10'),/—/);
+ assert.match(cell('2026-11-16'),/\$1,000\.00/);
+ assert.match(cell('2026-11-17'),/\$1,200\.00/);
+});

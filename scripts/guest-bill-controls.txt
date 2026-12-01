@@ -8,7 +8,18 @@ function guestBillIcon(b){
  const rules=[['electric',/electric|power|energy/],['internet',/internet|broadband|wifi/],['phone',/phone|mobile|cellular/],['prescription',/prescription|pharmacy|medication/],['health',/health insurance/],['insurance',/insurance/],['home',/rent|mortgage|housing/],['car',/car payment|auto loan|vehicle/],['student',/student|tuition|education/],['medical',/medical|hospital|doctor/],['credit',/credit card/],['loan',/loan/],['gym',/gym|fitness/],['stream',/streaming|netflix|hulu|disney|subscription/],['water',/water|sewer/],['gas',/natural gas|gas bill/],['food',/grocery|groceries/],['pet',/pet|veterinary/]];
  const id=rules.find(x=>x[1].test(text))?.[0]||'bill';return guestBillIcons.find(x=>x[0]===id);
 }
+// A payment changes the obligation only; the confirmed bank balance is independent.
+function guestToggleBill(key){
+ const next=structuredClone(state);
+ const paid=next.paidOccurrences.some(p=>(typeof p==='string'?p:p.key)===key);
+ if(paid)next.paidOccurrences=next.paidOccurrences.filter(p=>(typeof p==='string'?p:p.key)!==key);
+ else next.paidOccurrences.push(key);
+ next.activity.unshift({message:paid?'Bill payment reversed':'Bill marked paid',time:new Date().toISOString()});
+ try{guestStorage.setItem('budget',JSON.stringify(next));}catch{toast('Bill status not saved. Your previous budget is unchanged.',true);return;}
+ state=next;render();
+}
 function initGuestBillControls(){
+ toggleBill=guestToggleBill;
  const style=document.createElement('style');style.textContent=`
  #bills-table-body .guest-paid-detail{color:#94a3b8;text-decoration:line-through;text-decoration-thickness:2px;filter:grayscale(1)}
  #bills-table-body .guest-paid-detail .guest-bill-icon{position:relative;opacity:.55}
