@@ -189,9 +189,9 @@ html=replaceOnce(html,"}else nextLabel.append(document.createTextNode('None'));"
    for(let i=0;i<first.getUTCDay()+count;i++){const cell=document.createElement('span'),n=i-first.getUTCDay()+1;cell.style.cssText='border-radius:3px;line-height:16px';if(n>0){const key=month+'-'+String(n).padStart(2,'0');cell.textContent=n;const isToday=key===todayKey,isDue=key===next?.date;if(isToday||isDue){cell.style.background=isDue?'#dc2626':'#7c3aed';cell.style.color='white';if(isToday&&isDue)cell.style.outline='2px solid #7c3aed';cell.title=(isToday?'Today':'')+(isDue?' Bill due':'');}}days.append(cell);}
    const legend=document.createElement('div');legend.textContent='Today · Bill due';legend.style.cssText='text-align:center;margin-top:3px';mini.append(legend);
 `);
-html=replaceOnce(html,"$('fp2-safe').textContent=money(safeBreakdown().safe);",`$('fp2-safe').textContent=money(safeBreakdown().safe);
+html=replaceOnce(html,"$('safe-to-spend-amount').textContent=money(s.safe);",`$('safe-to-spend-amount').textContent=money(s.safe);
    const safeParts=safeBreakdown(),safeBalance=effectiveBalance();
-   let equation=$('guest-safe-equation');if(!equation){equation=document.createElement('div');equation.id='guest-safe-equation';equation.className='text-xs opacity-80';$('fp2-safe').before(equation);}
+   let equation=$('guest-safe-equation');if(!equation){equation=document.createElement('div');equation.id='guest-safe-equation';equation.className='text-xs opacity-80';$('safe-to-spend-amount').before(equation);}
    const deductions=[safeParts.billTotal,safeParts.nextTotal,num(state.essentialSpending),selectedBankBalance()===null?num(state.pendingTransactions):0,num(state.emergencyBuffer)];
    equation.textContent='('+money(safeBalance)+' − '+money(deductions[0])+deductions.slice(1).filter(v=>v!==0).map(v=>' − '+money(v)).join('')+') =';
 `);
