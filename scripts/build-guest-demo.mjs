@@ -175,6 +175,29 @@ html=replaceOnce(html,"if(!isPaid(o))eventMap[o.date].at(-1).amount","if(!isPaid
 html=replaceOnce(html,"if(p.date>=start&&p.date<=end)(eventMap[p.date]??=[]).push","if(p.date>=(calendarMonth+'-01'<start?calendarMonth+'-01':start)&&p.date<=end)(eventMap[p.date]??=[]).push");
 html=replaceOnce(html,"amount:p.status==='received'?0:num(p.amount)","amount:p.status==='actual'&&p.date>=start?num(p.amount):0");
 html=replaceOnce(html,'${money(running)}</div>','${s<start?"—":money(running)}</div>');
+
+html=replaceOnce(html,"when.textContent='('+weekdays[due.getUTCDay()]+', '+stamp+')';","when.textContent='('+(next.date===day()?'Today':weekdays[due.getUTCDay()])+', '+stamp+')';");
+html=replaceOnce(html,"}else nextLabel.append(document.createTextNode('None'));",` }else nextLabel.append(document.createTextNode('None'));
+   const nextCard=$('fp2-next').parentElement;
+   let mini=$('guest-next-mini-calendar');
+   if(!mini){mini=document.createElement('div');mini.id='guest-next-mini-calendar';mini.style.cssText='float:right;width:142px;margin:0 0 6px 8px;font-size:10px';nextCard.prepend(mini);}
+   mini.replaceChildren();
+   const todayKey=day(),month=todayKey.slice(0,7),partsMonth=month.split('-').map(Number),first=new Date(Date.UTC(partsMonth[0],partsMonth[1]-1,1)),count=new Date(Date.UTC(partsMonth[0],partsMonth[1],0)).getUTCDate();
+   const heading=document.createElement('div');heading.textContent=first.toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});heading.style.cssText='text-align:center;font-weight:600';mini.append(heading);
+   const days=document.createElement('div');days.style.cssText='display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center';mini.append(days);
+   for(const label of ['S','M','T','W','T','F','S']){const cell=document.createElement('span');cell.textContent=label;days.append(cell);}
+   for(let i=0;i<first.getUTCDay()+count;i++){const cell=document.createElement('span'),n=i-first.getUTCDay()+1;cell.style.cssText='border-radius:3px;line-height:16px';if(n>0){const key=month+'-'+String(n).padStart(2,'0');cell.textContent=n;const isToday=key===todayKey,isDue=key===next?.date;if(isToday||isDue){cell.style.background=isDue?'#dc2626':'#7c3aed';cell.style.color='white';if(isToday&&isDue)cell.style.outline='2px solid #7c3aed';cell.title=(isToday?'Today':'')+(isDue?' Bill due':'');}}days.append(cell);}
+   const legend=document.createElement('div');legend.textContent='Today · Bill due';legend.style.cssText='text-align:center;margin-top:3px';mini.append(legend);
+`);
+html=replaceOnce(html,"$('fp2-safe').textContent=money(safeBreakdown().safe);",`$('fp2-safe').textContent=money(safeBreakdown().safe);
+   const safeParts=safeBreakdown(),safeBalance=effectiveBalance();
+   let equation=$('guest-safe-equation');if(!equation){equation=document.createElement('div');equation.id='guest-safe-equation';equation.className='text-xs opacity-80';$('fp2-safe').before(equation);}
+   const deductions=[safeParts.billTotal,safeParts.nextTotal,num(state.essentialSpending),selectedBankBalance()===null?num(state.pendingTransactions):0,num(state.emergencyBuffer)];
+   equation.textContent='('+money(safeBalance)+' − '+money(deductions[0])+deductions.slice(1).filter(v=>v!==0).map(v=>' − '+money(v)).join('')+') =';
+`);
+html=replaceOnce(html,'<strong>Guest workspace</strong>','<strong>Guest workspace</strong><button type="button" id="guest-banner-dismiss" aria-label="Close Guest Workspace" class="ml-auto text-lg font-bold px-2">×</button>');
+html=html.replace('</body>',`<script>document.addEventListener('DOMContentLoaded',()=>{const banner=document.getElementById('guest-banner'),button=document.getElementById('guest-banner-dismiss');if(!banner||!button)return;try{if(sessionStorage.getItem('flowpay_guest_banner_dismissed')==='1')banner.hidden=true;}catch{}button.addEventListener('click',()=>{banner.hidden=true;try{sessionStorage.setItem('flowpay_guest_banner_dismissed','1')}catch{}});});</script></body>`);
+
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 console.log('Built isolated guest workspace from original FlowPay layout.');
 
