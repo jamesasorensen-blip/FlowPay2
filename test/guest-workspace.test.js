@@ -240,3 +240,21 @@ test('tax totals exclude projected income, future dates and other years; missing
  assert.equal(vm.runInContext('guestTaxBreakdown({...p,amount:900})',ctx),null);
  assert.equal(vm.runInContext('guestTaxBreakdown({...p,taxBreakdown:{...p.taxBreakdown,federal:-1}})',ctx),null);
 });
+
+test('2026 regular tax estimator matches federal bracket boundaries and NC rate',()=>{
+ const code=scripts.find(x=>x.includes('function guestEstimate2026('));assert.ok(code);
+ const ctx=vm.createContext({document:{addEventListener(){}}});vm.runInContext(code,ctx);
+ const estimate=(...args)=>vm.runInContext('guestEstimate2026('+args.map(x=>JSON.stringify(x)).join(',')+')',ctx);
+ for(const [status,boundary,tax] of [['single',12400,1240],['single',50400,5800],['joint',100800,11600],['head',17700,1770],['separate',12400,1240]]){
+ assert.equal(estimate(status,boundary,0,0,0,0,0,0,0).federal,tax);
+ }
+ const x=estimate('single',48500,16100,12750,0,0,0,4500,1650);
+ assert.equal(x.federal,3640);assert.equal(x.nc,1426.43);
+ assert.ok(Math.abs(x.federalRefund-860)<.001);
+ assert.ok(Math.abs(x.stateRefund-223.57)<.001);
+ assert.equal(estimate('single',10000,16100,12750,500,500,100,0,0).federalRefund,100);
+ assert.equal(estimate('single',12400,0,0,0,0,0,1240,0).federalRefund,0);
+ assert.equal(estimate('single',12400,0,0,0,0,0,1000,0).federalRefund,-240);
+ assert.equal(estimate('invalid',100,0,0,0,0,0,0,0),null);
+ assert.equal(estimate('single',-100,0,0,0,0,0,0,0),null);
+});
