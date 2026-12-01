@@ -222,3 +222,21 @@ test('calendar displays past entries without replaying historical or potential i
  assert.match(cell('2026-11-16'),/\$1,000\.00/);
  assert.match(cell('2026-11-17'),/\$1,200\.00/);
 });
+
+test('tax totals exclude projected income, future dates and other years; missing details stay unknown',()=>{
+ const code=scripts.find(x=>x.includes('function guestTaxTotals('));
+ assert.ok(code);
+ const ctx=vm.createContext({document:{addEventListener(){}}});
+ vm.runInContext(code,ctx);
+ vm.runInContext(`const p={status:'received',date:'2026-11-01',amount:800,taxBreakdown:{gross:100000,federal:10000,stateTax:3000,socialSecurity:4000,medicare:1000,other:2000}};
+ const records=[p,{status:'received',date:'2026-10-01',amount:500},{...p,status:'actual'},{...p,status:'potential'},{...p,date:'2025-11-01'},{...p,date:'2026-12-30'}];
+ const totals=guestTaxTotals(records,'2026','','2026-12-01');`,ctx);
+ assert.equal(vm.runInContext('totals.count',ctx),2);
+ assert.equal(vm.runInContext('totals.complete',ctx),1);
+ assert.equal(vm.runInContext('totals.net',ctx),130000);
+ assert.equal(vm.runInContext('totals.tax',ctx),18000);
+ assert.equal(vm.runInContext('totals.afterTax',ctx),82000);
+ assert.equal(vm.runInContext("guestTaxTotals(records,'2026','11','2026-12-01').net",ctx),80000);
+ assert.equal(vm.runInContext('guestTaxBreakdown({...p,amount:900})',ctx),null);
+ assert.equal(vm.runInContext('guestTaxBreakdown({...p,taxBreakdown:{...p.taxBreakdown,federal:-1}})',ctx),null);
+});
