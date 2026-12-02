@@ -4,6 +4,10 @@ function replaceOnce(text, from, to) {
   if (!text.includes(from)) throw new Error('Guest build source marker missing: '+from.slice(0,80));
   return text.replace(from,to);
 }
+const recoverySource=readFileSync(new URL('./guest-recovery-core.txt',import.meta.url),'utf8');
+const recoveryStorage=readFileSync(new URL('./guest-recovery-storage.txt',import.meta.url),'utf8');
+const recoveryUI=readFileSync(new URL('./guest-recovery-ui.txt',import.meta.url),'utf8');
+const recoveryRuntime=replaceOnce(recoverySource,'/* recovery-storage */',()=>recoveryStorage);
 const dateRuntime=readFileSync(new URL('./guest-date-format.txt',import.meta.url),'utf8');
 const taxPlanningRuntime=readFileSync(new URL('./guest-tax-planning.txt',import.meta.url),'utf8');
 const insightsRuntime=readFileSync(new URL('./guest-financial-insights.txt',import.meta.url),'utf8');
@@ -33,10 +37,11 @@ html=replaceOnce(html,'<head>',`<head>
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; manifest-src 'none'">
 <script>
+${recoveryRuntime}
 let guestBudgetRead=false, guestBudgetRaw=null, guestBudgetBlocked=false;
 const guestStorage={
  getItem(key){try{const raw=localStorage.getItem('flowpay_guest_v2:'+key);if(key==='budget'){guestBudgetRead=true;guestBudgetRaw=raw;if(raw!==null){try{const parsed=JSON.parse(raw);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||typeof parsed.balance!=='number'||!Number.isFinite(parsed.balance))throw Error('Invalid budget')}catch{guestBudgetBlocked=true;throw Error('Saved budget requires recovery')}}}return raw}catch(e){if(key==='budget'){guestBudgetBlocked=true;throw e}return null}},
- setItem(key,value){if(key==='budget'){if(!guestBudgetRead||guestBudgetBlocked)throw Error('Budget storage requires recovery');const current=localStorage.getItem('flowpay_guest_v2:'+key);if(current!==guestBudgetRaw){guestBudgetBlocked=true;throw Error('Budget changed in another tab')}if(current===value)return;if(current!==null)localStorage.setItem('flowpay_guest_v2:autosave-backup',current);localStorage.setItem('flowpay_guest_v2:'+key,value);guestBudgetRaw=value;return}localStorage.setItem('flowpay_guest_v2:'+key,value)},
+ setItem(key,value){if(key==='budget'){if(!guestBudgetRead||guestBudgetBlocked)throw Error('Budget storage requires recovery');const current=localStorage.getItem('flowpay_guest_v2:'+key);if(current!==guestBudgetRaw){guestBudgetBlocked=true;throw Error('Budget changed in another tab')}if(current===value)return;if(current!==null)localStorage.setItem('flowpay_guest_v2:autosave-backup',current);guestRecovery.write(localStorage,'flowpay_guest_v2:'+key,value);guestBudgetRaw=value;return}guestRecovery.write(localStorage,'flowpay_guest_v2:'+key,value)},
  removeItem(key){localStorage.removeItem('flowpay_guest_v2:'+key)}
 };
 ${dateRuntime}
@@ -61,6 +66,7 @@ html=html.replace(/\['↗ Bank transactions',\(\)=>view\('transactions'\)\]/g,"[
 html=replaceOnce(html,"if(btn)btn.click();else toast('Connect a Sandbox bank to view transactions.',true);","if(btn)btn.click();else {switchPage('guest-activity');renderGuestActivity();}");
 html=replaceOnce(html,"['Connect a bank (optional)',()=>{$id('app-sidebar')?.classList.remove('-translate-x-full');$id('sidebar-overlay')?.classList.remove('hidden')}]","['Enter your own starting balance',()=>$id('open-balance-btn')?.click()]");
 html=html.replaceAll("label.textContent='Cloud sync enabled'","label.textContent='Local guest workspace'");
+html=replaceOnce(html,'catch{state={...defaults}}','catch{state=guestEmpty()}');
 html=html.replace('function load(){','function loadGuestBudget(){').replace('function init(){load();','function init(){');
 html=html.replace(/localStorage/g,'guestStorage');
 // The adapter is the sole direct browser-storage access; all app reads/writes are namespaced.
@@ -69,7 +75,7 @@ html=html.replaceAll("return guestStorage.getItem('flowpay_guest_v2:'+key)","ret
 const adapterStart=html.indexOf('const guestStorage={');
 const adapterEnd=html.indexOf('\n};',adapterStart)+3;
 if(adapterStart<0||adapterEnd<3)throw new Error('Guest storage adapter missing');
-html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(')+html.slice(adapterEnd);
+html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(').replaceAll('guestRecovery.write(guestStorage,','guestRecovery.write(localStorage,')+html.slice(adapterEnd);
 html=replaceOnce(html,'<!-- AUTHENTICATION & REGISTRATION MODAL GATE -->','<!-- Guest workspace: no authentication controls -->');
 html=html.replace(/<div id="auth-modal"[\s\S]*?(?=    <!--)/,'');
 html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`<div id="modal-settings" class="fixed inset-0 bg-slate-950/80 z-[110] hidden items-center justify-center p-4">
@@ -229,6 +235,17 @@ html=replaceOnce(html,'</body>',()=>'<script id="guest-purchase-planner-script">
 html=replaceOnce(html,'</body>',()=>'<script id="guest-returns-script">\n'+returnsRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-credit-debt-script">\n'+debtRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-smart-shopping-script">\n'+shoppingRuntime+'\n</script>\n</body>');
+for(const [oldValue,newValue] of [
+  ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data)'],
+  ['localStorage.setItem(key, data)','guestRecovery.write(localStorage,key,data)'],
+  ['localStorage.setItem(storageKey,data)','guestRecovery.write(localStorage,storageKey,data)'],
+  ['localStorage.setItem(key,serialized)','guestRecovery.write(localStorage,key,serialized)'],
+  ['localStorage.setItem(planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}))','guestRecovery.write(localStorage,planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}))']
+]) html=replaceOnce(html,oldValue,newValue);
+html=html.replaceAll('localStorage.setItem(key,value);','guestRecovery.write(localStorage,key,value);');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-data-recovery-script">\n'+recoveryUI+'\n</script>\n</body>');
+const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
+html=replaceOnce(html,'<html lang="en" class="h-full">',()=>'<html lang="en" class="h-full" data-guest-version='+JSON.stringify(version)+'>');
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 console.log('Built isolated guest workspace from original FlowPay layout.');
 

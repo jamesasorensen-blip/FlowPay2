@@ -7,6 +7,8 @@ function guestSample(){
 }
 function guestEmpty(){return {...structuredClone(defaults),balance:0,emergencyBuffer:0,essentialSpending:0,pendingTransactions:0,savingsGoal:0,manualTransactions:[]};}
 function guestReset(sample){
+ try{guestRecovery.snapshot(localStorage,'Before budget reset');}
+ catch{toast('Could not save a recovery snapshot. No changes made.',true);return;}
  try{guestStorage.setItem('previous-budget',JSON.stringify(state));}
  catch{toast('Could not back up this budget. No changes made.',true);return;}
  const before=state;
@@ -79,8 +81,9 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('guest-sample').addEventListener('click',()=>guestReset(true));
  $('guest-clear').textContent='Clear guest budget';
  $('guest-clear').addEventListener('click',()=>guestReset(false));
- restore.addEventListener('click',()=>{try{const prior=JSON.parse(guestStorage.getItem('previous-budget')||'null');if(!prior||typeof prior.balance!=='number'||!Number.isFinite(prior.balance))throw Error('Invalid backup');guestStorage.setItem('budget',JSON.stringify(prior));state=prior;save();reorder();render();renderGuestActivity();toast('Previous guest budget restored.');}catch{toast('Could not restore the previous budget.',true)}});
+ restore.addEventListener('click',()=>{if(!window.confirm('Replace the current budget with the previous reset copy?'))return;try{guestRecovery.snapshot(localStorage,'Before legacy budget restore');const prior=JSON.parse(guestStorage.getItem('previous-budget')||'null');if(!prior||typeof prior.balance!=='number'||!Number.isFinite(prior.balance))throw Error('Invalid backup');guestStorage.setItem('budget',JSON.stringify(prior));state=prior;save();reorder();render();renderGuestActivity();toast('Previous guest budget restored.');}catch{toast('Could not restore the previous budget.',true)}});
  $('guest-export').addEventListener('click',()=>{
+  if(!window.confirm('Download an unencrypted budget-only file containing private financial information? Use Data Protection & Recovery for a complete workspace backup.'))return;
   const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='flowpay-guest-budget.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
@@ -109,6 +112,13 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('btn-settings').addEventListener('click',()=>{$('guest-essentials').value=state.essentialSpending;$('guest-pending').value=state.pendingTransactions;});
  $('fp-welcome').hidden=true;
  const notice=document.createElement('p');notice.className='text-xs text-slate-500 dark:text-slate-300';notice.textContent='Guest tools run locally. Bank linking, cloud sync, and sign-in settings are available in the signed-in app.';settings.append(notice);
- loadGuestBudget();reorder();render();renderGuestActivity();
+ guestRecovery.locked(()=>{
+   guestRecovery.recover(localStorage);
+   loadGuestBudget();
+ }).catch(()=>{
+   guestBudgetBlocked=true;
+   state=guestEmpty();
+   toast('Budget recovery is blocked. Saved records were left in place.',true);
+ }).finally(()=>{reorder();render();renderGuestActivity();});
 });
 

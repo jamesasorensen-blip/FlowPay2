@@ -1,0 +1,224 @@
+const guestRecovery=(()=>{
+  'use strict';
+  const prefix='flowpay_guest_v2:', journalKey=prefix+'recovery-journal-v1', snapshotsKey=prefix+'recovery-snapshots-v1';
+  const settingsKey=prefix+'recovery-settings-v1';
+  const limit=4*1024*1024, iterations=600000;
+  const modules={
+    budget:'Budget, bills, balances, accounts, activity, paychecks and Tax Center',
+    'tax-estimated-payments-2026':'Estimated tax payments',
+    'insights-expense-categories-v1':'Financial Insights categories',
+    'insights-shifts-v1':'Work logs',
+    'purchase-planner-v1':'Purchase Planner',
+    'returns-v1':'Returns & Refunds and warranties',
+    'credit-debt-v1':'Credit & Debt, scores and net worth',
+    'smart-shopping-v1':'Smart Shopping and fuel',
+    'activity-tab-collapsed':'Activity display preference'
+  };
+  const keys=Object.keys(modules);
+  const independent=keys.filter(k=>['tax-estimated-payments-2026','insights-shifts-v1','activity-tab-collapsed'].includes(k));
+  const bytes=text=>new TextEncoder().encode(text);
+  const fail=message=>{throw Error(message);};
+  const capture=storage=>Object.fromEntries(keys.map(k=>[k,storage.getItem(prefix+k)]));
+  const same=(a,b)=>keys.every(k=>a[k]===b[k]);
+  const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+  const isMoney=n=>Number.isSafeInteger(n)&&n>=0;
+  const identity=value=>(typeof value==='string'&&value.length>0&&value.length<=1000)||
+    (typeof value==='number'&&Number.isSafeInteger(value));
+  const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
+    Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+  const secret=/^(?:password|passphrase|access[_-]?token|refresh[_-]?token|token|secret|api[_-]?key|authorization|credential[s]?|cvv|card[_-]?number|routing[_-]?number|__proto__|constructor|prototype)$/i;
+  const money=/^(?:amount|balance|price|quantity|principal|interest|fees|cost|gross|shipping|tax|value|limit|net|refund|annual|apr|original|target|emergencyBuffer|pendingTransactions|essentialSpending|savingsGoal)$/;
+  const nonnegative=/^(?:amount|price|quantity|principal|interest|fees|cost|shipping|apr|limit|annual|original|target|emergencyBuffer|essentialSpending|savingsGoal)$/;
+  function scan(value,depth=0,label='') {
+    if(depth>32)fail('A record is nested too deeply.');
+    if(typeof value==='number'&&!Number.isFinite(value))fail('A record contains an invalid number.');
+    if(value!==null&&money.test(label)&&typeof value!=='object'&&
+      (typeof value!=='number'||Math.abs(value)>Number.MAX_SAFE_INTEGER/100||(nonnegative.test(label)&&value<0))) {
+      fail('A record contains an invalid financial value.');
+    }
+    if(typeof value==='string'&&value.length>250000)fail('A text field exceeds recovery limits.');
+    if(Array.isArray(value)) {
+      if(value.length>50000)fail('A record list exceeds recovery limits.');
+      const ids=new Set();
+      for(const row of value) {
+        if(object(row)&&Object.hasOwn(row,'id')) {
+          if(!identity(row.id)||ids.has(String(row.id)))fail('A record list contains invalid or duplicate identifiers.');
+          ids.add(String(row.id));
+        }
+        scan(row,depth+1);
+      }
+    } else if(object(value)) {
+      for(const [key,field] of Object.entries(value)) {
+        if(secret.test(key))fail('A record contains unsupported credential or reserved fields.');
+        if(/^(?:date|dueDate|next|desired|start|end|promoEnd|deadline|origination|maturity|closing|verified)$/.test(key)&&
+          field&&typeof field==='string'&&!date(field))fail('A record contains an invalid calendar date.');
+        scan(field,depth+1,key);
+      }
+    }
+  }
+  function validate(records) {
+    if(!object(records)||Object.keys(records).length!==keys.length||!keys.every(k=>Object.hasOwn(records,k)))fail('Workspace categories are missing or unknown.');
+    const parsed={}, counts={};
+    for(const key of keys) {
+      const raw=records[key];
+      if(raw===null){counts[key]=0;continue;}
+      if(typeof raw!=='string'||raw.length>limit)fail('Invalid stored category.');
+      if(key==='activity-tab-collapsed'){
+        if(!['0','1','true','false'].includes(raw))fail('Invalid activity preference.');
+        counts[key]=1;continue;
+      }
+      let value;
+      try {value=JSON.parse(raw);}catch{fail('Unreadable '+modules[key]+' records.');}
+      if(key==='budget'&&(!object(value)||typeof value.balance!=='number'||!Number.isFinite(value.balance)))fail('Invalid budget balance.');
+      if(key==='budget') {
+        for(const field of ['bills','paychecks','manualTransactions','paidOccurrences','taxHistory','taxFreelance','taxBusinessExpenses','activity']){
+          if(value[field]!==undefined&&!Array.isArray(value[field]))fail('Invalid budget list.');
+        }
+        for(const tx of value.manualTransactions||[]) {
+          if(!object(tx)||!identity(tx.id)||!date(tx.date)||typeof tx.amount!=='number'||tx.amount<=0||
+            !['income','expense'].includes(tx.type))fail('Invalid manual transaction.');
+        }
+      }
+      const arrays={'purchase-planner-v1':['plans','completed'],'returns-v1':['purchases'],
+        'credit-debt-v1':['accounts','assets','scores','snapshots'],'smart-shopping-v1':['products','quotes','lists','fuel','imports']}[key];
+      if(arrays&&(!object(value)||!arrays.every(k=>Array.isArray(value[k]))))fail('Invalid '+modules[key]+' structure.');
+      if(!arrays&&key!=='budget'&&!Array.isArray(value))fail('Invalid '+modules[key]+' record list.');
+      function rows(items,test,kind) {
+        if(!items.every(row=>object(row)&&test(row)))fail('Invalid '+kind+' records.');
+      }
+      const numeric=n=>typeof n==='number'&&Number.isFinite(n);
+      const marked=row=>identity(row.id);
+      const named=row=>marked(row)&&typeof row.name==='string'&&row.name.length>0;
+      const planner=key==='purchase-planner-v1', credit=key==='credit-debt-v1';
+      if(key==='budget'){
+        rows(value.bills||[],b=>named(b)&&numeric(b.amount)&&date(b.dueDate),'bill');
+        rows(value.paychecks||[],p=>named(p)&&numeric(p.amount)&&date(p.date)&&['actual','potential','received'].includes(p.status),'paycheck');
+        const paid=(value.paidOccurrences||[]).map(row=>typeof row==='string'?row:row?.key);
+        if(paid.some(k=>typeof k!=='string')||new Set(paid).size!==paid.length)fail('Invalid or duplicate paid bill occurrence.');
+      }
+      if(key==='tax-estimated-payments-2026'&&(value.length!==4||
+        !value.every(v=>object(v)&&['federal','state'].every(k=>Number.isSafeInteger(v[k])&&v[k]>=0&&v[k]<=1000000000)))){
+        fail('Invalid estimated tax payments.');
+      }
+      if(key==='insights-shifts-v1')rows(value,r=>marked(r)&&date(r.date)&&typeof r.employer==='string'&&
+        Number.isInteger(r.minutes)&&r.minutes>0&&r.minutes<1440,'work log');
+      if(key==='insights-expense-categories-v1'&&(!value.every(row=>Array.isArray(row)&&row.length===2&&
+        row.every(part=>typeof part==='string'))||new Set(value.map(row=>row[0])).size!==value.length))fail('Invalid financial category annotations.');
+      if(planner){
+        rows(value.plans,r=>named(r)&&date(r.desired)&&(r.next===null||date(r.next))&&Number.isSafeInteger(r.price)&&
+          Number.isInteger(r.quantity)&&r.quantity>0&&Number.isInteger(r.taxBps)&&r.taxBps>=0&&r.taxBps<=10000&&
+          Number.isSafeInteger(r.shipping)&&['once','weekly','monthly'].includes(r.recurrence)&&Array.isArray(r.prices),'purchase plan');
+        rows(value.completed,r=>named(r)&&date(r.date)&&Number.isSafeInteger(r.cost),'completed purchase');
+      }
+      if(credit){
+        rows(value.accounts,r=>named(r)&&numeric(r.balance)&&Array.isArray(r.history)&&Array.isArray(r.events)&&
+          ['Monthly','Biweekly','Weekly','Quarterly','Annually'].includes(r.frequency),'debt account');
+        rows(value.scores,r=>marked(r)&&date(r.date)&&typeof r.bureau==='string'&&typeof r.model==='string'&&
+          Number.isInteger(r.score)&&r.score>=300&&r.score<=850,'credit score');
+        rows(value.assets,r=>named(r)&&numeric(r.value)&&r.value>=0,'asset');
+        rows(value.snapshots,r=>marked(r)&&date(r.date)&&['assets','liabilities','net'].every(k=>numeric(r[k])),'net worth snapshot');
+      }
+      if(key==='smart-shopping-v1'){
+        rows(value.products,r=>named(r)&&numeric(r.size)&&r.size>0&&typeof r.unit==='string','shopping product');
+        rows(value.quotes,r=>marked(r)&&date(r.date)&&Number.isSafeInteger(r.price)&&typeof r.retailer==='string'&&
+          typeof r.location==='string'&&numeric(r.size)&&r.size>0,'price observation');
+        rows(value.fuel,r=>marked(r)&&date(r.date)&&Number.isSafeInteger(r.price)&&r.price>0&&
+          typeof r.station==='string'&&typeof r.location==='string'&&typeof r.grade==='string','fuel observation');
+        rows(value.lists,r=>named(r)&&Array.isArray(r.items)&&typeof r.location==='string','shopping list');
+        if(!object(value.budgets)||new Set(value.imports).size!==value.imports.length)fail('Invalid shopping budgets or imported references.');
+      }
+      scan(value);
+      parsed[key]=value;
+      counts[key]=Array.isArray(value)?value.length:
+        Object.values(value).reduce((n,v)=>n+(Array.isArray(v)?v.length:0),key==='budget'?1:0);
+    }
+    const shop=parsed['smart-shopping-v1'];
+    if(shop){
+      const products=new Set(shop.products.map(p=>p?.id));
+      if(shop.products.some(p=>!identity(p?.id))||shop.quotes.some(q=>!identity(q?.id)||!products.has(q.product))||
+        shop.lists.some(l=>!identity(l?.id)||!Array.isArray(l.items)||l.items.some(i=>!products.has(i?.product))||
+          new Set(l.items.map(i=>i.product)).size!==l.items.length))fail('Smart Shopping has broken product references.');
+    }
+    const returned=parsed['returns-v1'];
+    const seen=new Set();
+    if(returned)for(const p of returned.purchases){
+      if(!identity(p?.id)||typeof p.name!=='string'||!date(p.date)||!isMoney(p.price)||!Number.isInteger(p.quantity)||p.quantity<1||!Array.isArray(p.returns)||!Array.isArray(p.warranties))fail('Invalid return purchase.');
+      for(const row of p.returns){
+        if(!identity(row?.id)||!Array.isArray(row.receipts))fail('Invalid return record.');
+        for(const receipt of row.receipts){
+          if(!identity(receipt?.id)||!date(receipt.date)||!isMoney(receipt.amount)||seen.has(String(receipt.id)))fail('Duplicate or invalid refund receipt.');
+          seen.add(String(receipt.id));
+          const tx=parsed.budget?.manualTransactions?.find(t=>t.id==='return-refund:'+receipt.id);
+          if(tx&&(tx.source!=='returns-refund'||Math.round(tx.amount*100)!==receipt.amount))fail('A refund receipt conflicts with its budget transaction.');
+        }
+      }
+    }
+    const plan=parsed['purchase-planner-v1'], debt=parsed['credit-debt-v1'], budget=parsed.budget;
+    const warnings=[];
+    const transactions=new Set((budget?.manualTransactions||[]).map(row=>String(row.id)));
+    const bills=new Set((budget?.bills||[]).map(row=>String(row.id)));
+    if(returned?.purchases.some(p=>p.expenseId&&!transactions.has(String(p.expenseId))))warnings.push('Some returns reference a removed budget expense.');
+    if(debt?.accounts.some(a=>a.billId&&!bills.has(String(a.billId))))warnings.push('Some debt accounts reference a removed bill.');
+    if(plan?.completed.some(a=>a.recorded&&!transactions.has(String(a.id))))warnings.push('Some recorded purchase completions reference a removed transaction.');
+    return {counts,warnings};
+  }
+  const hex=buffer=>Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,'0')).join('');
+  const checksum=async text=>hex(await crypto.subtle.digest('SHA-256',bytes(text)));
+  function b64(bytes) {
+    let binary='';
+    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return btoa(binary);
+  }
+  function unb64(text) {
+    if(typeof text!=='string'||text.length>limit||!/^[A-Za-z0-9+/]*={0,2}$/.test(text))fail('Invalid encrypted backup.');
+    return Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+  }
+  async function derive(password,salt) {
+    const key=await crypto.subtle.importKey('raw',bytes(password),'PBKDF2',false,['deriveKey']);
+    return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations,hash:'SHA-256'},key,
+      {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  }
+  async function encode(records,password='',appVersion='full-guest') {
+    const {counts}=validate(records);
+    const payload=JSON.stringify({schema:1,app:'FlowPay Full Guest',appVersion,created:new Date().toISOString(),counts,records});
+    const data=JSON.stringify({format:'flowpay-workspace',version:1,payload,digest:await checksum(payload)});
+    if(!password){
+      if(bytes(data).length>limit)fail('Workspace is too large for a portable backup.');
+      return data;
+    }
+    const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:bytes('flowpay-workspace-encrypted-v1')},
+      await derive(password,salt),bytes(data));
+    const result=JSON.stringify({format:'flowpay-workspace-encrypted',version:1,kdf:'PBKDF2-SHA256',iterations,
+      cipher:'AES-256-GCM',salt:b64(salt),iv:b64(iv),data:b64(new Uint8Array(cipher))});
+    if(bytes(result).length>limit)fail('Workspace is too large for an encrypted backup.');
+    return result;
+  }
+  async function decode(text,password='') {
+    if(typeof text!=='string'||bytes(text).length>limit)fail('Backup exceeds the 4 MiB import limit.');
+    let outer=JSON.parse(text);
+    if(outer?.version!==1)fail('Unsupported backup version.');
+    if(outer.format==='flowpay-workspace-encrypted'){
+      if(outer.iterations!==iterations||outer.kdf!=='PBKDF2-SHA256'||outer.cipher!=='AES-256-GCM')fail('Unsupported encryption parameters.');
+      const salt=unb64(outer.salt),iv=unb64(outer.iv),data=unb64(outer.data);
+      if(salt.length!==16||iv.length!==12||data.length<16)fail('Invalid encrypted backup.');
+      if(!password)fail('Enter the backup password.');
+      try {
+        const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:bytes('flowpay-workspace-encrypted-v1')},
+          await derive(password,salt),data);
+        outer=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain));
+      } catch {fail('Incorrect password or damaged encrypted backup.');}
+    }
+    if(outer?.format!=='flowpay-workspace'||outer.version!==1||typeof outer.payload!=='string'||
+      await checksum(outer.payload)!==outer.digest)fail('Backup integrity verification failed.');
+    const data=JSON.parse(outer.payload);
+    if(data?.schema!==1||data.app!=='FlowPay Full Guest'||typeof data.appVersion!=='string'||!Number.isFinite(Date.parse(data.created))) {
+      fail('Unsupported backup schema.');
+    }
+    const validation=validate(data.records);
+    if(!object(data.counts)||keys.some(k=>data.counts[k]!==validation.counts[k]))fail('Backup record counts do not match.');
+    return {...data,...validation};
+  }
+  /* recovery-storage */
+  return {keys,modules,independent,limit,settingsKey,capture,same,validate,encode,decode,snapshot,snapshots,restore,recover,write,locked};
+})();

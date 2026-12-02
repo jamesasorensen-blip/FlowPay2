@@ -1,0 +1,85 @@
+﻿  function snapshots(storage) {
+    const raw=storage.getItem(snapshotsKey);
+    if(raw===null)return [];
+    const rows=JSON.parse(raw);
+    if(!Array.isArray(rows)||rows.length>3||!rows.every(row=>object(row)&&typeof row.id==='string'&&object(row.records))) {
+      fail('Local snapshot index is unreadable.');
+    }
+    return rows;
+  }
+  function snapshot(storage,reason,records=capture(storage)) {
+    const existing=snapshots(storage);
+    if(same(existing[0]?.records||{},records))return existing[0];
+    const row={id:crypto.randomUUID(),created:new Date().toISOString(),reason,records};
+    const candidates=[row,...existing].slice(0,3);
+    while(candidates.length>1&&JSON.stringify(candidates).length>1400000)candidates.pop();
+    const value=JSON.stringify(candidates);
+    if(value.length>1400000)fail('Workspace is too large for a local snapshot. Download a backup.');
+    storage.setItem(snapshotsKey,value);
+    return row;
+  }
+  function journal(storage) {
+    const raw=storage.getItem(journalKey);
+    if(raw===null)return null;
+    const entry=JSON.parse(raw);
+    if(!object(entry)||entry.version!==1||!object(entry.before)||
+      !Object.keys(entry.before).length||!Object.entries(entry.before).every(([k,v])=>keys.includes(k)&&(v===null||typeof v==='string'))) {
+      fail('Restore journal is invalid. Saved financial records were left in place.');
+    }
+    return entry;
+  }
+  function recover(storage) {
+    const entry=journal(storage);
+    if(!entry)return false;
+    const changed=Object.entries(entry.before).filter(([key,raw])=>storage.getItem(prefix+key)!==raw);
+    // Free space occupied by partially applied replacement values before restoring originals.
+    for(const [key] of changed)storage.removeItem(prefix+key);
+    for(const [key,raw] of changed)if(raw!==null)storage.setItem(prefix+key,raw);
+    storage.removeItem(journalKey);
+    return true;
+  }
+  function restore(storage,expected,target) {
+    validate(target);
+    if(journal(storage))fail('Finish the interrupted recovery before restoring.');
+    if(!same(capture(storage),expected))fail('Workspace changed after the preview. Select the backup again.');
+    const changed=keys.filter(k=>expected[k]!==target[k]);
+    if(!changed.length)return false;
+    snapshot(storage,'Before restore',expected);
+    if(!same(capture(storage),expected))fail('Workspace changed after the preview. Select the backup again.');
+    storage.setItem(journalKey,JSON.stringify({version:1,before:Object.fromEntries(changed.map(k=>[k,expected[k]]))}));
+    try{
+      for(const key of changed)if(target[key]===null)storage.removeItem(prefix+key);
+      for(const key of changed)if(target[key]!==null)storage.setItem(prefix+key,target[key]);
+      storage.removeItem(journalKey);
+    }catch{
+      try{recover(storage);}
+      catch{fail('Restore interrupted. The recovery journal was retained. Reopen this workspace to retry rollback.');}
+      fail('Restore could not be saved. Original workspace records were restored.');
+    }
+    return true;
+  }
+  function hasRemoval(oldValue,newValue) {
+    if(Array.isArray(oldValue)&&Array.isArray(newValue)) {
+      if(oldValue.length>newValue.length)return true;
+      const known=new Map(newValue.filter(row=>object(row)&&identity(row.id)).map(row=>[String(row.id),row]));
+      return oldValue.some(row=>object(row)&&identity(row.id)&&
+        (!known.has(String(row.id))||hasRemoval(row,known.get(String(row.id)))));
+    }
+    return object(oldValue)&&object(newValue)&&Object.keys(oldValue).some(k=>
+      hasRemoval(oldValue[k],newValue[k])||(!(k in newValue)&&Array.isArray(oldValue[k])&&oldValue[k].length));
+  }
+  function write(storage,fullKey,value,significant=false) {
+    if(journal(storage))fail('An interrupted restore must finish before new changes can be saved.');
+    const previous=storage.getItem(fullKey);
+    if(previous===value)return;
+    if(keys.includes(fullKey.slice(prefix.length))&&previous!==null) {
+      let removal=significant;
+      try{removal||=hasRemoval(JSON.parse(previous),JSON.parse(value));}catch{}
+      if(removal)snapshot(storage,'Before a material workspace change');
+    }
+    storage.setItem(fullKey,value);
+  }
+  function locked(fn) {
+    return typeof navigator!=='undefined'&&navigator.locks ?
+      navigator.locks.request('flowpay-recovery-workspace',fn):Promise.resolve().then(fn);
+  }
