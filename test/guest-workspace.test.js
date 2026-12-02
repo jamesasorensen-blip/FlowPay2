@@ -270,3 +270,16 @@ test('historical tax records contribute to tax totals without modifying budget p
  assert.equal(vm.runInContext('budget.paychecks.length',ctx),1);
  assert.equal(vm.runInContext('guestTaxRecords({}).length',ctx),0);
 });
+
+test('bulk historical entry validates dates, cents and duplicate rows before saving',()=>{
+ const code=scripts.find(x=>x.includes('function bulkValidate('));assert.ok(code);
+ const start=code.indexOf('function bulkValidate('),end=code.indexOf('const bulkButton=',start);
+ const ctx=vm.createContext({});vm.runInContext(code.slice(start,end),ctx);
+ const row={name:'Employer',date:'2026-01-09',amount:'450.25'};
+ const validate=(rows,existing=[])=>vm.runInContext('bulkValidate('+JSON.stringify(rows)+','+JSON.stringify(existing)+',"2026-12-01")',ctx);
+ assert.equal(validate([row,row]).duplicates,1);
+ assert.equal(validate([row],[{status:'received',date:row.date,amount:450.25}]).duplicates,1);
+ assert.equal(validate([row]).records[0].taxOnly,true);
+ assert.equal(validate([row]).records[0].amount,450.25);
+ for(const bad of [{date:'2026-02-30'},{date:'2026-12-02'},{amount:'0'},{amount:'1.001'},{name:''}])assert.ok(validate([row,{...row,...bad}]).error);
+});
