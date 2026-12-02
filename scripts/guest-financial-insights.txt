@@ -11,7 +11,8 @@
     const rows = [];
     const paychecks = new Set();
     const manual = new Set();
-    const mirrors = new Map();
+    const transactions = Array.isArray(budget.manualTransactions) ? budget.manualTransactions : [];
+        const mirrors = new Map();
     const receivedKeys = new Map();
     const mirroredKey = (date, cents, name) =>
       JSON.stringify([date, cents, String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase()]);
@@ -20,6 +21,8 @@
         field => typeof field === 'string' && field.trim().toLowerCase() === 'transfer'
       ) && insightsDate(entry.date) && typeof entry.amount === 'number' &&
       Number.isSafeInteger(Math.round(entry.amount * 100)) && Math.round(entry.amount * 100) > 0;
+    const expenses = new Map(transactions.filter(entry => eligible(entry) && entry.type === 'expense' && entry.id != null)
+      .map(entry => [String(entry.id),entry]));
     for (const entry of Array.isArray(budget.paychecks) ? budget.paychecks : []) {
       if (!eligible(entry) || !['received', 'actual', 'potential'].includes(entry.status)) continue;
       const id = entry.id == null ? null : String(entry.id);
@@ -34,12 +37,18 @@
         if (id !== null) receivedKeys.set(id, key);
       }
     }
-    for (const entry of Array.isArray(budget.manualTransactions) ? budget.manualTransactions : []) {
+    for (const entry of transactions) {
       if (!eligible(entry) || !['income', 'expense'].includes(entry.type)) continue;
       const id = entry.id == null ? null : String(entry.id);
       if (id !== null && manual.has(id)) continue;
       if (id !== null) manual.add(id);
       const cents = Math.round(entry.amount * 100);
+      if (entry.source === 'returns-refund') {
+        const expense = entry.expenseId == null ? null : expenses.get(String(entry.expenseId));
+        rows.push({date:entry.date,cents:expense ? -cents : cents,kind:expense ? 'expense' : 'refund',
+          category:expense?.category,transactionId:expense ? String(expense.id) : id,description:entry.name,refund:true});
+        continue;
+      }
       if (entry.type === 'income') {
         const key = mirroredKey(entry.date, cents, entry.name);
         const unmatched = mirrors.get(key) || 0;
@@ -71,13 +80,13 @@
   }
 
   function insightsTotals(rows, month, lastDay) {
-    const totals = {income: null, expense: null, expected: null, potential: null};
+    const totals = {income: null, expense: null, expected: null, potential: null, refund: null};
     for (const row of rows) {
       if (!row.date.startsWith(month + '-')) continue;
-      if ((row.kind === 'income' || row.kind === 'expense') && Number(row.date.slice(8)) > lastDay) continue;
+      if (['income','expense','refund'].includes(row.kind) && Number(row.date.slice(8)) > lastDay) continue;
       totals[row.kind] = (totals[row.kind] ?? 0) + row.cents;
     }
-    totals.remaining = totals.income === null || totals.expense === null ? null : totals.income - totals.expense;
+    totals.remaining = totals.income === null || totals.expense === null ? null : totals.income - totals.expense + (totals.refund ?? 0);
     totals.savingsRate = totals.remaining === null || !totals.income ? null : totals.remaining / totals.income;
     return totals;
   }
@@ -170,7 +179,7 @@
       const months = Array.from({length: 12}, (_, i) => insightMonthOffset(selected, i - 11));
       const values = months.map(key => insightsTotals(rows, key,
         key < today.slice(0, 7) ? insightsMonthDays(key) : key === today.slice(0, 7) ? Number(today.slice(8)) : 0));
-      const max = Math.max(1, ...values.flatMap(t => [t.income, t.expense]));
+      const max = Math.max(1, ...values.flatMap(t => [t.income, Math.abs(t.expense)]));
       region('history').replaceChildren();
       for (const [i, key] of months.entries()) {
         const row = document.createElement('div'), title = document.createElement('p');
@@ -181,12 +190,12 @@
           const item = document.createElement('div'), text = document.createElement('span');
           item.className = 'flex items-center gap-2 text-xs';
           text.className = 'shrink-0 min-w-32';
-          text.textContent = label + ': ' + format(values[i][kind]);
+          text.textContent = (kind === 'expense' && values[i][kind] < 0 ? 'Net expense credit' : label) + ': ' + format(values[i][kind]);
           item.append(text);
           if (values[i][kind] !== null) {
             const bar = document.createElement('span');
-            bar.className = color + ' inline-block h-2 rounded-full';
-            bar.style.width = (100 * values[i][kind] / max) + '%';
+            bar.className = (values[i][kind] < 0 ? 'bg-emerald-500' : color) + ' inline-block h-2 rounded-full';
+            bar.style.width = (100 * Math.abs(values[i][kind]) / max) + '%';
             bar.setAttribute('aria-hidden', 'true');
             item.append(bar);
           }
@@ -208,7 +217,7 @@
       const result = insightsComparison(rows, selected, today);
       const {totals} = result;
       region('totals').replaceChildren(tile('Received income', format(totals.income)),
-        tile('Recorded expenses', format(totals.expense)), tile('Remaining income', format(totals.remaining)),
+        tile('Recorded expenses', format(totals.expense)), ...((totals.refund !== null) ? [tile('Unlinked refunds', format(totals.refund))] : []), tile('Remaining income', format(totals.remaining)),
         tile('Savings rate', totals.savingsRate === null ? 'Unavailable' : percent.format(totals.savingsRate)));
       region('comparison-period').textContent = result.partial
         ? 'Compared with ' + monthLabel(result.previous) + ' for days 1–' + result.comparableDay + ' in both months.'

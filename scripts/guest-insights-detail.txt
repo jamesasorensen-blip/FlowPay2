@@ -3,7 +3,12 @@ function guestInsightGroups(rows, year, month, today) {
   const annual = {income: null, expense: null};
   const add = (map, label, cents) => map.set(label, (map.get(label) ?? 0) + cents);
   for (const row of rows) {
-    if (row.date > today || !row.date.startsWith(year + '-') || !Object.hasOwn(annual, row.kind)) continue;
+    if (row.date > today || !row.date.startsWith(year + '-')) continue;
+    if (row.kind === 'refund') {
+      annual.refund = (annual.refund ?? 0) + row.cents;
+      continue;
+    }
+    if (!Object.hasOwn(annual, row.kind)) continue;
     annual[row.kind] = (annual[row.kind] ?? 0) + row.cents;
     const category = String(row.category ?? '').trim() || 'Uncategorized';
     const employer = String(row.employer ?? '').trim() || 'Other deposits';
@@ -17,7 +22,7 @@ function guestInsightGroups(rows, year, month, today) {
     if (row.kind === 'expense') add(spending, category, row.cents);
     if (row.kind === 'income') add(employers, employer, row.cents);
   }
-  annual.remaining = annual.income === null || annual.expense === null ? null : annual.income - annual.expense;
+  annual.remaining = annual.income === null || annual.expense === null ? null : annual.income - annual.expense + (annual.refund ?? 0);
   return {employers, spending, trend, annual, annualEmployers};
 }
 
@@ -61,6 +66,7 @@ function guestMountInsightDetails(view) {
   view.append(section);
   const balance = cents => cents === null ? 'No records' : money(cents / 100);
   const annualLabels = [['Received income','income'], ['Recorded expenses','expense'], ['Remaining income','remaining']];
+  const summaryLabels = annual => annual.refund === undefined ? annualLabels : [...annualLabels,['Unlinked refunds','refund']];
   const el = name => section.querySelector('[data-' + name + ']');
   function list(node, entries, empty) {
     node.replaceChildren();
@@ -131,7 +137,7 @@ function guestMountInsightDetails(view) {
   };
   el('export').onclick = () => {
     const rows = [['Year', 'Measure', 'Amount USD'],
-      ...annualLabels.map(([label, key]) => [currentYear, label, summary.annual[key] === null ? null : summary.annual[key] / 100])];
+      ...summaryLabels(summary.annual).map(([label, key]) => [currentYear, label, summary.annual[key] === null ? null : summary.annual[key] / 100])];
     for (const [label, cents] of summary.annualEmployers) rows.push([currentYear, 'Received income: ' + label, cents / 100]);
     for (const [month, categories] of [...summary.trend].sort(([a], [b]) => a.localeCompare(b))) {
       for (const [label, cents] of categories) rows.push([month, 'Expense category: ' + label, cents / 100]);
@@ -152,7 +158,7 @@ function guestMountInsightDetails(view) {
     list(el('employers'), sorted(summary.employers), 'No received income recorded');
     list(el('spending'), sorted(summary.spending), 'No expenses recorded');
     el('annual-title').textContent = currentYear + ' financial summary';
-    list(el('annual'), annualLabels.map(([label,key]) => [label,summary.annual[key]]));
+    list(el('annual'), summaryLabels(summary.annual).map(([label,key]) => [label,summary.annual[key]]));
     const previous = category.value;
     const names = [...new Set([...summary.trend.values()].flatMap(month => [...month.keys()]))].sort();
     category.replaceChildren(...names.map(name => new Option(name,name)));
@@ -166,7 +172,7 @@ function guestMountInsightDetails(view) {
     currentYear = selected.slice(0,4);
     annotations = readAnnotations();
     expense.replaceChildren(new Option('Choose an expense',''), ...rows
-      .filter(row => row.kind === 'expense' && row.transactionId && row.date.startsWith(selected + '-') && row.date <= date)
+      .filter(row => row.kind === 'expense' && !row.refund && row.transactionId && row.date.startsWith(selected + '-') && row.date <= date)
       .map(row => new Option(row.date + ' · ' + (row.description || 'Expense') + ' · ' + balance(row.cents),row.transactionId)));
     el('expense-category').value = '';
     el('classify').querySelector('button').disabled = !annotations || expense.options.length < 2;
