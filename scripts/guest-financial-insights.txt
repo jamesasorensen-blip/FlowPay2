@@ -1,0 +1,231 @@
+(function () {
+  'use strict';
+
+  function insightsDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }
+
+  function insightsRows(budget) {
+    const rows = [];
+    const paychecks = new Set();
+    const manual = new Set();
+    const mirrors = new Map();
+    const receivedKeys = new Map();
+    const mirroredKey = (date, cents, name) =>
+      JSON.stringify([date, cents, String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase()]);
+    const eligible = entry =>
+      entry && !entry.taxOnly && !entry.isTransfer && ![entry.type, entry.category, entry.source].some(
+        field => typeof field === 'string' && field.trim().toLowerCase() === 'transfer'
+      ) && insightsDate(entry.date) && typeof entry.amount === 'number' &&
+      Number.isSafeInteger(Math.round(entry.amount * 100)) && entry.amount > 0;
+    for (const entry of budget.paychecks || []) {
+      if (!eligible(entry) || !['received', 'actual', 'potential'].includes(entry.status)) continue;
+      const id = entry.id == null ? null : String(entry.id);
+      if (id !== null && paychecks.has(id)) continue;
+      if (id !== null) paychecks.add(id);
+      const cents = Math.round(entry.amount * 100);
+      const kind = {received: 'income', actual: 'expected', potential: 'potential'}[entry.status];
+      rows.push({date: entry.date, cents, kind, employer: entry.name});
+      if (kind === 'income' && String(entry.name ?? '').trim()) {
+        const key = mirroredKey(entry.date, cents, entry.name);
+        mirrors.set(key, (mirrors.get(key) || 0) + 1);
+        if (id !== null) receivedKeys.set(id, key);
+      }
+    }
+    for (const entry of budget.manualTransactions || []) {
+      if (!eligible(entry) || !['income', 'expense'].includes(entry.type)) continue;
+      const id = entry.id == null ? null : String(entry.id);
+      if (id !== null && manual.has(id)) continue;
+      if (id !== null) manual.add(id);
+      const cents = Math.round(entry.amount * 100);
+      if (entry.type === 'income') {
+        const key = mirroredKey(entry.date, cents, entry.name);
+        const unmatched = mirrors.get(key) || 0;
+        const linked = entry.paycheckId != null && receivedKeys.get(String(entry.paycheckId));
+        if (linked) {
+          mirrors.set(linked, Math.max(0, (mirrors.get(linked) || 0) - 1));
+          continue;
+        }
+        if (unmatched) {
+          mirrors.set(key, unmatched - 1);
+          continue;
+        }
+      }
+      rows.push({date: entry.date, cents, kind: entry.type, category: entry.category});
+    }
+    return rows;
+  }
+
+  function insightMonthOffset(month, offset) {
+    const [year, number] = month.split('-').map(Number);
+    const date = new Date(Date.UTC(year, number - 1 + offset, 1));
+    return date.toISOString().slice(0, 7);
+  }
+
+  function insightsMonthDays(month) {
+    const [year, number] = month.split('-').map(Number);
+    return new Date(Date.UTC(year, number, 0)).getUTCDate();
+  }
+
+  function insightsTotals(rows, month, lastDay) {
+    const totals = {income: null, expense: null, expected: null, potential: null};
+    for (const row of rows) {
+      if (!row.date.startsWith(month + '-')) continue;
+      if ((row.kind === 'income' || row.kind === 'expense') && Number(row.date.slice(8)) > lastDay) continue;
+      totals[row.kind] = (totals[row.kind] ?? 0) + row.cents;
+    }
+    totals.remaining = totals.income === null || totals.expense === null ? null : totals.income - totals.expense;
+    totals.savingsRate = totals.remaining === null || !totals.income ? null : totals.remaining / totals.income;
+    return totals;
+  }
+
+  function insightsComparison(rows, month, today) {
+    const current = today.slice(0, 7);
+    const previous = insightMonthOffset(month, -1);
+    const lastDay = month < current ? insightsMonthDays(month) : month === current ? Number(today.slice(8)) : 0;
+    const partial = month === current && lastDay < insightsMonthDays(month);
+    const comparableDay = partial ? Math.min(lastDay, insightsMonthDays(previous)) : lastDay;
+    const currentComparable = insightsTotals(rows, month, comparableDay);
+    const prior = insightsTotals(rows, previous, partial ? comparableDay : insightsMonthDays(previous));
+    function delta(kind) {
+      const before = prior[kind], after = currentComparable[kind];
+      if (before === null || after === null) return null;
+      return {cents: after - before, percent: before > 0 ? (after - before) / before : null};
+    }
+    return {totals: insightsTotals(rows, month, lastDay), previous, partial, comparableDay,
+      income: delta('income'), expense: delta('expense')};
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const menuAnchor = document.querySelector('#app-sidebar [data-page="projection"]');
+    const dashboard = document.getElementById('view-dashboard');
+    if (!dashboard || !menuAnchor) return;
+    const link = menuAnchor.cloneNode(true);
+    link.dataset.page = 'financial-insights';
+    link.querySelector('span').textContent = 'Financial Insights';
+    link.querySelector('i').classList.replace('fa-chart-line', 'fa-chart-column');
+    menuAnchor.after(link);
+    const view = document.createElement('section');
+    view.id = 'view-financial-insights';
+    view.className = 'app-view hidden space-y-6';
+    view.innerHTML = `
+      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <h2 class="text-xl font-bold">Monthly financial comparisons</h2>
+          <div class="flex flex-wrap gap-3">
+            <label>Month <select data-month class="p-2 rounded bg-slate-100 dark:bg-slate-700"></select></label>
+            <label>Year <select data-year class="p-2 rounded bg-slate-100 dark:bg-slate-700"></select></label>
+          </div>
+        </div>
+        <div data-totals class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <p data-comparison-period class="text-sm text-slate-500 dark:text-slate-300"></p>
+        <div data-comparison class="grid sm:grid-cols-2 gap-3"></div>
+        <div data-planned class="flex flex-wrap gap-4 text-sm"></div>
+        <p class="text-sm text-slate-500 dark:text-slate-300">Received paychecks and manual cash activity are included. Tax-only entries, marked transfers, and bill schedule checkmarks are excluded. A missing amount means there are no qualifying records for that measure.</p>
+      </article>
+      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4">
+        <h2 class="text-lg font-bold">Income and expense history</h2>
+        <div data-history class="space-y-3"></div>
+      </article>`;
+    dashboard.after(view);
+    const region = name => view.querySelector('[data-' + name + ']');
+    const year = region('year'), month = region('month');
+    const dateLabel = new Intl.DateTimeFormat('en-US', {month: 'long', year: 'numeric', timeZone: 'UTC'});
+    const monthLabel = key => dateLabel.format(new Date(key + '-01T00:00:00Z'));
+    const format = value => value === null ? 'No records' : money(value / 100);
+    const percent = new Intl.NumberFormat('en-US', {style: 'percent', maximumFractionDigits: 1});
+    for (let i = 1; i <= 12; i++) {
+      const value = String(i).padStart(2, '0');
+      month.add(new Option(monthLabel('2026-' + value).split(' ')[0], value));
+    }
+    function tile(label, value) {
+      const box = document.createElement('div');
+      box.className = 'rounded-xl bg-slate-100 dark:bg-slate-700 p-3';
+      const title = document.createElement('p'), amount = document.createElement('strong');
+      title.className = 'text-sm';
+      title.textContent = label;
+      amount.textContent = value;
+      box.append(title, amount);
+      return box;
+    }
+    function comparisonTile(label, change, expense = false) {
+      if (change === null) return tile(label, 'Not enough recorded history');
+      const {cents, percent: rate} = change;
+      const signed = cents > 0 ? '+' : cents < 0 ? '−' : '';
+      const box = tile(label, (cents > 0 ? '↑ ' : cents < 0 ? '↓ ' : '→ ') + signed +
+        money(Math.abs(cents) / 100) + (rate === null ? ' · Percentage unavailable' : ' · ' + signed + percent.format(Math.abs(rate))));
+      if (cents) {
+        const favorable = expense ? cents < 0 : cents > 0;
+        box.lastElementChild.className = favorable
+          ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300';
+        box.lastElementChild.setAttribute('aria-label', (favorable ? 'Favorable change: ' : 'Unfavorable change: ') + box.lastElementChild.textContent);
+      }
+      return box;
+    }
+    function history(rows, selected, today) {
+      const months = Array.from({length: 12}, (_, i) => insightMonthOffset(selected, i - 11));
+      const values = months.map(key => insightsTotals(rows, key,
+        key < today.slice(0, 7) ? insightsMonthDays(key) : key === today.slice(0, 7) ? Number(today.slice(8)) : 0));
+      const max = Math.max(1, ...values.flatMap(t => [t.income, t.expense]));
+      region('history').replaceChildren();
+      for (const [i, key] of months.entries()) {
+        const row = document.createElement('div'), title = document.createElement('p');
+        title.className = 'text-sm font-semibold';
+        title.textContent = monthLabel(key);
+        row.append(title);
+        for (const [kind, label, color] of [['income', 'Income', 'bg-emerald-500'], ['expense', 'Expenses', 'bg-rose-500']]) {
+          const item = document.createElement('div'), text = document.createElement('span');
+          item.className = 'flex items-center gap-2 text-xs';
+          text.className = 'shrink-0 min-w-32';
+          text.textContent = label + ': ' + format(values[i][kind]);
+          item.append(text);
+          if (values[i][kind] !== null) {
+            const bar = document.createElement('span');
+            bar.className = color + ' inline-block h-2 rounded-full';
+            bar.style.width = (100 * values[i][kind] / max) + '%';
+            bar.setAttribute('aria-hidden', 'true');
+            item.append(bar);
+          }
+          row.append(item);
+        }
+        region('history').append(row);
+      }
+    }
+    function renderInsights() {
+      const today = day(), rows = insightsRows(state);
+      const currentYear = today.slice(0, 4), currentMonth = today.slice(5, 7);
+      const previousYear = year.value;
+      const years = [...new Set([currentYear, ...rows.map(row => row.date.slice(0, 4))])].filter(value => value <= currentYear).sort().reverse();
+      year.replaceChildren(...years.map(value => new Option(value, value)));
+      year.value = years.includes(previousYear) ? previousYear : currentYear;
+      for (const option of month.options) option.disabled = year.value === currentYear && option.value > currentMonth;
+      if (!month.value || month.selectedOptions[0].disabled) month.value = currentMonth;
+      const selected = year.value + '-' + month.value;
+      const result = insightsComparison(rows, selected, today);
+      const {totals} = result;
+      region('totals').replaceChildren(tile('Received income', format(totals.income)),
+        tile('Recorded expenses', format(totals.expense)), tile('Remaining income', format(totals.remaining)),
+        tile('Savings rate', totals.savingsRate === null ? 'Unavailable' : percent.format(totals.savingsRate)));
+      region('comparison-period').textContent = result.partial
+        ? 'Compared with ' + monthLabel(result.previous) + ' for days 1–' + result.comparableDay + ' in both months.'
+        : 'Compared with ' + monthLabel(result.previous) + '.';
+      region('comparison').replaceChildren(comparisonTile('Income change', result.income), comparisonTile('Expense change', result.expense, true));
+      region('planned').replaceChildren(tile('Expected income', format(totals.expected)), tile('Potential income', format(totals.potential)));
+      history(rows, selected, today);
+    }
+    month.value = day().slice(5, 7);
+    month.addEventListener('change', renderInsights);
+    year.addEventListener('change', renderInsights);
+    const originalSwitch = switchPage;
+    switchPage = function (page) {
+      originalSwitch(page);
+      if (page === 'financial-insights') {
+        document.getElementById('header-page-title').textContent = 'Financial Insights';
+        renderInsights();
+      }
+    };
+    link.addEventListener('click', () => switchPage('financial-insights'));
+  });
+})();

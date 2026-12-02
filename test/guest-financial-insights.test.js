@@ -1,0 +1,78 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const runtime = fs.readFileSync(path.join(__dirname, '../scripts/guest-financial-insights.txt'), 'utf8');
+const beforeUI = runtime.indexOf("  document.addEventListener('DOMContentLoaded'");
+assert.ok(beforeUI > 0);
+const {insightsRows, insightsComparison} = vm.runInNewContext(
+  runtime.slice(0, beforeUI) + 'return {insightsRows, insightsComparison}; })()'
+);
+
+const paycheck = (id, date, amount, status = 'received', name = 'Employer') => ({id, date, amount, status, name});
+const manual = (id, date, amount, type = 'expense', name = 'Groceries') => ({id, date, amount, type, name});
+
+test('received cash uses one-to-one matches and ignores tax and schedule-only history', () => {
+  const budget = {
+    paychecks: [paycheck('p', '2026-05-03', 500), paycheck('p', '2026-05-03', 500),
+      {...paycheck('tax', '2026-05-03', 500), taxOnly: true},
+      paycheck('e', '2026-05-22', 600, 'actual'), paycheck('q', '2026-05-24', 700, 'potential')],
+    taxHistory: [paycheck('h', '2026-05-03', 200)],
+    taxFreelance: [{date:'2026-05-03',gross: 500,expenses: 25}],
+    bills: [{id:'b', amount: 80}], paidOccurrences: ['b|2026-05-04'],
+    manualTransactions: [manual('m', '2026-05-03', 500, 'income', ' employer '),
+      manual('m2', '2026-05-03', 500, 'income', 'Employer'),
+      manual('b', '2026-05-04', 80), manual('b', '2026-05-04', 80),
+      {...manual('transfer','2026-05-04', 200), category:'Transfer'},
+      manual('invalid', '2026-05-35', 200)]
+  };
+  const original = JSON.stringify(budget);
+  const result = insightsComparison(insightsRows(budget), '2026-05', '2026-06-07');
+  assert.equal(result.totals.income, 100000);
+  assert.equal(result.totals.expense, 8000);
+  assert.equal(result.totals.remaining, 92000);
+  assert.equal(result.totals.savingsRate, .92);
+  assert.equal(result.totals.expected, 60000);
+  assert.equal(result.totals.potential, 70000);
+  assert.equal(JSON.stringify(budget), original);
+});
+
+test('an incomplete month compares the same elapsed days and excludes future actuals', () => {
+  const rows = insightsRows({
+    paychecks: [paycheck('a','2026-04-05', 1000), paycheck('b','2026-04-25', 800),
+      paycheck('c','2026-05-05', 1200), paycheck('d','2026-05-25', 900),
+      paycheck('e','2026-05-21', 400,'actual')],
+    manualTransactions:[manual('a','2026-04-09', 250), manual('b','2026-04-18', 100), manual('c','2026-05-09', 100)]
+  });
+  const result = insightsComparison(rows, '2026-05', '2026-05-10');
+  assert.equal(result.comparableDay, 10);
+  assert.equal(result.totals.income, 120000);
+  assert.equal(result.totals.expected, 40000);
+  assert.deepEqual({...result.income}, {cents:20000, percent:.2});
+  assert.deepEqual({...result.expense}, {cents:-15000, percent:-.6});
+});
+
+test('February clamps the comparison window, and completed months use the entire prior month', () => {
+  const rows = insightsRows({paychecks:[paycheck('a','2024-02-29', 500),
+    paycheck('b','2024-03-29', 600), paycheck('c','2024-03-30', 200)]});
+  const partial = insightsComparison(rows, '2024-03', '2024-03-30');
+  assert.equal(partial.comparableDay,29);
+  assert.equal(partial.totals.income,80000);
+  assert.equal(partial.income.cents,10000);
+  const full = insightsComparison(rows, '2024-03', '2024-04-01');
+  assert.equal(full.income.cents,30000);
+});
+
+test('missing history and expenses remain unknown rather than creating a zero or savings rate', () => {
+  const rows = insightsRows({paychecks:[paycheck('a','2026-01-06', 500)]});
+  const x = insightsComparison(rows, '2026-01', '2026-02-02');
+  assert.equal(x.previous,'2025-12');
+  assert.equal(x.income,null);
+  assert.equal(x.totals.expense,null);
+  assert.equal(x.totals.remaining,null);
+  assert.equal(x.totals.savingsRate,null);
+});
