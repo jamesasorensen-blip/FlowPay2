@@ -303,7 +303,7 @@
     function complete(plan) {
       const id = 'purchase:' + plan.id + ':' + plan.next;
       if (book.completed.some(row => row.id === id)) return;
-      const completion = {id,name:plan.name,date:day(),cost:purchaseTotal(plan)};
+      const completion = {id,name:plan.name,date:day(),quantity:plan.quantity,retailer:plan.retailer,cost:purchaseTotal(plan)};
       let next = nextPurchaseDate(plan.next,plan.recurrence,plan.desired);
       while (next && book.completed.some(row => row.id === 'purchase:' + plan.id + ':' + next)) {
         next = nextPurchaseDate(next,plan.recurrence,plan.desired);

@@ -1,0 +1,501 @@
+(function () {
+  'use strict';
+
+  const key = 'flowpay_guest_v2:returns-v1';
+  const plannerKey = 'flowpay_guest_v2:purchase-planner-v1';
+  const budgetKey = 'flowpay_guest_v2:budget';
+  const statuses = ['Requested','Approved','Shipped','Received by retailer','Refund processing','Refund received','Rejected','Canceled'];
+  const methods = ['Original payment method','Store credit','Exchange'];
+  const closed = ['Rejected','Canceled'];
+  const dateOK = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+  const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
+  const cents = value => Math.round(Number(value) * 100);
+  const moneyField = ['number',0,20001000000,'0.01'];
+  const quantityField = ['number',1,10000,1];
+  const amount = value => money(value / 100);
+  const refundId = receipt => 'return-refund:' + receipt.id;
+
+  function policyLink(value) {
+    try {
+      const url = new URL(value);
+      return ['http:','https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+    } catch { return ''; }
+  }
+  function deadline(purchase) {
+    if (purchase.deadline) return purchase.deadline;
+    if (!dateOK(purchase.date) || purchase.window === null || !nonnegative(purchase.window)) return '';
+    const date = new Date(purchase.date);
+    date.setUTCDate(date.getUTCDate() + purchase.window);
+    return date.toISOString().slice(0,10);
+  }
+  function eligibility(purchase, today) {
+    if (purchase.evidence === 'Ineligible') return 'Ineligible';
+    if (purchase.evidence === 'Confirmed eligible' && purchase.evidenceNote && purchase.verified) {
+      return deadline(purchase) && deadline(purchase) < today ? 'Potentially eligible' : 'Confirmed eligible';
+    }
+    return purchase.policy && purchase.verified && deadline(purchase) >= today ? 'Potentially eligible' : 'Unknown eligibility';
+  }
+  function purchasePortion(purchase, units) {
+    const count = BigInt(purchase.quantity);
+    return Number((2n * BigInt(purchase.price) * BigInt(units) + count) / (2n * count));
+  }
+  function estimate(purchase, units, shipping) {
+    if (purchase.fee === null || shipping === null) return null;
+    const gross = purchasePortion(purchase, units);
+    const fee = Number((BigInt(gross) * BigInt(purchase.fee) + 5000n) / 10000n);
+    return Math.max(0,gross - fee - shipping);
+  }
+  function totals(item) {
+    const received = item.receipts.reduce((sum,receipt) => sum + receipt.amount,0);
+    const outstanding = closed.includes(item.status) || item.status === 'Refund received'
+      ? 0 : item.expected === null ? null : Math.max(0,item.expected - received);
+    return {received,outstanding};
+  }
+  function quantityUsed(purchase, except) {
+    return purchase.returns.filter(item => item.id !== except && (!closed.includes(item.status) || item.receipts.length))
+      .reduce((sum,item) => sum + item.quantity,0);
+  }
+  function warrantyState(warranty,today,limit) {
+    if (warranty.start > today) return 'Upcoming';
+    if (warranty.end < today) return 'Expired';
+    return warranty.end <= limit ? 'Expiring soon' : 'Active';
+  }
+  function readBook(raw) {
+    if (raw === null) return {warningDays:14,purchases:[]};
+    const data = JSON.parse(raw);
+    if (!Number.isInteger(data.warningDays) || data.warningDays < 0 || data.warningDays > 365 ||
+        !Array.isArray(data.purchases) || !data.purchases.every(p =>
+          p && typeof p.id === 'string' && dateOK(p.date) && nonnegative(p.price) &&
+          Number.isInteger(p.quantity) && p.quantity > 0 && Array.isArray(p.warranties) &&
+          Array.isArray(p.returns) && p.returns.every(item => item && statuses.includes(item.status) &&
+            Array.isArray(item.receipts) && item.receipts.every(receipt => receipt && dateOK(receipt.date) &&
+              methods.includes(receipt.method) && nonnegative(receipt.amount))))) throw Error('Invalid returns storage');
+    return data;
+  }
+  function hasTransaction(budget,id) {
+    return budget?.manualTransactions?.some(tx => tx.id === id);
+  }
+  function refundBudget(budget,purchase,receipt) {
+    if (receipt.recorded || receipt.method !== methods[0] || !nonnegative(receipt.amount) ||
+        receipt.amount === 0 || hasTransaction(budget,refundId(receipt))) return null;
+    const balance = cents(budget.balance) + receipt.amount;
+    if (!Number.isSafeInteger(balance)) throw Error('Invalid balance');
+    const next = structuredClone(budget);
+    const source = purchase.expenseId;
+    const expense = next.manualTransactions?.find(tx => String(tx.id) === source && tx.type === 'expense');
+    const alreadyRefunded = next.manualTransactions?.filter(tx => tx.source === 'returns-refund' && String(tx.expenseId) === source)
+      .reduce((sum,tx) => sum + cents(tx.amount),0) ?? 0;
+    if (source && !expense) throw Error('Linked expense is unavailable');
+    const scope = purchase.plannerId || purchase.id;
+    const reference = receipt.reference?.toLowerCase();
+    if (reference && next.manualTransactions?.some(tx =>
+      tx.source === 'returns-refund' && tx.refundScope === scope && tx.refundReference === reference)) return null;
+    if (expense && alreadyRefunded + receipt.amount > cents(expense.amount)) throw Error('Refund exceeds linked expense');
+    next.balance = balance / 100;
+    next.manualTransactions ??= [];
+    next.manualTransactions.push({id:refundId(receipt),name:'Refund for ' + purchase.name,date:receipt.date,
+      amount:receipt.amount/100,type:'income',affectsBalance:true,source:'returns-refund',
+      refundScope:scope,refundReference:reference,
+      ...(expense ? {expenseId:expense.id,category:expense.category} : {})});
+    return next;
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const anchor = document.querySelector('#app-sidebar [data-page="purchase-planner"]');
+    const dashboard = document.getElementById('view-dashboard');
+    if (!anchor || !dashboard) return;
+    const page = 'returns-refunds';
+    const link = anchor.cloneNode(true);
+    link.dataset.page = page;
+    link.querySelector('span').textContent = 'Returns & Refunds';
+    link.querySelector('i').classList.replace('fa-cart-shopping','fa-rotate-left');
+    anchor.after(link);
+
+    const view = document.createElement('section');
+    view.id = 'view-' + page;
+    view.className = 'app-view hidden space-y-4';
+    view.innerHTML = '<div class="space-y-3 rounded-2xl bg-white dark:bg-slate-800 p-4 shadow"><h1 class="text-xl font-bold">Returns &amp; Refunds</h1>' +
+      '<div class="flex flex-wrap gap-2"><button type="button" data-add class="fp-ui-btn fp-primary">Register purchase</button>' +
+      '<button type="button" data-import class="fp-ui-btn">Import completed purchase</button></div>' +
+      '<div data-summary class="grid grid-cols-2 md:grid-cols-4 gap-2"></div>' +
+      '<label>In-app warning lead time (days) <input data-days class="rounded bg-slate-100 dark:bg-slate-700 p-1 w-20" type="number" min="0" max="365" step="1"></label>' +
+      '<div data-alerts aria-live="polite"></div><p role="status" data-message></p></div>' +
+      '<div class="space-y-3 rounded-2xl bg-white dark:bg-slate-800 p-4 shadow"><h2 class="font-bold">Registered purchases</h2>' +
+      '<div class="flex flex-wrap gap-2"><label>Search purchases <input type="search" data-search></label>' +
+      '<label>Filter <select data-filter><option value="">All purchases</option><option value="pending">Pending returns</option><option value="deadline">Approaching return deadlines</option><option value="warranty">Active warranties</option></select></label>' +
+      '<label>Sort <select data-sort><option value="date">Newest purchase</option><option value="deadline">Earliest return deadline</option><option value="name">Product name</option></select></label></div>' +
+      '<div data-list class="space-y-3"></div></div>';
+    dashboard.after(view);
+    const el = name => view.querySelector('[data-' + name + ']');
+    const inputClass = 'block w-full min-w-0 rounded bg-slate-100 dark:bg-slate-700 p-2';
+    for (const name of ['search','filter','sort']) el(name).className = inputClass;
+    let raw, book;
+    const message = text => { el('message').textContent = text; };
+
+    function load() {
+      try {
+        raw = localStorage.getItem(key);
+        book = readBook(raw);
+      } catch {
+        book = null;
+        message('Saved returns could not be read.');
+      }
+    }
+    function save(next) {
+      try {
+        if (!book || localStorage.getItem(key) !== raw) throw Error('Returns changed');
+        const serialized = JSON.stringify(next);
+        localStorage.setItem(key,serialized);
+        raw = serialized;
+        book = next;
+        renderPage();
+        return true;
+      } catch {
+        message('Changes could not be saved. Reopen Returns & Refunds and try again.');
+        return false;
+      }
+    }
+    function update(purchase) {
+      return save({...book,purchases:[...book.purchases.filter(p => p.id !== purchase.id),purchase]});
+    }
+    function text(tag,value,style) {
+      const node = document.createElement(tag);
+      node.textContent = value;
+      if (style) node.className = style;
+      return node;
+    }
+    function action(label,handler) {
+      const result = text('button',label,'fp-ui-btn');
+      result.type = 'button';
+      result.onclick = handler;
+      return result;
+    }
+    function external(label,value) {
+      const node = text('a',label,'underline');
+      node.href = policyLink(value);
+      node.target = '_blank';
+      node.rel = 'noopener noreferrer';
+      return node;
+    }
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'rounded-2xl p-4 bg-white dark:bg-slate-800 text-slate-900 dark:text-white';
+    dialog.style.cssText = 'width:min(680px,calc(100% - 24px));max-height:85vh;overflow:auto';
+    dialog.setAttribute('aria-labelledby','return-editor-heading');
+    dialog.innerHTML = '<form class="space-y-3"><h2 id="return-editor-heading" class="font-bold text-lg"></h2>' +
+      '<div data-fields class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div><p data-preview aria-live="polite"></p>' +
+      '<p role="alert" class="text-red-600 dark:text-red-400"></p><div class="flex gap-2">' +
+      '<button class="fp-ui-btn fp-primary" type="submit">Save</button><button class="fp-ui-btn" type="button" data-close>Cancel</button></div></form>';
+    document.body.append(dialog);
+    const form = dialog.querySelector('form');
+    const fields = dialog.querySelector('[data-fields]');
+    const preview = dialog.querySelector('[data-preview]');
+    const error = dialog.querySelector('[role="alert"]');
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+
+    function edit(title,definitions,values,submit,describe) {
+      dialog.querySelector('h2').textContent = title;
+      fields.replaceChildren();
+      error.textContent = '';
+      preview.textContent = '';
+      for (const [name,label,config,required] of definitions) {
+        const wrapper = text('label',label);
+        const select = Array.isArray(config) && config[0] !== 'number';
+        const input = document.createElement(select ? 'select' : 'input');
+        if (select) {
+          for (const entry of config) {
+            const [value,caption] = Array.isArray(entry) ? entry : [entry,entry];
+            input.add(new Option(caption,value));
+          }
+        } else if (Array.isArray(config)) {
+          [input.type,input.min,input.max,input.step] = config;
+        } else {
+          input.type = config || 'text';
+          input.maxLength = 600;
+          if (name === 'date' || name === 'verified') input.max = day();
+        }
+        input.name = name;
+        input.id = 'return-editor-' + name;
+        wrapper.htmlFor = input.id;
+        input.required = !!required;
+        input.className = inputClass;
+        input.value = values[name] ?? '';
+        wrapper.append(input);
+        fields.append(wrapper);
+      }
+      const read = () => Object.fromEntries([...new FormData(form)].map(([k,v]) => [k,v.trim()]));
+      form.oninput = () => { if (describe) preview.textContent = describe(read()); };
+      form.onsubmit = event => {
+        event.preventDefault();
+        error.textContent = '';
+        try { if (submit(read()) === true) dialog.close(); }
+        catch (err) { error.textContent = err.message; }
+      };
+      form.oninput();
+      dialog.showModal();
+    }
+    function validateLink(value) {
+      if (value && !policyLink(value)) throw Error('Enter an HTTP or HTTPS policy link.');
+      return policyLink(value);
+    }
+    function budgetExpenses() {
+      const expenses = (state.manualTransactions || []).filter(tx => tx.type === 'expense');
+      return [['','No linked budget expense'],...expenses.map(tx => [tx.id,tx.name + ' · ' + tx.date + ' · ' + money(tx.amount)])];
+    }
+    function purchaseEditor(purchase, importing = false) {
+      const defaults = {id:crypto.randomUUID(),date:day(),quantity:1,returns:[],warranties:[],
+        price:0,fee:null,window:null,expenseId:''};
+      const base = {...defaults,...purchase};
+      const financialLock = base.returns.some(item => item.receipts.length);
+      const definitions = [
+        ['name','Product name','text',true],['retailer','Retailer'],['seller','Seller'],['date','Purchase date','date',true],
+        ['price','Total purchase price ($)',moneyField,true],['quantity','Quantity',quantityField,true],
+        ['reference','Receipt reference'],['payment','Payment method'],['condition','Product condition'],
+        ['deadline','Return deadline override','date'],['policy','Retailer policy URL','url'],
+        ['verified','Policy verification date','date'],['window','Return window (calendar days)',['number',0,3650,1]],
+        ['exceptions','Product exceptions'],['fee','Restocking fee (%)',['number',0,100,'0.01']],
+        ['evidence','Eligibility evidence',['Unknown','Confirmed eligible','Ineligible'],true],['evidenceNote','Eligibility evidence reference'],
+        ['expenseId','Linked budget expense',budgetExpenses()]
+      ];
+      if (financialLock) definitions.pop();
+      edit(importing ? 'Review completed purchase' : purchase ? 'Edit purchase' : 'Register purchase',definitions,
+        {...base,evidence:base.evidence || 'Unknown',price:base.price/100,fee:base.fee === null ? '' : base.fee/100}, data => {
+          const date = data.date, confirmed = data.evidence !== 'Unknown';
+          if (!data.name || !dateOK(date) || date > day()) throw Error('Enter a product name and a purchase date.');
+          if (data.deadline && data.deadline < date) throw Error('The return deadline precedes the purchase.');
+          if (confirmed && (!data.verified || !data.evidenceNote)) throw Error('Enter a verification date and evidence reference for this eligibility.');
+          const quantity = Number(data.quantity), price = cents(data.price);
+          if (quantity < quantityUsed(base)) throw Error('Quantity is already allocated to returns.');
+          if (financialLock && (quantity !== base.quantity || price !== base.price)) throw Error('Price and quantity are locked after logging a receipt.');
+          if (importing && book.purchases.some(p => p.plannerId === base.plannerId)) throw Error('This completion is already registered.');
+          return update({...base,...data,expenseId:financialLock ? base.expenseId : data.expenseId,
+            price,quantity,policy:validateLink(data.policy),window:data.window === '' ? null : Number(data.window),
+            fee:data.fee === '' ? null : cents(data.fee)});
+        });
+    }
+    function importPurchase() {
+      try {
+        const planner = JSON.parse(localStorage.getItem(plannerKey) || '{"plans":[],"completed":[]}');
+        const imported = new Set(book.purchases.map(p => p.plannerId));
+        const choices = planner.completed.filter(item => !imported.has(item.id));
+        if (!choices.length) {
+          message('There are no unregistered Purchase Planner completions.');
+          return;
+        }
+        edit('Import completed purchase',[
+          ['id','Completed purchase',choices.map(item => [item.id,item.name + ' · ' + item.date + ' · ' + amount(item.cost)]),true]
+        ],{id:choices[0].id}, data => {
+          const item = choices.find(entry => entry.id === data.id);
+          const plan = planner.plans.find(entry => item.id.startsWith('purchase:' + entry.id + ':'));
+          dialog.close();
+          purchaseEditor({name:item.name,date:item.date,price:item.cost,plannerId:item.id,
+            quantity:item.quantity ?? plan?.quantity ?? 1,retailer:item.retailer ?? plan?.retailer,
+            expenseId:(state.manualTransactions || []).some(tx => tx.id === item.id && tx.type === 'expense') ? item.id : ''},true);
+          return false;
+        });
+      } catch { message('Purchase Planner completions could not be read.'); }
+    }
+    function returnEditor(purchase,item) {
+      const base = item ?? {id:crypto.randomUUID(),status:statuses[0],quantity:1,shipping:null,expected:null,receipts:[]};
+      const estimateFor = data => {
+        const quantity = Number(data.quantity);
+        return Number.isInteger(quantity) && quantity > 0 && quantity <= purchase.quantity
+          ? estimate(purchase,quantity,data.shipping === '' ? null : cents(data.shipping)) : null;
+      };
+      edit(item ? 'Edit return' : 'Start return',[
+        ['quantity','Return quantity',quantityField,true],['status','Return status',statuses,true],
+        ['shipping','Return shipping ($)',moneyField],['expected','Expected refund override ($)',moneyField],
+        ['tracking','Return or tracking reference']
+      ],{...base,shipping:base.shipping === null ? '' : base.shipping/100,expected:base.override === true ? base.expected/100 : ''},
+      data => {
+        const quantity = Number(data.quantity), shipping = data.shipping === '' ? null : cents(data.shipping);
+        const expected = data.expected === '' ? estimateFor(data) : cents(data.expected);
+        if (quantity + quantityUsed(purchase,base.id) > purchase.quantity) throw Error('Return quantity exceeds the purchased quantity.');
+        if (base.receipts.length && quantity !== base.quantity) throw Error('Quantity is locked after logging a receipt.');
+        if (data.status === 'Refund received' && !base.receipts.length) {
+          throw Error('Log an actual refund or exchange first.');
+        }
+        return update({...purchase,returns:[...purchase.returns.filter(row => row.id !== base.id),
+          {...base,...data,quantity,shipping,expected,override:data.expected !== ''}]});
+      },data => {
+        const value = estimateFor(data);
+        return value === null ? 'Enter known restocking and shipping fees to calculate an estimate.' : 'Estimated refund after fees: ' + amount(value);
+      });
+    }
+    function addReceipt(purchase,item) {
+      edit('Log received refund',[
+        ['date','Received date','date',true],['method','Refund method',methods,true],['amount','Actual amount ($)',moneyField,true],
+        ['reference','Refund reference']
+      ],{date:day(),method:methods[0]},data => {
+        const value = cents(data.amount);
+        if (!dateOK(data.date) || data.date < purchase.date || data.date > day() ||
+            (!value && data.method !== 'Exchange')) throw Error('Enter a valid received date and amount.');
+        if (item.status === 'Refund received' || closed.includes(item.status)) throw Error('Reopen the return before logging another receipt.');
+        if (data.reference && purchase.returns.some(row => row.receipts.some(r => r.reference?.toLowerCase() === data.reference.toLowerCase()))) {
+          throw Error('This refund reference is already registered for the purchase.');
+        }
+        if (!data.reference && item.receipts.some(r => r.amount === value && r.date === data.date && r.method === data.method) &&
+            !window.confirm('A matching receipt exists. Confirm this is a separate refund.')) return false;
+        const receipt = {...data,id:crypto.randomUUID(),amount:value};
+        return update({...purchase,returns:purchase.returns.map(row => row.id === item.id ?
+          {...row,receipts:[...row.receipts,receipt]} : row)});
+      });
+    }
+    function warrantyEditor(purchase,warranty) {
+      const base = warranty ?? {id:crypto.randomUUID(),start:purchase.date,type:'Manufacturer',status:'No claim'};
+      edit(warranty ? 'Edit warranty' : 'Add warranty',[
+        ['type','Warranty type',['Manufacturer','Extended'],true],['provider','Warranty provider','text',true],
+        ['start','Coverage start','date',true],['end','Coverage expiration','date',true],
+        ['policy','Warranty policy link','url'],['reference','Claim reference'],
+        ['status','Claim status',['No claim','Filed','In review','Approved','Rejected','Resolved'],true]
+      ],base,data => {
+        if (!data.provider || !dateOK(data.start) || !dateOK(data.end) || data.end < data.start) {
+          throw Error('Enter a provider and expiration on or after the coverage start.');
+        }
+        return update({...purchase,warranties:[...purchase.warranties.filter(row => row.id !== base.id),
+          {...base,...data,policy:validateLink(data.policy)}]});
+      });
+    }
+
+    async function record(purchase,item,receipt) {
+      if (!window.confirm('Add ' + amount(receipt.amount) + ' received for ' + purchase.name + ' to your budget balance?')) return;
+      const commit = () => {
+        try {
+          if (localStorage.getItem(key) !== raw) throw Error('Returns changed. Reopen the page before retrying.');
+          const saved = JSON.parse(localStorage.getItem(budgetKey) || 'null');
+          const next = refundBudget(state,purchase,receipt);
+          if (!next || hasTransaction(saved,refundId(receipt))) {
+            message('This refund has already been recorded or cannot be added to your balance.');
+            return;
+          }
+          guestStorage.setItem('budget',JSON.stringify(next));
+          state = next;
+          update({...purchase,returns:purchase.returns.map(row => row.id === item.id ? {...row,
+            receipts:row.receipts.map(entry => entry.id === receipt.id ? {...entry,recorded:true} : entry)} : row)});
+          render();
+          renderGuestActivity();
+        } catch (err) { message(err.message || 'The refund could not be recorded.'); }
+      };
+      if (navigator.locks) {
+        try { await navigator.locks.request('flowpay-guest-purchase-expense',commit); }
+        catch { message('The refund could not be recorded. Reload before retrying.'); }
+      } else commit();
+    }
+
+    function renderPage() {
+      el('list').replaceChildren();
+      el('alerts').replaceChildren();
+      el('summary').replaceChildren();
+      for (const name of ['days','add','import']) el(name).disabled = !book;
+      if (!book) return;
+      el('days').value = book.warningDays;
+      const today = day(), limit = plusDays(today,book.warningDays);
+      const due = p => deadline(p) && deadline(p) <= limit && quantityUsed(p) < p.quantity && p.evidence !== 'Ineligible';
+      const active = w => ['Active','Expiring soon'].includes(warrantyState(w,today,limit));
+      const returns = book.purchases.flatMap(p => p.returns);
+      const pending = returns.filter(item => ![...closed,'Refund received'].includes(item.status));
+      const knownPending = pending.reduce((sum,item) => sum + (totals(item).outstanding ?? 0),0);
+      const unknown = pending.filter(item => totals(item).outstanding === null).length;
+      const receipts = returns.flatMap(item => item.receipts);
+      const actual = method => receipts.filter(entry => entry.method === method).reduce((sum,entry) => sum + entry.amount,0);
+      const tiles = [
+        ['Pending refunds',amount(knownPending) + (unknown ? ' + ' + unknown + ' unknown' : '')],
+        ['Received refunds',amount(actual(methods[0])) + ' cash · ' + amount(actual(methods[1])) + ' credit'],
+        ['Return deadlines',String(book.purchases.filter(due).length)],
+        ['Active warranties',String(book.purchases.flatMap(p => p.warranties).filter(active).length)]
+      ];
+      for (const [label,value] of tiles) {
+        const card = text('div','','rounded-xl bg-slate-100 dark:bg-slate-700 p-2 overflow-hidden');
+        card.append(text('p',label,'text-sm'),text('strong',value,'break-words'));
+        el('summary').append(card);
+      }
+      for (const purchase of book.purchases) {
+        if (due(purchase)) el('alerts').append(text('p',purchase.name + ' · Return deadline ' + guestFormatDate(deadline(purchase)) +
+          (deadline(purchase) < today ? ' (past due)' : ''),'text-red-600 dark:text-red-400 break-words'));
+        for (const warranty of purchase.warranties.filter(w => warrantyState(w,today,limit) === 'Expiring soon')) {
+          el('alerts').append(text('p',purchase.name + ' · Warranty expires ' + guestFormatDate(warranty.end),'text-amber-700 dark:text-amber-300 break-words'));
+        }
+      }
+      const search = el('search').value.toLowerCase().trim();
+      const filter = el('filter').value, sort = el('sort').value;
+      const rows = book.purchases.filter(p => [p.name,p.retailer,p.seller,p.reference].some(value =>
+        String(value ?? '').toLowerCase().includes(search)) &&
+        (filter !== 'pending' || p.returns.some(item => pending.includes(item))) &&
+        (filter !== 'deadline' || due(p)) && (filter !== 'warranty' || p.warranties.some(active)));
+      rows.sort((a,b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'deadline' ?
+        (deadline(a) || '9999').localeCompare(deadline(b) || '9999') : b.date.localeCompare(a.date));
+      for (const p of rows) {
+        const card = text('article','','space-y-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3 break-words');
+        card.append(text('h3',p.name,'font-bold'),
+          text('p',[p.retailer,p.seller,guestFormatDate(p.date),amount(p.price),p.quantity + ' purchased',
+            p.condition,p.payment,p.reference].filter(Boolean).join(' · ')),
+          text('p',eligibility(p,today) + (deadline(p) ? ' · Return deadline ' + guestFormatDate(deadline(p)) : '')),
+          action('Edit purchase',() => purchaseEditor(p)),action('Start return',() => returnEditor(p)),
+          action('Add warranty',() => warrantyEditor(p)),action('Delete purchase',() => {
+            if (window.confirm('Delete this purchase and its return and warranty records? Existing budget transactions will remain.')) {
+              save({...book,purchases:book.purchases.filter(row => row.id !== p.id)});
+            }
+          }));
+        if (policyLink(p.policy)) card.append(external('Retailer return policy',p.policy));
+        if (p.exceptions) card.append(text('p','Policy exceptions: ' + p.exceptions));
+        if (p.verified) card.append(text('p','Policy verified ' + guestFormatDate(p.verified)));
+        for (const item of p.returns) {
+          const box = text('div','','rounded bg-slate-100 dark:bg-slate-700 p-2 space-y-1');
+          const summary = totals(item);
+          box.append(text('h4',item.status + ' · ' + item.quantity + ' unit(s)',
+            item.status === 'Refund received' ? 'font-semibold text-emerald-700 dark:text-emerald-300' :
+              closed.includes(item.status) ? 'font-semibold text-red-600 dark:text-red-400' : 'font-semibold text-amber-700 dark:text-amber-300'),
+            text('p','Expected ' + (item.expected === null ? 'unknown' : amount(item.expected)) +
+              ' · Received ' + amount(summary.received) +
+              ' · Outstanding ' + (summary.outstanding === null ? 'unknown' : amount(summary.outstanding))),
+            action('Edit return',() => returnEditor(p,item)));
+          if (item.tracking) box.append(text('p',item.tracking));
+          if (![...closed,'Refund received'].includes(item.status)) box.append(action('Log received refund',() => addReceipt(p,item)));
+          for (const receipt of item.receipts) {
+            box.append(text('p',[receipt.method,amount(receipt.amount),guestFormatDate(receipt.date),receipt.reference].filter(Boolean).join(' · ')));
+            if (receipt.recorded || hasTransaction(state,refundId(receipt))) box.append(text('p','Recorded in budget'));
+            else if (receipt.method === methods[0]) box.append(action('Record refund in budget',() => record(p,item,receipt)));
+          }
+          card.append(box);
+        }
+        for (const warranty of p.warranties) {
+          const box = text('div','','rounded bg-slate-100 dark:bg-slate-700 p-2');
+          box.append(text('h4',warranty.type + ' warranty · ' + warrantyState(warranty,today,limit),'font-semibold'),
+            text('p',[warranty.provider,guestFormatDate(warranty.start) + ' to ' + guestFormatDate(warranty.end),
+              warranty.status,warranty.reference].filter(Boolean).join(' · ')),
+            action('Edit warranty',() => warrantyEditor(p,warranty)),
+            action('Delete warranty',() => {
+              if (window.confirm('Delete this warranty?')) update({...p,warranties:p.warranties.filter(w => w.id !== warranty.id)});
+            }));
+          if (policyLink(warranty.policy)) box.append(external('Warranty policy',warranty.policy));
+          card.append(box);
+        }
+        el('list').append(card);
+      }
+      if (!rows.length) el('list').append(text('p','No matching purchases.'));
+    }
+    el('add').onclick = () => purchaseEditor();
+    el('import').onclick = importPurchase;
+    el('days').onchange = () => {
+      if (el('days').value !== '' && el('days').checkValidity()) save({...book,warningDays:Number(el('days').value)});
+      else el('days').value = book.warningDays;
+    };
+    for (const name of ['search','filter','sort']) el(name).oninput = renderPage;
+    const previous = switchPage;
+    switchPage = function (destination) {
+      previous(destination);
+      if (destination !== page) return;
+      document.getElementById('header-page-title').textContent = 'Returns & Refunds';
+      message('');
+      load();
+      renderPage();
+    };
+    link.addEventListener('click',() => switchPage(page));
+    window.addEventListener('storage',event => {
+      if (event.key !== key || view.classList.contains('hidden')) return;
+      if (dialog.open) message('Returns changed in another tab. Reopen the page before saving.');
+      else { load(); renderPage(); }
+    });
+  });
+})();
