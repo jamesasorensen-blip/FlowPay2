@@ -1,0 +1,304 @@
+function guestInsightGroups(rows, year, month, today) {
+  const employers = new Map(), spending = new Map(), trend = new Map(), annualEmployers = new Map();
+  const annual = {income: null, expense: null};
+  const add = (map, label, cents) => map.set(label, (map.get(label) ?? 0) + cents);
+  for (const row of rows) {
+    if (row.date > today || !row.date.startsWith(year + '-') || !Object.hasOwn(annual, row.kind)) continue;
+    annual[row.kind] = (annual[row.kind] ?? 0) + row.cents;
+    const category = String(row.category ?? '').trim() || 'Uncategorized';
+    const employer = String(row.employer ?? '').trim() || 'Other deposits';
+    if (row.kind === 'income') add(annualEmployers, employer, row.cents);
+    if (row.kind === 'expense') {
+      const key = row.date.slice(0, 7);
+      if (!trend.has(key)) trend.set(key, new Map());
+      add(trend.get(key), category, row.cents);
+    }
+    if (!row.date.startsWith(month + '-')) continue;
+    if (row.kind === 'expense') add(spending, category, row.cents);
+    if (row.kind === 'income') add(employers, employer, row.cents);
+  }
+  annual.remaining = annual.income === null || annual.expense === null ? null : annual.income - annual.expense;
+  return {employers, spending, trend, annual, annualEmployers};
+}
+
+function guestShiftMinutes(start, end, pause) {
+  const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!time.test(start) || !time.test(end) || !Number.isInteger(pause) || pause < 0 || start === end) return null;
+  const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+  const duration = (minutes(end) - minutes(start) + 1440) % 1440;
+  return pause < duration ? duration - pause : null;
+}
+
+function guestInsightCSV(rows) {
+  return rows.map(row => row.map(value => {
+    if (value === null) return '';
+    if (typeof value === 'number') return String(value);
+    const text = /^[\s\uFEFF]*[=+\-@\t\r\n]/.test(String(value)) ? "'" + value : String(value);
+    return '"' + text.replace(/"/g, '""') + '"';
+  }).join(',')).join('\r\n');
+}
+
+function guestMountInsightDetails(view) {
+  const section = document.createElement('article');
+  section.className = 'glass dark:bg-slate-800 rounded-2xl p-5 space-y-4';
+  section.innerHTML = `
+    <h2 class="text-lg font-bold">Income and spending details</h2>
+    <div class="grid sm:grid-cols-2 gap-4">
+      <div><h3 class="font-semibold">Received income by employer</h3><dl data-employers></dl></div>
+      <div><h3 class="font-semibold">Recorded expenses by category</h3><dl data-spending></dl></div>
+    </div>
+    <form data-classify class="flex flex-wrap gap-3 items-end">
+      <label>Recorded expense <select data-expense class="block rounded p-2 bg-slate-100 dark:bg-slate-700" required></select></label>
+      <label>Category <input data-expense-category maxlength="60" class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <button type="submit" class="fp-ui-btn">Save category</button>
+    </form>
+    <p data-category-status class="text-sm" role="status"></p>
+    <label>Spending trend category <select data-category class="p-2 rounded bg-slate-100 dark:bg-slate-700"></select></label>
+    <dl data-trend></dl>
+    <h3 class="font-semibold" data-annual-title></h3>
+    <dl data-annual></dl>
+    <button type="button" class="fp-ui-btn" data-export>Export annual financial summary (CSV)</button>`;
+  view.append(section);
+  const balance = cents => cents === null ? 'No records' : money(cents / 100);
+  const annualLabels = [['Received income','income'], ['Recorded expenses','expense'], ['Remaining income','remaining']];
+  const el = name => section.querySelector('[data-' + name + ']');
+  function list(node, entries, empty) {
+    node.replaceChildren();
+    for (const [name, amount] of entries) {
+      const row = document.createElement('div'), term = document.createElement('dt'), value = document.createElement('dd');
+      row.className = 'flex justify-between gap-3 py-1 text-sm';
+      term.textContent = name;
+      value.textContent = balance(amount);
+      row.append(term, value);
+      node.append(row);
+    }
+    if (!node.childElementCount) {
+      const term = document.createElement('dt');
+      term.textContent = empty;
+      node.append(term);
+    }
+  }
+  let summary, currentYear, currentRows, selectedMonth, today, annotations, annotationsRaw;
+  const category = el('category');
+  const expense = el('expense');
+  const annotationKey = 'flowpay_guest_v2:insights-expense-categories-v1';
+  function readAnnotations() {
+    try {
+      annotationsRaw = localStorage.getItem(annotationKey);
+      const values = annotationsRaw === null ? [] : JSON.parse(annotationsRaw);
+      if (!Array.isArray(values) || !values.every(entry => Array.isArray(entry) && entry.length === 2 &&
+        entry.every(value => typeof value === 'string') && entry[1].length <= 60)) throw Error('Invalid categories');
+      return new Map(values);
+    } catch { return null; }
+  }
+  function drawTrend() {
+    if (!category.value) {
+      list(el('trend'), [], 'No recorded spending categories');
+      return;
+    }
+    const months = Array.from({length: 12}, (_, i) => currentYear + '-' + String(i + 1).padStart(2, '0'));
+    list(el('trend'), months.map(key => [
+      new Intl.DateTimeFormat('en-US', {month: 'short', timeZone: 'UTC'}).format(new Date(key + '-01T00:00:00Z')),
+      summary.trend.get(key)?.get(category.value) ?? null
+    ]));
+  }
+  category.addEventListener('change', drawTrend);
+  expense.addEventListener('change', () => {
+    el('expense-category').value = annotations?.get(expense.value) ?? '';
+  });
+  el('classify').onsubmit = event => {
+    event.preventDefault();
+    if (!annotations || !expense.value) return;
+    const value = el('expense-category').value.trim();
+    const next = new Map(annotations);
+    if (value) next.set(expense.value, value);
+    else next.delete(expense.value);
+    try {
+      if (localStorage.getItem(annotationKey) !== annotationsRaw) throw Error('Categories changed');
+      const data = JSON.stringify([...next]);
+      localStorage.setItem(annotationKey, data);
+      annotationsRaw = data;
+      annotations = next;
+      drawDetails();
+      if (value) {
+        category.value = value;
+        drawTrend();
+      }
+      el('category-status').textContent = value ? 'Category saved for Financial Insights.' : 'Custom category removed.';
+    } catch {
+      el('category-status').textContent = 'Category could not be saved. Open Financial Insights again before retrying.';
+    }
+  };
+  el('export').onclick = () => {
+    const rows = [['Year', 'Measure', 'Amount USD'],
+      ...annualLabels.map(([label, key]) => [currentYear, label, summary.annual[key] === null ? null : summary.annual[key] / 100])];
+    for (const [label, cents] of summary.annualEmployers) rows.push([currentYear, 'Received income: ' + label, cents / 100]);
+    for (const [month, categories] of [...summary.trend].sort(([a], [b]) => a.localeCompare(b))) {
+      for (const [label, cents] of categories) rows.push([month, 'Expense category: ' + label, cents / 100]);
+    }
+    const url = URL.createObjectURL(new Blob([guestInsightCSV(rows)], {type:'text/csv;charset=utf-8'}));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'flowpay-financial-summary-' + currentYear + '.csv';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const renderWork = guestMountInsightWork(view);
+  function drawDetails() {
+    const categorized = currentRows.map(row => row.kind === 'expense' && annotations?.has(row.transactionId)
+      ? {...row,category:annotations.get(row.transactionId)} : row);
+    summary = guestInsightGroups(categorized, currentYear, selectedMonth, today);
+    const sorted = map => [...map].sort((a,b) => b[1]-a[1]);
+    list(el('employers'), sorted(summary.employers), 'No received income recorded');
+    list(el('spending'), sorted(summary.spending), 'No expenses recorded');
+    el('annual-title').textContent = currentYear + ' financial summary';
+    list(el('annual'), annualLabels.map(([label,key]) => [label,summary.annual[key]]));
+    const previous = category.value;
+    const names = [...new Set([...summary.trend.values()].flatMap(month => [...month.keys()]))].sort();
+    category.replaceChildren(...names.map(name => new Option(name,name)));
+    if (names.includes(previous)) category.value = previous;
+    drawTrend();
+  }
+  return (rows, selected, date) => {
+    currentRows = rows;
+    selectedMonth = selected;
+    today = date;
+    currentYear = selected.slice(0,4);
+    annotations = readAnnotations();
+    expense.replaceChildren(new Option('Choose an expense',''), ...rows
+      .filter(row => row.kind === 'expense' && row.transactionId && row.date.startsWith(selected + '-') && row.date <= date)
+      .map(row => new Option(row.date + ' · ' + (row.description || 'Expense') + ' · ' + balance(row.cents),row.transactionId)));
+    el('expense-category').value = '';
+    el('classify').querySelector('button').disabled = !annotations || expense.options.length < 2;
+    el('category-status').textContent = annotations ? '' : 'Saved categories could not be read. They were left unchanged.';
+    drawDetails();
+    renderWork(rows, selected, date);
+  };
+}
+
+function guestMountInsightWork(view) {
+  const work = document.createElement('article');
+  work.className = 'glass dark:bg-slate-800 rounded-2xl p-5 space-y-4';
+  work.innerHTML = `
+    <h2 class="text-lg font-bold">Work shifts and hourly earnings</h2>
+    <form class="grid sm:grid-cols-2 gap-3" data-shift>
+      <label>Employer <input name="employer" maxlength="120" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <label>Shift date <input name="date" type="date" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <label>Start time <input name="start" type="time" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <label>End time <input name="end" type="time" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <label>Unpaid break (minutes) <input name="pause" type="number" min="0" max="1439" step="1" required value="0" class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <button type="submit" class="fp-ui-btn">Save shift</button>
+    </form>
+    <p data-work-status role="status"></p>
+    <p class="text-sm">Hourly take-home divides received pay by logged work hours for the same employer and month. Pay dates and work periods can differ.</p>
+    <div data-work-list></div>
+    <h3 class="font-semibold">Paycheck verification</h3>
+    <form data-verify class="flex flex-wrap items-end gap-3">
+      <label>Received paycheck <select data-paycheck required class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></select></label>
+      <label>Expected take-home <input data-expected type="number" required min="0" step="0.01" class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <button type="submit" class="fp-ui-btn">Compare paycheck</button>
+    </form>
+    <p data-verify-result role="status"></p>`;
+  view.append(work);
+  const el = name => work.querySelector('[data-' + name + ']');
+  const shift = el('shift'), paycheck = el('paycheck');
+  const key = 'flowpay_guest_v2:insights-shifts-v1';
+  let saved, shifts = [], currentMonth, today, received = [];
+  function read() {
+    try {
+      saved = localStorage.getItem(key);
+      const parsed = saved === null ? [] : JSON.parse(saved);
+      if (!Array.isArray(parsed) || !parsed.every(row => row && typeof row.id === 'string' &&
+        typeof row.employer === 'string' && typeof row.date === 'string' &&
+        Number.isInteger(row.minutes) && row.minutes > 0 && row.minutes < 1440)) throw Error('Invalid shifts');
+      shifts = parsed;
+      return true;
+    } catch {
+      shifts = [];
+      el('work-status').textContent = 'Saved shifts could not be read. They were left unchanged.';
+      return false;
+    }
+  }
+  function update(next) {
+    try {
+      if (localStorage.getItem(key) !== saved) throw Error('Shift records changed');
+      const data = JSON.stringify(next);
+      localStorage.setItem(key, data);
+      saved = data;
+      shifts = next;
+      draw();
+      return true;
+    } catch {
+      el('work-status').textContent = 'Shifts could not be saved. Open Financial Insights again before retrying.';
+      return false;
+    }
+  }
+  function draw() {
+    const list = el('work-list');
+    list.replaceChildren();
+    const selected = shifts.filter(entry => entry.date.startsWith(currentMonth + '-') && entry.date <= today);
+    const totals = new Map();
+    for (const item of selected) {
+      const k = item.employer.trim().toLowerCase();
+      totals.set(k, (totals.get(k) ?? 0) + item.minutes);
+      const row = document.createElement('div'), note = document.createElement('span'), remove = document.createElement('button');
+      row.className = 'flex justify-between gap-3 text-sm py-1';
+      note.textContent = item.date + ' · ' + item.employer + ' · ' + (item.minutes / 60).toFixed(2) + ' hr';
+      remove.type = 'button';
+      remove.className = 'fp-ui-btn';
+      remove.textContent = 'Remove shift';
+      remove.onclick = () => {
+        if (window.confirm('Remove this logged shift?')) update(shifts.filter(entry => entry.id !== item.id));
+      };
+      row.append(note,remove);
+      list.append(row);
+    }
+    for (const [employer, minutes] of totals) {
+      const matches = received.filter(row => row.employer?.trim().toLowerCase() === employer);
+      const note = document.createElement('p');
+      note.className = 'text-sm';
+      note.textContent = employer + ': ' + (minutes / 60).toFixed(2) + ' recorded hours · ' +
+        (matches.length ? money(matches.reduce((sum,row) => sum + row.cents,0) / 100 / (minutes / 60)) + ' take-home/hr' : 'No matching received pay');
+      list.append(note);
+    }
+    if (!list.childElementCount) list.textContent = 'No shifts recorded for this month.';
+  }
+  shift.onsubmit = event => {
+    event.preventDefault();
+    if (shift.querySelector('button').disabled) return;
+    const fields = Object.fromEntries(new FormData(shift));
+    const minutes = guestShiftMinutes(fields.start,fields.end,Number(fields.pause));
+    const employer = fields.employer.trim();
+    if (!minutes || !employer || fields.date > today) {
+      el('work-status').textContent = 'Enter a completed shift with a valid unpaid break.';
+      return;
+    }
+    if (update([...shifts,{id:crypto.randomUUID(),employer,date:fields.date,minutes}])){
+      shift.reset();
+      shift.elements.date.value = currentMonth === today.slice(0,7) ? today : currentMonth + '-01';
+      el('work-status').textContent = 'Shift saved for ' + fields.date + '.';
+    }
+  };
+  el('verify').onsubmit = event => {
+    event.preventDefault();
+    const record = paycheck.value === '' ? null : received[Number(paycheck.value)];
+    const expected = Number(el('expected').value);
+    if (!record || !el('expected').validity.valid) return;
+    const difference = record.cents - Math.round(expected * 100);
+    el('verify-result').textContent = difference === 0 ? 'Recorded take-home matches your expectation.' :
+      'Recorded take-home is ' + money(Math.abs(difference) / 100) + (difference < 0 ? ' below' : ' above') + ' your expectation.';
+  };
+  return (rows, month, date) => {
+    currentMonth = month;
+    today = date;
+    received = rows.filter(row => row.kind === 'income' && typeof row.employer === 'string' && row.employer.trim() && row.date.startsWith(month + '-') && row.date <= today);
+    paycheck.replaceChildren(new Option('Choose a paycheck', ''), ...received.map((row, i) =>
+      new Option(row.date + ' · ' + row.employer + ' · ' + money(row.cents / 100), String(i))));
+    el('verify-result').textContent = '';
+    shift.elements.date.max = today;
+    shift.elements.date.value = month === today.slice(0,7) ? today : month + '-01';
+    el('work-status').textContent = '';
+    shift.querySelector('button').disabled = !read();
+    draw();
+  };
+}
