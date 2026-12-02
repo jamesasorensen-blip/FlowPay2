@@ -283,3 +283,16 @@ test('bulk historical entry validates dates, cents and duplicate rows before sav
  assert.equal(validate([row]).records[0].amount,450.25);
  for(const bad of [{date:'2026-02-30'},{date:'2026-12-02'},{amount:'0'},{amount:'1.001'},{name:''}])assert.ok(validate([row,{...row,...bad}]).error);
 });
+
+test('freelance totals isolate tax years, preserve cents and allow business losses',()=>{
+ const code=scripts.find(x=>x.includes('function guestFreelanceTotals('));assert.ok(code);
+ const start=code.indexOf('function guestFreelanceTotals('),end=code.indexOf('const freelanceButton=',start);
+ const ctx=vm.createContext({});vm.runInContext(code.slice(start,end),ctx);
+ vm.runInContext(`const records=[{date:'2026-01-01',gross:8500.25,expenses:1250.10},{date:'2025-12-31',gross:100,expenses:0},{date:'2026-02-01',gross:10,expenses:20}];const before=JSON.stringify(records);const totals=guestFreelanceTotals(records,'2026');`,ctx);
+ assert.equal(vm.runInContext('totals.gross',ctx),851025);
+ assert.equal(vm.runInContext('totals.expenses',ctx),127010);
+ assert.equal(vm.runInContext('totals.profit',ctx),724015);
+ assert.equal(vm.runInContext('guestFreelanceTotals([{date:"2026-01-01",gross:10,expenses:20}],"2026").profit',ctx),-1000);
+ assert.equal(vm.runInContext('JSON.stringify(records)===before',ctx),true);
+ assert.equal(vm.runInContext('guestFreelanceTotals([],"2026").profit',ctx),0);
+});
