@@ -16,7 +16,7 @@ const guestRecovery=(()=>{
   };
   const keys=Object.keys(modules);
   const independent=keys.filter(k=>['tax-estimated-payments-2026','insights-shifts-v1','activity-tab-collapsed'].includes(k));
-  const enc=new TextEncoder(), dec=new TextDecoder('utf-8',{fatal:true});
+  const bytes=text=>new TextEncoder().encode(text);
   const fail=message=>{throw Error(message);};
   const capture=storage=>Object.fromEntries(keys.map(k=>[k,storage.getItem(prefix+k)]));
   const same=(a,b)=>keys.every(k=>a[k]===b[k]);
@@ -163,7 +163,7 @@ const guestRecovery=(()=>{
     return {counts,warnings};
   }
   const hex=buffer=>Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,'0')).join('');
-  const checksum=async text=>hex(await crypto.subtle.digest('SHA-256',enc.encode(text)));
+  const checksum=async text=>hex(await crypto.subtle.digest('SHA-256',bytes(text)));
   function b64(bytes) {
     let binary='';
     for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
@@ -174,7 +174,7 @@ const guestRecovery=(()=>{
     return Uint8Array.from(atob(text),c=>c.charCodeAt(0));
   }
   async function derive(password,salt) {
-    const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);
+    const key=await crypto.subtle.importKey('raw',bytes(password),'PBKDF2',false,['deriveKey']);
     return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations,hash:'SHA-256'},key,
       {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   }
@@ -183,19 +183,19 @@ const guestRecovery=(()=>{
     const payload=JSON.stringify({schema:1,app:'FlowPay Full Guest',appVersion,created:new Date().toISOString(),counts,records});
     const data=JSON.stringify({format:'flowpay-workspace',version:1,payload,digest:await checksum(payload)});
     if(!password){
-      if(enc.encode(data).length>limit)fail('Workspace is too large for a portable backup.');
+      if(bytes(data).length>limit)fail('Workspace is too large for a portable backup.');
       return data;
     }
     const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
-    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('flowpay-workspace-encrypted-v1')},
-      await derive(password,salt),enc.encode(data));
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:bytes('flowpay-workspace-encrypted-v1')},
+      await derive(password,salt),bytes(data));
     const result=JSON.stringify({format:'flowpay-workspace-encrypted',version:1,kdf:'PBKDF2-SHA256',iterations,
       cipher:'AES-256-GCM',salt:b64(salt),iv:b64(iv),data:b64(new Uint8Array(cipher))});
-    if(enc.encode(result).length>limit)fail('Workspace is too large for an encrypted backup.');
+    if(bytes(result).length>limit)fail('Workspace is too large for an encrypted backup.');
     return result;
   }
   async function decode(text,password='') {
-    if(typeof text!=='string'||enc.encode(text).length>limit)fail('Backup exceeds the 4 MiB import limit.');
+    if(typeof text!=='string'||bytes(text).length>limit)fail('Backup exceeds the 4 MiB import limit.');
     let outer=JSON.parse(text);
     if(outer?.version!==1)fail('Unsupported backup version.');
     if(outer.format==='flowpay-workspace-encrypted'){
@@ -204,9 +204,9 @@ const guestRecovery=(()=>{
       if(salt.length!==16||iv.length!==12||data.length<16)fail('Invalid encrypted backup.');
       if(!password)fail('Enter the backup password.');
       try {
-        const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:enc.encode('flowpay-workspace-encrypted-v1')},
+        const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:bytes('flowpay-workspace-encrypted-v1')},
           await derive(password,salt),data);
-        outer=JSON.parse(dec.decode(plain));
+        outer=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain));
       } catch {fail('Incorrect password or damaged encrypted backup.');}
     }
     if(outer?.format!=='flowpay-workspace'||outer.version!==1||typeof outer.payload!=='string'||

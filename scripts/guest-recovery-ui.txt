@@ -141,7 +141,7 @@
         if(!window.confirm('Replace the selected saved workspace categories with this backup? A local recovery snapshot will be created first.'))return;
         return guestRecovery.locked(()=>{
           if(guestRecovery.restore(storage,base,target)){
-            sessionStorage.setItem('flowpay-recovery-message','Workspace restored successfully.');
+            try{sessionStorage.setItem('flowpay-recovery-message','Workspace restored successfully.');}catch{}
             location.reload();
           }
         });
