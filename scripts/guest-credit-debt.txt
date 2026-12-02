@@ -1,0 +1,160 @@
+﻿(function () {
+  'use strict';
+  /* debt-model */
+  document.addEventListener('DOMContentLoaded',()=>{
+    const anchor=document.querySelector('#app-sidebar [data-page="returns-refunds"]'), dashboard=document.getElementById('view-dashboard');
+    if (!anchor||!dashboard) return;
+    const page='credit-debt', key='flowpay_guest_v2:credit-debt-v1', returnsKey='flowpay_guest_v2:returns-v1';
+    const link=anchor.cloneNode(true);
+    link.dataset.page=page;
+    link.querySelector('span').textContent='Credit & Debt';
+    link.querySelector('i').classList.replace('fa-rotate-left','fa-credit-card');
+    anchor.after(link);
+    const view=document.createElement('section');
+    view.id='view-'+page;
+    view.className='app-view hidden';
+    view.innerHTML='<div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow space-y-3"><h1 class="font-bold text-xl">Credit &amp; Debt</h1><div data-tabs class="flex flex-wrap gap-2"></div><p role="status"></p><div data-body class="space-y-3"></div></div>';
+    dashboard.after(view);
+    const body=view.querySelector('[data-body]'), tabs=view.querySelector('[data-tabs]');
+    const msg=value=>{ view.querySelector('[role=status]').textContent=value; };
+    const dollars=n=>n==null?'Unknown':money(n/100);
+    const percent=n=>n==null?'Unknown':(100*n).toFixed(1)+'%';
+    const date=value=>value?guestFormatDate(value):'';
+    const number=['number',0,100000000,'0.01'], rate=['number',0,100,'0.01'];
+    const fieldClass='block w-full rounded p-2 bg-slate-100 dark:bg-slate-700';
+    let raw, book, selected='Accounts', extra=0;
+    function tag(kind,value,style) {
+      const el=document.createElement(kind);
+      el.textContent=value;
+      if (style) el.className=style;
+      return el;
+    }
+    function button(label,handler) {
+      const b=tag('button',label,'fp-ui-btn');
+      b.type='button';
+      b.onclick=async()=>{try {await handler();} catch(e) {msg(e.message);}};
+      return b;
+    }
+    function box(title,description) {
+      const node=tag('article','','rounded-xl bg-slate-100 dark:bg-slate-700 p-3 space-y-2 break-words');
+      node.append(tag('h3',title,'font-bold'),tag('p',description));
+      return node;
+    }
+    function load() {
+      raw=localStorage.getItem(key);
+      book=JSON.parse(raw||'{"accounts":[],"assets":[],"scores":[],"snapshots":[]}');
+      if (!['accounts','assets','scores','snapshots'].every(k=>Array.isArray(book[k]))) throw Error('Saved Credit & Debt records could not be read.');
+    }
+    function save(next) {
+      if (localStorage.getItem(key)!==raw) throw Error('Records changed in another tab. Reopen this page.');
+      const value=JSON.stringify(next);
+      localStorage.setItem(key,value);
+      raw=value;
+      book=next;
+      draw();
+      return true;
+    }
+    function put(list,item) {
+      return save({...book,[list]:[...book[list].filter(a=>a.id!==item.id),item]});
+    }
+    function remove(list,id) {
+      if (window.confirm('Delete this tracking record?')) save({...book,[list]:book[list].filter(a=>a.id!==id)});
+    }
+    const editor=document.createElement('dialog');
+    editor.className='rounded-2xl bg-white dark:bg-slate-800 p-4 text-slate-900 dark:text-white';
+    editor.style.cssText='width:min(680px,calc(100% - 24px));max-height:85vh;overflow:auto';
+    editor.setAttribute('aria-labelledby','debt-editor-title');
+    editor.innerHTML='<form class="space-y-3"><h2 id="debt-editor-title" class="font-bold text-lg"></h2><div data-fields class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div><p role="alert" class="text-red-500"></p><button class="fp-ui-btn fp-primary">Save</button> <button class="fp-ui-btn" type="button" data-cancel>Cancel</button></form>';
+    document.body.append(editor);
+    editor.querySelector('[data-cancel]').onclick=()=>editor.close();
+    function edit(title,definitions,defaults,submit) {
+      editor.querySelector('h2').textContent=title;
+      const form=editor.querySelector('form'), fields=editor.querySelector('[data-fields]'), alert=editor.querySelector('[role=alert]');
+      fields.replaceChildren();
+      alert.textContent='';
+      for (const [name,label,config,required] of definitions) {
+        const wrapper=tag('label',label);
+        const select=Array.isArray(config)&&config[0]!=='number';
+        const input=tag(select?'select':'input','',fieldClass);
+        if (select) for (const opt of config) input.add(new Option(...(Array.isArray(opt)?[opt[1],opt[0]]:[opt,opt])));
+        else if (Array.isArray(config)) [input.type,input.min,input.max,input.step]=config;
+        else input.type=config||'text';
+        input.name=name;
+        input.id='debt-input-'+name;
+        wrapper.htmlFor=input.id;
+        input.maxLength=name==='lastFour'?4:120;
+        input.required=!!required;
+        input.value=defaults[name]??'';
+        wrapper.append(input);
+        fields.append(wrapper);
+      }
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const control=form.querySelector('button');
+        control.disabled=true;
+        alert.textContent='';
+        try {
+          const values=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]));
+          if (await submit(values)) editor.close();
+        } catch(e) { alert.textContent=e.message; }
+        finally {control.disabled=false;}
+      };
+      editor.showModal();
+    }
+    function ledger(task) {
+      const run=()=>{
+        if (localStorage.getItem(key)!==raw) throw Error('Records changed in another tab. Reopen this page.');
+        return task();
+      };
+      return navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',run):run();
+    }
+    function writeBudget(next) {
+      if (!next) return;
+      guestStorage.setItem('budget',JSON.stringify(next));
+      state=next;
+      render();
+      renderGuestActivity();
+    }
+    function apply(a,tx,delta) {
+      const current=book.accounts.find(row=>row.id===a.id);
+      if (current.events.some(row=>row.id===tx.id)) return true;
+      const balance=current.balance+delta;
+      return put('accounts',{...current,balance,events:[...current.events,tx],
+        history:[...current.history.filter(row=>row.date!==day()),{date:day(),balance}]});
+    }
+    /* debt-accounts */
+    /* debt-activity */
+    /* debt-views */
+    const views={Accounts:accounts,'Payoff simulator':simulator,'Credit scores':scores,'Net worth':netWorth};
+    function draw() {
+      body.replaceChildren();
+      tabs.replaceChildren();
+      for (const name of Object.keys(views)) {
+        const b=button(name,()=>{selected=name;msg('');draw();});
+        b.setAttribute('aria-pressed',String(name===selected));
+        if (name===selected) b.classList.add('fp-primary');
+        tabs.append(b);
+      }
+      if (book) views[selected]();
+    }
+    function enter() {
+      msg('');
+      try {load();}
+      catch {book=null;msg('Saved Credit & Debt records could not be read.');}
+      draw();
+    }
+    const previous=switchPage;
+    switchPage=function(destination) {
+      previous(destination);
+      if (destination!==page) return;
+      document.getElementById('header-page-title').textContent='Credit & Debt';
+      enter();
+    };
+    link.addEventListener('click',()=>switchPage(page));
+    window.addEventListener('storage',event=>{
+      if (event.key!==key||view.classList.contains('hidden')) return;
+      if (editor.open) msg('Records changed in another tab. Reopen this page before saving.');
+      else enter();
+    });
+  });
+})();

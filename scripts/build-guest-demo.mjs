@@ -8,6 +8,11 @@ const dateRuntime=readFileSync(new URL('./guest-date-format.txt',import.meta.url
 const taxPlanningRuntime=readFileSync(new URL('./guest-tax-planning.txt',import.meta.url),'utf8');
 const insightsRuntime=readFileSync(new URL('./guest-financial-insights.txt',import.meta.url),'utf8');
 const insightsDetailRuntime=readFileSync(new URL('./guest-insights-detail.txt',import.meta.url),'utf8');
+let debtRuntime=readFileSync(new URL('./guest-credit-debt.txt',import.meta.url),'utf8');
+for(const part of ['model','accounts','activity','views']) {
+  const source=readFileSync(new URL('./guest-debt-'+part+'.txt',import.meta.url),'utf8');
+  debtRuntime=debtRuntime.replace('/* debt-'+part+' */',()=>source);
+}
 const returnsRuntime=readFileSync(new URL('./guest-returns.txt',import.meta.url),'utf8');
 const purchaseRuntime=readFileSync(new URL('./guest-purchase-planner.txt',import.meta.url),'utf8');
 let html=source;
@@ -217,6 +222,7 @@ html=replaceOnce(html,'add.onclick=()=>openHistory();',()=> 'add.onclick=()=>ope
 html=replaceOnce(html,'</body>',()=>'<script id="guest-financial-insights-script">\n'+insightsDetailRuntime+'\n'+insightsRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-purchase-planner-script">\n'+purchaseRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-returns-script">\n'+returnsRuntime+'\n</script>\n</body>');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-credit-debt-script">\n'+debtRuntime+'\n</script>\n</body>');
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 console.log('Built isolated guest workspace from original FlowPay layout.');
 

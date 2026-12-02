@@ -359,7 +359,11 @@
     }
 
     async function record(purchase,item,receipt) {
-      if (!window.confirm('Add ' + amount(receipt.amount) + ' received for ' + purchase.name + ' to your budget balance?')) return;
+      if (state.manualTransactions?.some(tx => tx.id === purchase.expenseId && tx.source === 'debt-card-purchase')) {
+        message('Use Apply card refund in Credit & Debt for a refund credited to a card.');
+        return;
+      }
+      if (!window.confirm('Add ' + amount(receipt.amount) + ' received for ' + purchase.name + ' to your budget balance? Confirm only if the refund was received as cash or deposited to your budget account.')) return;
       const commit = () => {
         try {
           if (localStorage.getItem(key) !== raw) throw Error('Returns changed. Reopen the page before retrying.');
@@ -455,7 +459,11 @@
           for (const receipt of item.receipts) {
             box.append(text('p',[receipt.method,amount(receipt.amount),guestFormatDate(receipt.date),receipt.reference].filter(Boolean).join(' · ')));
             if (receipt.recorded || hasTransaction(state,refundId(receipt))) box.append(text('p','Recorded in budget'));
-            else if (receipt.method === methods[0]) box.append(action('Record refund in budget',() => record(p,item,receipt)));
+            else if (receipt.method === methods[0]) {
+              if (state.manualTransactions?.some(tx => tx.id === p.expenseId && tx.source === 'debt-card-purchase')) {
+                box.append(text('p','Apply this refund to its card in Credit & Debt.'));
+              } else box.append(action('Record refund in budget',() => record(p,item,receipt)));
+            }
           }
           card.append(box);
         }

@@ -43,6 +43,12 @@
       if (id !== null && manual.has(id)) continue;
       if (id !== null) manual.add(id);
       const cents = Math.round(entry.amount * 100);
+      if (entry.source === 'debt-payment') {
+        const cost = (entry.interest ?? 0) + (entry.fees ?? 0);
+        if (Number.isSafeInteger(cost) && cost > 0) rows.push({date:entry.date,cents:cost,kind:'expense',
+          category:'Debt interest and fees',transactionId:id,description:entry.name});
+        continue;
+      }
       if (entry.source === 'returns-refund') {
         const expense = entry.expenseId == null ? null : expenses.get(String(entry.expenseId));
         rows.push({date:entry.date,cents:expense ? -cents : cents,kind:expense ? 'expense' : 'refund',

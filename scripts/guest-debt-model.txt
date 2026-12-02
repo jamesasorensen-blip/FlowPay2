@@ -1,0 +1,74 @@
+  const debtTypes = ['Credit card','Auto loan','Personal loan','Student loan','Mortgage','Installment plan','Other debt'];
+  const periods = {Monthly:12,Biweekly:26,Weekly:52,Quarterly:4,Annually:1};
+  const cents = value => Math.round(Number(value)*100);
+  const optional = value => value === '' || value == null ? null : cents(value);
+  const isCard = a => a.type === debtTypes[0];
+  const monthly = a => a.payment == null ? null : Math.round(a.payment*periods[a.frequency]/12);
+  function utilization(accounts) {
+    const known = accounts.filter(a => isCard(a) && a.limit > 0);
+    return known.length ? known.reduce((sum,a)=>sum+Math.max(0,a.balance),0)/known.reduce((sum,a)=>sum+a.limit,0) : null;
+  }
+  function monthDate(start,offset) {
+    const [year,month,date] = start.split('-').map(Number);
+    const end = new Date(Date.UTC(year,month+offset,0)).getUTCDate();
+    return new Date(Date.UTC(year,month+offset-1,Math.min(end,date))).toISOString().slice(0,10);
+  }
+  function simulate(accounts,start,extra,strategy,horizon=600) {
+    const active = accounts.filter(a=>a.balance>0);
+    if (active.some(a=>a.apr==null || (a.promoEnd && a.promo==null) || monthly(a)==null)) return null;
+    const debts = active.map(a=>({a,balance:a.balance}));
+    const minimum = active.reduce((sum,a)=>sum+monthly(a),0);
+    const initial = active.reduce((sum,a)=>sum+a.balance,0);
+    let interest=0;
+    const rows=[];
+    for (let i=1;i<=horizon && debts.some(d=>d.balance>0);i++) {
+      const date=monthDate(start,i), prior=monthDate(start,i-1);
+      const days=(Date.parse(date)-Date.parse(prior))/86400000;
+      const pool=minimum+extra;
+      let remaining=pool, interestThisMonth=0;
+      for (const d of debts) {
+        const promoDays=d.a.promoEnd ? Math.min(days,Math.max(0,(Date.parse(d.a.promoEnd)-Date.parse(prior))/86400000)) : 0;
+        d.rate=(promoDays*(d.a.promo??0)+(days-promoDays)*d.a.apr)/days;
+        const charge=Math.round(d.balance*d.rate/120000);
+        const paid=Math.min(d.balance+charge,monthly(d.a));
+        d.balance+=charge-paid;
+        interestThisMonth+=charge;
+        remaining-=paid;
+      }
+      debts.sort((a,b)=> strategy==='avalanche' ? b.rate-a.rate || a.balance-b.balance :
+        strategy==='custom' ? (a.a.priority??999)-(b.a.priority??999) : a.balance-b.balance);
+      for (const d of debts) {
+        const paid=Math.min(d.balance,remaining);
+        d.balance-=paid;
+        remaining-=paid;
+      }
+      if (!Number.isSafeInteger(interest+interestThisMonth)||!Number.isSafeInteger(debts.reduce((sum,d)=>sum+d.balance,0))) {
+        return {initial,interest,rows,payoff:null,limit:true};
+      }
+      interest+=interestThisMonth;
+      rows.push({date,interest:interestThisMonth,payment:pool-remaining,balance:debts.reduce((sum,d)=>sum+d.balance,0)});
+    }
+    return {initial,interest,rows,payoff:rows.at(-1)?.balance ? null : rows.at(-1)?.date??start};
+  }
+  function scoreChange(scores,item) {
+    const prior=scores.filter(s=>s.bureau===item.bureau&&s.model.toLowerCase()===item.model.toLowerCase()&&s.date<item.date)
+      .sort((a,b)=>b.date.localeCompare(a.date))[0];
+    return prior ? item.score-prior.score : null;
+  }
+  function worth(book,cash) {
+    const assets=book.assets.reduce((sum,a)=>sum+a.value,Math.max(0,cash)+book.accounts.reduce((sum,a)=>sum+Math.max(0,-a.balance),0));
+    const liabilities=book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),Math.max(0,-cash));
+    return {assets,liabilities,net:assets-liabilities};
+  }
+  function postDebtTransaction(budget,tx,delta,billKey) {
+    if (budget.manualTransactions?.some(row=>row.id===tx.id)) return null;
+    if (billKey&&(budget.paidOccurrences||[]).some(row=>(typeof row==='string'?row:row.key)===billKey)) throw Error('This bill occurrence is already paid.');
+    const next=structuredClone(budget);
+    const balance=cents(next.balance)+delta;
+    if (!Number.isSafeInteger(balance)) throw Error('The resulting budget balance is outside the supported range.');
+    next.balance=balance/100;
+    next.manualTransactions??=[];
+    next.manualTransactions.push(tx);
+    if (billKey) (next.paidOccurrences??=[]).push(billKey);
+    return next;
+  }
