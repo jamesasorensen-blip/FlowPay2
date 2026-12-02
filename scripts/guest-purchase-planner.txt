@@ -1,0 +1,430 @@
+(function () {
+  'use strict';
+
+  function purchaseCents(value) {
+    return Number.isFinite(value) ? Math.round(value * 100) : NaN;
+  }
+  function purchaseTotal(plan) {
+    const subtotal = plan.price * plan.quantity;
+    const tax = Number((BigInt(subtotal) * BigInt(plan.taxBps) + 5000n) / 10000n);
+    return subtotal + tax + plan.shipping;
+  }
+  function purchaseURL(value) {
+    if (!value) return '';
+    try {
+      const url = new URL(value);
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+    } catch { return null; }
+  }
+  function purchaseDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }
+  function nextPurchaseDate(current, recurrence, anchor) {
+    if (recurrence === 'once') return null;
+    const date = new Date(current + 'T00:00:00Z');
+    if (recurrence === 'weekly') date.setUTCDate(date.getUTCDate() + 7);
+    else {
+      date.setUTCDate(1);
+      date.setUTCMonth(date.getUTCMonth() + 1);
+      const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+      date.setUTCDate(Math.min(Number(anchor.slice(8)), last));
+    }
+    return date.toISOString().slice(0, 10);
+  }
+  function purchaseAffordability(cost, now, expected, conditional) {
+    if (now >= cost) return {kind:'now'};
+    const expectedDate = expected.find(row => row.cents >= cost)?.date;
+    const conditionalDate = conditional.find(row => row.cents >= cost)?.date;
+    if (conditionalDate && (!expectedDate || conditionalDate < expectedDate)) {
+      return {kind:'conditional', date:conditionalDate, expectedDate};
+    }
+    return expectedDate ? {kind:'expected', date:expectedDate} : {kind:'unaffordable'};
+  }
+  function purchaseExpenseExists(budget, id) {
+    return Array.isArray(budget?.manualTransactions) && budget.manualTransactions.some(tx => tx?.id === id);
+  }
+  function purchaseRead(raw) {
+    if (raw === null) return {plans:[], completed:[]};
+    const parsed = JSON.parse(raw);
+    const moneyAmount = n => Number.isSafeInteger(n) && n >= 0;
+    if (!Array.isArray(parsed?.plans) || !Array.isArray(parsed.completed) ||
+      !parsed.plans.every(plan => plan && typeof plan.id === 'string' && typeof plan.name === 'string' &&
+        purchaseDate(plan.desired) && (plan.next === null || purchaseDate(plan.next)) &&
+        moneyAmount(plan.price) && plan.price <= 100000000 && moneyAmount(plan.shipping) && plan.shipping <= 100000000 &&
+        Number.isInteger(plan.quantity) && plan.quantity >= 1 && plan.quantity <= 10000 &&
+        Number.isInteger(plan.taxBps) && plan.taxBps >= 0 && plan.taxBps <= 10000 &&
+        moneyAmount(purchaseTotal(plan)) && ['once','weekly','monthly'].includes(plan.recurrence) && Array.isArray(plan.prices) &&
+        plan.prices.every(entry => entry && purchaseDate(entry.date) && moneyAmount(entry.price))) ||
+      !parsed.completed.every(entry => entry && typeof entry.id === 'string' && typeof entry.name === 'string' &&
+        purchaseDate(entry.date) && moneyAmount(entry.cost))) throw Error('Invalid purchase plans');
+    return parsed;
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const anchor = document.querySelector('#app-sidebar [data-page="financial-insights"]');
+    const dashboard = document.getElementById('view-dashboard');
+    if (!anchor || !dashboard) return;
+    const link = anchor.cloneNode(true);
+    link.dataset.page = 'purchase-planner';
+    link.querySelector('span').textContent = 'Purchase Planner';
+    link.querySelector('i').classList.replace('fa-chart-column', 'fa-cart-shopping');
+    anchor.after(link);
+    const view = document.createElement('section');
+    view.id = 'view-purchase-planner';
+    view.className = 'app-view hidden space-y-6';
+    view.innerHTML = `
+      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap justify-between gap-3"><h2 class="text-xl font-bold">Planned purchases</h2>
+        <button type="button" class="fp-ui-btn fp-primary" data-add>Add purchase</button></div>
+        <p data-storage role="status"></p>
+        <div data-summary class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <p data-affordability role="status"></p>
+        <p data-horizon class="text-sm text-slate-500 dark:text-slate-300"></p>
+        <div class="overflow-x-auto" tabindex="0" aria-label="Purchase spreadsheet">
+          <table class="w-full text-sm text-left">
+            <thead><tr></tr></thead><tbody data-rows></tbody>
+          </table>
+        </div>
+      </article>
+      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-3">
+        <h2 class="text-lg font-bold">Completed purchases</h2>
+        <div data-completed></div>
+      </article>`;
+    dashboard.after(view);
+    const columns = ['Select','Product','Unit price','Qty','Retailer','Product link','Product ID','Sales tax','Shipping',
+      'Total','Priority','Next purchase','Repeats','Notes','Affordability','Actions'];
+    const headers = view.querySelector('thead tr');
+    for (const label of columns) {
+      const heading = document.createElement('th');
+      heading.scope = 'col';
+      heading.className = 'py-2 px-3 whitespace-nowrap';
+      heading.textContent = label;
+      headers.append(heading);
+    }
+    const editor = document.createElement('dialog');
+    editor.className = 'rounded-2xl p-5 bg-white dark:bg-slate-800 text-slate-900 dark:text-white';
+    editor.style.cssText = 'width:min(720px,calc(100% - 24px));max-height:85vh;overflow:auto';
+    editor.innerHTML = `
+      <h2 class="font-bold text-lg">Purchase details</h2>
+      <form class="space-y-4">
+        <div class="grid sm:grid-cols-2 gap-3" data-fields></div>
+        <p class="text-sm">Estimated tax applies to the item subtotal. Shipping is charged once per purchase.</p>
+        <p role="alert"></p>
+        <div class="flex gap-3"><button type="submit" class="fp-ui-btn fp-primary">Save purchase</button>
+        <button type="button" class="fp-ui-btn" data-cancel>Cancel</button></div>
+      </form>`;
+    document.body.append(editor);
+    const form = editor.querySelector('form');
+    function createField(key, label, properties = {}) {
+      const wrapper = document.createElement('label');
+      wrapper.className = 'block text-sm';
+      wrapper.textContent = label;
+      const input = document.createElement(properties.options ? 'select' : properties.multiline ? 'textarea' : 'input');
+      input.name = key;
+      input.className = 'block w-full rounded-xl p-2 bg-slate-100 dark:bg-slate-700';
+      for (const [property,value] of Object.entries(properties)) {
+        if (property === 'options') for (const [id,text] of value) input.add(new Option(text,id));
+        else if (property !== 'multiline') input[property] = value;
+      }
+      wrapper.append(input);
+      return wrapper;
+    }
+    const prices = document.createElement('dialog');
+    prices.className = editor.className;
+    prices.style.cssText = editor.style.cssText;
+    prices.innerHTML = `
+      <h2 class="font-bold text-lg">Manual price history</h2>
+      <p data-price-product></p><div data-price-list></div>
+      <form class="space-y-3"><div data-fields class="grid sm:grid-cols-2 gap-3"></div>
+        <p role="alert"></p><button type="submit" class="fp-ui-btn fp-primary">Save observed price</button>
+        <button type="button" class="fp-ui-btn" data-close>Close</button>
+      </form>`;
+    document.body.append(prices);
+    const priceForm = prices.querySelector('form');
+    const moneyField = {type:'number', min:'0', max:'1000000', step:'0.01', required:true};
+    const fields = [
+      ['name','Product name',{maxLength:120,required:true}], ['price','Unit price ($)',moneyField],
+      ['quantity','Quantity',{type:'number',min:'1',max:'10000',step:'1',required:true}],
+      ['retailer','Retailer',{maxLength:120}], ['url','Product URL',{type:'url',maxLength:2000}],
+      ['productId','Product identifier',{maxLength:120}],
+      ['tax','Estimated sales tax (%)',{type:'number',min:'0',max:'100',step:'0.01',required:true}],
+      ['shipping','Shipping ($)',moneyField],
+      ['priority','Priority',{options:[['normal','Normal'],['high','High'],['low','Low']]}],
+      ['desired','Desired purchase date',{type:'date',required:true}],
+      ['recurrence','Repeats',{options:[['once','One time'],['weekly','Weekly'],['monthly','Monthly']]}],
+      ['notes','Notes',{multiline:true,maxLength:600}]
+    ];
+    form.querySelector('[data-fields]').append(...fields.map(([key,label,props]) => createField(key,label,props)));
+    priceForm.querySelector('[data-fields]').append(createField('date','Observed date',{type:'date',required:true}),
+      createField('price','Observed unit price ($)',moneyField));
+    const storageKey = 'flowpay_guest_v2:purchase-planner-v1';
+    const el = key => view.querySelector('[data-' + key + ']');
+    const warning = el('storage');
+    let loaded, book, editing, observing;
+    const dollars = cents => money(cents / 100);
+    const displayDate = value => value ? guestFormatDate(value) : '—';
+    function reload() {
+      try {
+        loaded = localStorage.getItem(storageKey);
+        book = purchaseRead(loaded);
+        warning.textContent = '';
+        return true;
+      } catch {
+        book = null;
+        warning.textContent = 'Purchase plans could not be read. Saved data was left unchanged.';
+        return false;
+      }
+    }
+    function store(next) {
+      try {
+        if (localStorage.getItem(storageKey) !== loaded) throw Error('Plans changed');
+        const data = JSON.stringify(next);
+        purchaseRead(data);
+        localStorage.setItem(storageKey,data);
+        loaded = data;
+        book = next;
+        renderPlanner();
+        return true;
+      } catch {
+        warning.textContent = 'Purchase plans could not be saved. Open Purchase Planner again before retrying.';
+        return false;
+      }
+    }
+    function funding() {
+      const today = day(), days = Number(window.flowpayChartDays) || 60;
+      const end = plusDays(today, days);
+      const expected = p => p.status === 'actual' && !p.taxOnly && !!p.date;
+      const scenario = filter => {
+        let incomeArrived = false;
+        return projected(today,end,filter).series.flatMap(row => {
+          incomeArrived ||= row.in > 0;
+          return incomeArrived ? [{date:row.date,cents:purchaseCents(safeBreakdown(row.date,row.balance,true).safe)}] : [];
+        });
+      };
+      return {now:purchaseCents(safeBreakdown().safe),end,expected:scenario(expected),
+        conditional:scenario(p => expected(p) || (p.status === 'potential' && !p.taxOnly && !!p.date))};
+    }
+    function status(cost, flow) {
+      const result = purchaseAffordability(cost,flow.now,flow.expected,flow.conditional);
+      const labels = {now:'Affordable now', expected:'Affordable after expected payday',
+        conditional:'Conditionally affordable with potential income', unaffordable:'Not affordable within the projection period'};
+      return labels[result.kind] + (result.date ? ' · ' + displayDate(result.date) : '') +
+        (result.expectedDate ? ' (expected-only: ' + displayDate(result.expectedDate) + ')' : '');
+    }
+    function action(label, handler) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'fp-ui-btn'; button.textContent = label;
+      button.onclick = handler;
+      return button;
+    }
+    function tile(label,value) {
+      const box = document.createElement('div'), name = document.createElement('p'), amount = document.createElement('strong');
+      box.className = 'rounded-xl bg-slate-100 dark:bg-slate-700 p-3';
+      name.className = 'text-sm'; name.textContent = label; amount.textContent = value;
+      box.append(name,amount);
+      return box;
+    }
+    function openEditor(plan) {
+      editing = plan?.id ?? null;
+      const data = plan ? {...plan,price:plan.price/100,shipping:plan.shipping/100,tax:plan.taxBps/100,desired:plan.next ?? plan.desired} :
+        {price:'',shipping:0,tax:0,quantity:1,desired:day(),recurrence:'once',priority:'normal'};
+      for (const [key] of fields) form.elements[key].value = data[key] ?? '';
+      form.querySelector('[role=alert]').textContent = '';
+      editor.showModal();
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!book) return;
+      const read = key => form.elements[key].value;
+      const prior = book.plans.find(row => row.id === editing);
+      const info = Object.fromEntries(['name','retailer','productId','notes','priority','recurrence','desired'].map(key => [key,read(key).trim()]));
+      const url = purchaseURL(read('url').trim());
+      const next = prior?.next === null ? null : info.desired;
+      const error = form.querySelector('[role=alert]');
+      if (!info.name || !purchaseDate(info.desired) || url === null ||
+          (prior && next && book.completed.some(entry => entry.id === 'purchase:' + prior.id + ':' + next))) {
+        error.textContent = 'Check the name, date and product link. Choose a date that has not already been completed.';
+        return;
+      }
+      const plan = {...info,url,id:prior?.id ?? crypto.randomUUID(),next,
+        desired:prior && info.desired === prior.next ? prior.desired : info.desired,
+        selected:prior?.selected ?? true,price:purchaseCents(Number(read('price'))),
+        shipping:purchaseCents(Number(read('shipping'))),taxBps:purchaseCents(Number(read('tax'))),
+        quantity:Number(read('quantity')),prices:prior?.prices ?? []};
+      const updated = prior ? book.plans.map(row => row.id === prior.id ? plan : row) : [...book.plans,plan];
+      if (store({...book,plans:updated})) editor.close();
+      else error.textContent = warning.textContent;
+    };
+    form.querySelector('[data-cancel]').onclick = () => editor.close();
+    el('add').onclick = () => openEditor(null);
+    function openPrices(plan) {
+      observing = plan.id;
+      prices.querySelector('[data-price-product]').textContent = plan.name;
+      priceForm.elements.date.value = day();
+      priceForm.elements.price.value = '';
+      priceForm.querySelector('[role=alert]').textContent = '';
+      drawPrices(plan);
+      prices.showModal();
+    }
+    function drawPrices(plan) {
+      const list = prices.querySelector('[data-price-list]');
+      list.replaceChildren();
+      const history = [...plan.prices].sort((a,b) => a.date.localeCompare(b.date));
+      for (const [i,row] of history.entries()) {
+        const item = document.createElement('p');
+        item.className = 'py-1 text-sm';
+        const change = i ? row.price-history[i-1].price : 0;
+        item.textContent = displayDate(row.date) + ' · ' + dollars(row.price) +
+          (i ? ' · ' + (change > 0 ? '↑ Increase ' : change < 0 ? '↓ Decrease ' : 'No change ') + dollars(Math.abs(change)) : '');
+        if (change) item.classList.add(change > 0 ? 'text-rose-600' : 'text-emerald-600');
+        list.append(item);
+      }
+      if (!history.length) list.textContent = 'No manually observed prices yet.';
+    }
+    priceForm.onsubmit = event => {
+      event.preventDefault();
+      const plan = book?.plans.find(row => row.id === observing);
+      if (!plan) return;
+      const date = priceForm.elements.date.value;
+      if (!purchaseDate(date) || date > day()) {
+        priceForm.querySelector('[role=alert]').textContent = 'Enter the date when you observed the price.';
+        return;
+      }
+      const price = purchaseCents(Number(priceForm.elements.price.value));
+      const updated = {...plan,prices:[...plan.prices.filter(row => row.date !== date),{date,price}]};
+      if (store({...book,plans:book.plans.map(row => row.id === plan.id ? updated : row)})) {
+        drawPrices(updated);
+        priceForm.querySelector('[role=alert]').textContent = '';
+      } else priceForm.querySelector('[role=alert]').textContent = warning.textContent;
+    };
+    priceForm.querySelector('[data-close]').onclick = () => prices.close();
+    function complete(plan) {
+      const id = 'purchase:' + plan.id + ':' + plan.next;
+      if (book.completed.some(row => row.id === id)) return;
+      const completion = {id,name:plan.name,date:day(),cost:purchaseTotal(plan)};
+      let next = nextPurchaseDate(plan.next,plan.recurrence,plan.desired);
+      while (next && book.completed.some(row => row.id === 'purchase:' + plan.id + ':' + next)) {
+        next = nextPurchaseDate(next,plan.recurrence,plan.desired);
+      }
+      store({plans:book.plans.map(row => row.id === plan.id ? {...plan,next,selected:next !== null && plan.selected} : row),
+        completed:[...book.completed,completion]});
+    }
+    async function recordExpense(entry) {
+      if (entry.recorded || purchaseExpenseExists(state,entry.id) ||
+          !window.confirm('Record ' + dollars(entry.cost) + ' for ' + entry.name + ' as a budget expense and subtract it from your balance?')) return;
+      const commit = () => {
+        try {
+          const current = purchaseRead(localStorage.getItem(storageKey)).completed.find(row => row.id === entry.id);
+          if (!current || current.cost !== entry.cost) throw Error('Purchase completion changed');
+          const savedBudget = JSON.parse(localStorage.getItem('flowpay_guest_v2:budget') || 'null');
+          if (current.recorded || purchaseExpenseExists(savedBudget,entry.id) || purchaseExpenseExists(state,entry.id)) {
+            warning.textContent = 'This purchase expense is already recorded.';
+            return;
+          }
+          const balance = purchaseCents(state.balance) - entry.cost;
+          if (entry.cost <= 0 || !Number.isSafeInteger(balance)) throw Error('Invalid expense amount');
+          const next = structuredClone(state);
+          next.balance = balance / 100;
+          next.manualTransactions ??= [];
+          next.manualTransactions.push({id:entry.id,name:entry.name,date:entry.date,amount:entry.cost/100,
+            type:'expense',affectsBalance:true,source:'purchase-planner'});
+          guestStorage.setItem('budget',JSON.stringify(next));
+          state = next;
+          if (!store({...book,completed:book.completed.map(row => row.id === entry.id ? {...row,recorded:true} : row)})) renderPlanner();
+          render();
+          renderGuestActivity();
+        } catch {
+          warning.textContent = 'The expense could not be saved. Reload before retrying.';
+        }
+      };
+      if (navigator.locks) {
+        try { await navigator.locks.request('flowpay-guest-purchase-expense', commit); }
+        catch { warning.textContent = 'The expense could not be saved. Reload before retrying.'; }
+      } else commit();
+    }
+    function renderPlanner() {
+      el('add').disabled = !book;
+      el('rows').replaceChildren();
+      el('completed').replaceChildren();
+      if (!book) return;
+      const flow = funding();
+      const selected = book.plans.filter(plan => plan.next && plan.selected);
+      const cost = selected.reduce((sum,plan) => sum + purchaseTotal(plan),0);
+      el('summary').replaceChildren(tile('Current Safe to Spend',dollars(flow.now)),tile('Selected purchase costs',dollars(cost)),
+        tile('Remaining Safe to Spend',dollars(flow.now-cost)),tile('Additional funds needed',dollars(selected.length ? Math.max(0,cost-flow.now) : 0)));
+      el('affordability').textContent = selected.length ? status(cost,flow) : 'Select purchases to check affordability.';
+      el('horizon').textContent = 'Through ' + displayDate(flow.end) +
+        '. Expected income uses scheduled paychecks. Potential pay is conditional. Recurring plans include their next purchase in the selected total.';
+      const cell = value => {
+        const td = document.createElement('td');
+        td.className = 'p-3 align-top whitespace-nowrap';
+        if (value instanceof Node) td.append(value);
+        else td.textContent = value;
+        return td;
+      };
+      for (const plan of book.plans) {
+        const row = document.createElement('tr');
+        row.className = 'border-t border-slate-200 dark:border-slate-700';
+        const check = document.createElement('input');
+        check.type = 'checkbox'; check.checked = !!plan.next && !!plan.selected; check.disabled = !plan.next;
+        check.setAttribute('aria-label','Select ' + plan.name);
+        check.onchange = () => {
+          if (!store({...book,plans:book.plans.map(item => item.id === plan.id ? {...item,selected:check.checked} : item)})) check.checked = !!plan.selected;
+        };
+        const actions = document.createElement('div');
+        actions.className = 'flex gap-2';
+        actions.append(action('Edit',() => openEditor(plan)),action('Price history',() => openPrices(plan)),
+          action('Delete',() => {
+            if (window.confirm('Delete the plan for ' + plan.name + '?')) store({...book,plans:book.plans.filter(row => row.id !== plan.id)});
+          }));
+        if (plan.next) actions.append(action('Complete',() => complete(plan)));
+        const href = purchaseURL(plan.url);
+        let productLink = '—';
+        if (href) {
+          productLink = document.createElement('a');
+          productLink.href = href; productLink.target = '_blank'; productLink.rel = 'noopener noreferrer';
+          productLink.textContent = 'Open product';
+          productLink.className = 'text-indigo-600 dark:text-indigo-300 underline';
+        }
+        row.append(...[check,plan.name,dollars(plan.price),plan.quantity,plan.retailer || '—',
+          productLink,plan.productId || '—',(plan.taxBps/100) + '%',dollars(plan.shipping),dollars(purchaseTotal(plan)),
+          plan.priority,displayDate(plan.next),{once:'One time',weekly:'Weekly',monthly:'Monthly'}[plan.recurrence],
+          plan.notes || '—',plan.next ? status(purchaseTotal(plan),flow) : 'Completed',actions].map(cell));
+        el('rows').append(row);
+      }
+      if (!book.plans.length) {
+        const row = document.createElement('tr'), empty = cell('No purchases planned yet.');
+        empty.colSpan = columns.length; row.append(empty); el('rows').append(row);
+      }
+      for (const entry of [...book.completed].reverse()) {
+        const row = document.createElement('div'), label = document.createElement('span');
+        row.className = 'flex flex-wrap justify-between items-center gap-3 py-2';
+        label.textContent = displayDate(entry.date) + ' · ' + entry.name + ' · ' + dollars(entry.cost);
+        const recorded = entry.recorded || purchaseExpenseExists(state,entry.id);
+        if (recorded) label.textContent += ' · Expense recorded';
+        row.append(label);
+        if (!recorded && entry.cost > 0) row.append(action('Record budget expense',() => recordExpense(entry)));
+        el('completed').append(row);
+      }
+      if (!book.completed.length) el('completed').textContent = 'No completed purchases yet.';
+    }
+    const originalSwitch = switchPage;
+    switchPage = function(page) {
+      originalSwitch(page);
+      if (page === 'purchase-planner') {
+        document.getElementById('header-page-title').textContent = 'Purchase Planner';
+        reload();
+        renderPlanner();
+      }
+    };
+    link.addEventListener('click',() => switchPage('purchase-planner'));
+    window.addEventListener('storage',event => {
+      if (event.key === storageKey && !view.classList.contains('hidden')) {
+        if (editor.open || prices.open) warning.textContent = 'Plans changed in another tab. Close this form and reopen the planner.';
+        else { reload(); renderPlanner(); }
+      }
+    });
+  });
+})();
