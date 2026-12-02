@@ -1,0 +1,209 @@
+﻿(function(){
+  'use strict';
+  document.addEventListener('DOMContentLoaded',()=>{
+    const anchor=document.querySelector('#app-sidebar [data-page="smart-shopping"]');
+    const dashboard=document.getElementById('view-dashboard');
+    if(!anchor||!dashboard)return;
+    const page='data-recovery', link=anchor.cloneNode(true);
+    link.dataset.page=page;
+    link.querySelector('span').textContent='Data Protection & Recovery';
+    link.querySelector('i').classList.replace('fa-basket-shopping','fa-shield-halved');
+    anchor.after(link);
+    const view=document.createElement('section');
+    view.id='view-'+page;
+    view.className='app-view hidden space-y-4';
+    view.innerHTML='<div class="rounded-2xl bg-white dark:bg-slate-800 shadow p-4 space-y-3">'+
+      '<h1 class="text-xl font-bold">Data Protection &amp; Recovery</h1><p>Backups and restore processing stay on this device. Clearing browser data can remove this workspace and its local snapshots.</p>'+
+      '<p data-status role="status"></p><h2 class="font-bold">Portable workspace backup</h2>'+
+      '<label class="block">Optional backup password <input data-password type="password" autocomplete="new-password" maxlength="1024" class="block w-full max-w-md rounded bg-slate-100 dark:bg-slate-700 p-2"></label>'+
+      '<p class="text-sm">Use at least 12 characters for encryption. Forgotten backup passwords cannot be recovered.</p>'+
+      '<button type="button" data-export class="fp-ui-btn fp-primary">Download workspace backup</button>'+
+      '<p data-last></p><label class="block">Remind me in this app every <input type="number" data-days min="0" max="365" step="1" class="w-20 rounded p-1 bg-slate-100 dark:bg-slate-700"> days (0 turns reminders off)</label></div>'+
+      '<div class="rounded-2xl bg-white dark:bg-slate-800 shadow p-4 space-y-3"><h2 class="font-bold">Restore a downloaded backup</h2>'+
+      '<label class="block">Backup file <input type="file" data-file accept=".json,application/json" class="block w-full max-w-md"></label>'+
+      '<label class="block">Password for an encrypted file <input data-open type="password" autocomplete="off" maxlength="1024" class="block w-full max-w-md rounded bg-slate-100 dark:bg-slate-700 p-2"></label>'+
+      '<button type="button" data-review class="fp-ui-btn">Preview restore</button><div data-preview></div></div>'+
+      '<div class="rounded-2xl bg-white dark:bg-slate-800 shadow p-4 space-y-3"><h2 class="font-bold">Local recovery snapshots</h2>'+
+      '<p class="text-sm">This browser retains up to three recent workspace snapshots within a storage limit. Download a backup you can keep separately.</p>'+
+      '<button type="button" data-snapshot class="fp-ui-btn">Create local snapshot</button><div data-snapshots></div></div>'+
+      '<div class="rounded-2xl bg-white dark:bg-slate-800 shadow p-4 space-y-3"><h2 class="font-bold">Data health</h2><div data-health></div></div>';
+    dashboard.after(view);
+    const el=name=>view.querySelector('[data-'+name+']');
+    const setStatus=message=>{el('status').textContent=message;};
+    const storage=localStorage;
+    let preview=null, busy=false;
+    const stamp=date=>new Date(date).toLocaleString();
+    function text(tag,value,className){
+      const node=document.createElement(tag);
+      node.textContent=value;
+      if(className)node.className=className;
+      return node;
+    }
+    function action(label,fn){
+      const b=text('button',label,'fp-ui-btn');
+      b.type='button';
+      b.onclick=()=>run(fn);
+      return b;
+    }
+    async function run(fn){
+      if(busy)return;
+      busy=true;
+      setStatus('');
+      try{await fn();}
+      catch(error){setStatus(error instanceof SyntaxError?'This file or local recovery record contains invalid JSON.':error.message||'Recovery could not finish.');}
+      finally{busy=false;}
+    }
+    function prefs(){
+      try{
+        const data=JSON.parse(storage.getItem(guestRecovery.settingsKey)||'{}');
+        return {days:Number.isInteger(data.days)&&data.days>=0&&data.days<=365?data.days:30,last:data.last??null};
+      }catch{return {days:30,last:null};}
+    }
+    function savePrefs(next){storage.setItem(guestRecovery.settingsKey,JSON.stringify(next));}
+    function health(){
+      const result=el('health');
+      result.replaceChildren();
+      let records, checks;
+      try{
+        records=guestRecovery.capture(storage);
+        checks=guestRecovery.validate(records);
+        result.append(text('p',checks.warnings.length?'Workspace is readable. Review flagged references.':'Workspace records passed integrity and identifier checks.'));
+        for(const message of checks.warnings)result.append(text('p',message,'text-amber-700 dark:text-amber-300'));
+      }catch(error){result.append(text('p',error.message,'text-red-600 dark:text-red-400'));}
+      if(records){
+        const bytes=Object.values(records).reduce((sum,raw)=>sum+2*(raw?.length??0),0);
+        result.append(text('p','Approximate current workspace usage '+Math.ceil(bytes/1024)+' KiB, excluding snapshots and browser overhead.'));
+      }
+      for(const [key,label] of Object.entries(guestRecovery.modules)) {
+        result.append(text('p',label+' · '+(checks?checks.counts[key]+' records':records?.[key]==null?'No saved category':'Saved category')));
+      }
+      const p=prefs();
+      el('days').value=p.days;
+      el('last').textContent=p.last?'Last backup generated '+stamp(p.last):'No portable backup generated in this browser.';
+      if(p.days&&(!p.last||Date.now()-Date.parse(p.last)>=p.days*86400000)) {
+        el('last').append(document.createTextNode(' · Backup reminder due'));
+      }
+    }
+    function displaySnapshots(){
+      const container=el('snapshots');
+      container.replaceChildren();
+      try{
+        const entries=guestRecovery.snapshots(storage);
+        for(const row of entries){
+          const box=text('div','','my-2 rounded bg-slate-100 dark:bg-slate-700 p-2');
+          let count;
+          try{count=Object.values(guestRecovery.validate(row.records).counts).reduce((a,b)=>a+b,0);}
+          catch{count=null;}
+          box.append(text('p',stamp(row.created)+' · '+row.reason+' · '+(count===null?'Contains unreadable records':count+' records')),
+            text('p',guestRecovery.keys.filter(k=>row.records[k]!=null).map(k=>guestRecovery.modules[k]).join(' · '),'text-sm'));
+          if(count!==null)box.append(action('Preview local snapshot',()=>showPreview({...guestRecovery.validate(row.records),records:row.records,created:row.created})));
+          container.append(box);
+        }
+        for(const [suffix,label] of [['autosave-backup','Previous automatic budget copy'],['previous-budget','Budget reset recovery copy']]){
+          const raw=storage.getItem('flowpay_guest_v2:'+suffix);
+          if(raw!==null)container.append(action('Preview '+label.toLowerCase(),()=>{
+            const records={...guestRecovery.capture(storage),budget:raw};
+            showPreview({...guestRecovery.validate(records),records,created:null},false);
+          }));
+        }
+        if(!container.childElementCount)container.append(text('p','No local snapshots saved.'));
+      }catch(error){container.append(text('p',error.message));}
+    }
+    function showPreview(data,selective=true){
+      const base=guestRecovery.capture(storage);
+      let existing;
+      try{existing=guestRecovery.validate(base).counts;}catch{existing={};}
+      preview={base,data};
+      const panel=el('preview');
+      panel.replaceChildren(text('h3','Restore preview','font-bold'),
+        text('p',data.created?'Backup created '+stamp(data.created):'Local budget copy · Date unrecorded'));
+      for(const key of guestRecovery.keys)panel.append(text('p',guestRecovery.modules[key]+' · '+
+        (existing[key]??'Unreadable')+' current → '+data.counts[key]+' backup · '+(base[key]===data.records[key]?'Unchanged':'Different')));
+      for(const warning of data.warnings)panel.append(text('p',warning,'text-amber-700 dark:text-amber-300'));
+      const checks=[];
+      if(selective){
+        panel.append(text('p','Selective restore is available for independent categories. Related financial records restore together.'));
+        for(const key of guestRecovery.independent){
+          const label=text('label',guestRecovery.modules[key],'block');
+          const check=document.createElement('input');
+          check.type='checkbox';
+          check.value=key;
+          label.prepend(check,' ');
+          checks.push(check);
+          panel.append(label);
+        }
+      }
+      function apply(selected){
+        if(!preview||preview.data!==data)throw Error('Open a new preview first.');
+        const target=selected===null?data.records:{...base,...Object.fromEntries(selected.map(k=>[k,data.records[k]]))};
+        const changed=guestRecovery.keys.filter(k=>target[k]!==base[k]);
+        if(!changed.length){setStatus('The selected records already match.');return;}
+        if(!window.confirm('Replace the selected saved workspace categories with this backup? A local recovery snapshot will be created first.'))return;
+        return guestRecovery.locked(()=>{
+          if(guestRecovery.restore(storage,base,target)){
+            sessionStorage.setItem('flowpay-recovery-message','Workspace restored successfully.');
+            location.reload();
+          }
+        });
+      }
+      panel.append(action('Replace workspace',()=>apply(null)));
+      if(selective)panel.append(action('Restore checked categories',()=>apply(checks.filter(c=>c.checked).map(c=>c.value))));
+      panel.append(action('Cancel restore preview',()=>{preview=null;panel.replaceChildren();}));
+    }
+    el('export').onclick=()=>run(async()=>{
+      const password=el('password').value;
+      el('password').value='';
+      if(password&&password.length<12)throw Error('Use an encryption password with at least 12 characters.');
+      if(!password&&!window.confirm('Download an unencrypted file containing private financial information?'))return;
+      const records=guestRecovery.capture(storage);
+      const data=await guestRecovery.encode(records,password,document.documentElement.dataset.guestVersion);
+      const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+      const a=text('a','');
+      a.href=url;
+      a.download='flowpay-workspace-'+day()+(password?'-encrypted':'')+'.json';
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      try{savePrefs({...prefs(),last:new Date().toISOString()});health();}
+      catch{setStatus('Backup generated. Browser storage could not save its date.');return;}
+      setStatus('Backup generated. Keep the downloaded file in a safe place.');
+    });
+    el('review').onclick=()=>run(async()=>{
+      const file=el('file').files[0],password=el('open').value;
+      el('open').value='';
+      preview=null;
+      el('preview').replaceChildren();
+      if(!file)throw Error('Choose a FlowPay backup file.');
+      if(file.size>guestRecovery.limit)throw Error('Backup exceeds the 4 MiB import limit.');
+      showPreview(await guestRecovery.decode(await file.text(),password));
+    });
+    el('file').onchange=()=>{preview=null;el('preview').replaceChildren();};
+    el('snapshot').onclick=()=>run(()=>guestRecovery.locked(()=>{
+      guestRecovery.validate(guestRecovery.capture(storage));
+      guestRecovery.snapshot(storage,'Manual snapshot');
+      displaySnapshots();
+      setStatus('Local snapshot saved.');
+    }));
+    el('days').onchange=()=>run(()=>{
+      if(!el('days').value||!el('days').checkValidity())throw Error('Enter a reminder interval from 0 to 365 days.');
+      savePrefs({...prefs(),days:Number(el('days').value)});
+      health();
+    });
+    const previous=switchPage;
+    switchPage=function(destination){
+      previous(destination);
+      if(destination!==page)return;
+      document.getElementById('header-page-title').textContent='Data Protection & Recovery';
+      health();
+      displaySnapshots();
+    };
+    link.addEventListener('click',()=>switchPage(page));
+    window.addEventListener('storage',event=>{
+      if(!guestRecovery.keys.some(k=>event.key==='flowpay_guest_v2:'+k))return;
+      if(preview)setStatus('Workspace changed in another tab. Select the backup again before restoring.');
+      if(!view.classList.contains('hidden'))health();
+    });
+    let restored;
+    try{restored=sessionStorage.getItem('flowpay-recovery-message');sessionStorage.removeItem('flowpay-recovery-message');}catch{}
+    if(restored){switchPage(page);setStatus(restored);}
+  });
+})();
