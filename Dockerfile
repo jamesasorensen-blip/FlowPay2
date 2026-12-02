@@ -7,6 +7,7 @@ COPY scripts/build-guest-demo.mjs scripts/guest-date-format.txt scripts/guest-bi
 COPY scripts/guest-financial-insights.txt scripts/guest-insights-detail.txt ./scripts/
 COPY scripts/guest-purchase-planner.txt scripts/guest-returns.txt ./scripts/
 COPY scripts/guest-credit-debt.txt scripts/guest-debt-*.txt ./scripts/
+COPY scripts/guest-shopping.txt scripts/guest-shopping-*.txt ./scripts/
 RUN node scripts/build-guest-demo.mjs
 EXPOSE 10000
 USER node

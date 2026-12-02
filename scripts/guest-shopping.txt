@@ -1,0 +1,161 @@
+(function () {
+  'use strict';
+  /* shopping-model */
+  document.addEventListener('DOMContentLoaded',()=>{
+    const anchor=document.querySelector('#app-sidebar [data-page="credit-debt"]');
+    const dashboard=document.getElementById('view-dashboard');
+    if(!anchor||!dashboard)return;
+    const key='flowpay_guest_v2:smart-shopping-v1', planner='flowpay_guest_v2:purchase-planner-v1';
+    const page='smart-shopping', link=anchor.cloneNode(true);
+    link.dataset.page=page;
+    link.querySelector('span').textContent='Smart Shopping';
+    link.querySelector('i').classList.replace('fa-credit-card','fa-basket-shopping');
+    anchor.after(link);
+    const view=document.createElement('section');
+    view.id='view-'+page;
+    view.className='app-view hidden';
+    view.innerHTML='<div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow space-y-3"><h1 class="text-xl font-bold">Smart Shopping</h1><div data-tabs class="flex flex-wrap gap-2"></div><p role="status"></p><div data-content class="space-y-3"></div></div>';
+    dashboard.after(view);
+    const tabs=view.querySelector('[data-tabs]'), body=view.querySelector('[data-content]');
+    const status=message=>{view.querySelector('[role=status]').textContent=message;};
+    const inputClass='block w-full min-w-0 rounded bg-slate-100 dark:bg-slate-700 p-2';
+    const amount=['number',0,1000000,'0.01'], quantity=['number',1,1000,1];
+    const dollars=n=>n==null?'Unknown':money(n/100);
+    const id=()=>crypto.randomUUID();
+    const pdate=date=>guestFormatDate(date);
+    let raw, book, current='Products', search='', sort='name', filter='', basketId='', spendingMonth='';
+    function node(tag,text,style) {
+      const el=document.createElement(tag);
+      el.textContent=text;
+      if(style)el.className=style;
+      return el;
+    }
+    function button(text,fn) {
+      const b=node('button',text,'fp-ui-btn');
+      b.type='button';
+      b.onclick=async()=>{try{await fn();}catch(e){status(e.message);}};
+      return b;
+    }
+    function card(title,detail) {
+      const result=node('article','','rounded-xl bg-slate-100 dark:bg-slate-700 p-3 space-y-2 break-words');
+      result.append(node('h3',title,'font-bold'),node('p',detail));
+      return result;
+    }
+    function load() {
+      raw=localStorage.getItem(key);
+      book=JSON.parse(raw||'{"products":[],"quotes":[],"lists":[],"budgets":{},"fuel":[],"imports":[],"preference":"Affordable package"}');
+      if(!['products','quotes','lists','fuel','imports'].every(k=>Array.isArray(book[k]))||!book.budgets)throw Error('Saved shopping data could not be read.');
+    }
+    function write(next) {
+      if(localStorage.getItem(key)!==raw)throw Error('Shopping records changed in another tab. Open this page again.');
+      const value=JSON.stringify(next);
+      localStorage.setItem(key,value);
+      book=next;
+      raw=value;
+      draw();
+      return true;
+    }
+    function upsert(list,row) {
+      return write({...book,[list]:[...book[list].filter(x=>x.id!==row.id),row]});
+    }
+    const modal=document.createElement('dialog');
+    modal.className='rounded-2xl bg-white dark:bg-slate-800 p-4 text-slate-900 dark:text-white';
+    modal.style.cssText='width:min(680px,calc(100% - 24px));max-height:85vh;overflow:auto';
+    modal.setAttribute('aria-labelledby','shopping-editor-title');
+    modal.innerHTML='<form class="space-y-3"><h2 id="shopping-editor-title" class="font-bold"></h2><div data-fields class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div><p role="alert" class="text-red-600"></p><button class="fp-ui-btn fp-primary">Save</button> <button type="button" class="fp-ui-btn" data-close>Cancel</button></form>';
+    document.body.append(modal);
+    modal.querySelector('[data-close]').onclick=()=>modal.close();
+    function edit(title,defs,values,save) {
+      modal.querySelector('h2').textContent=title;
+      const form=modal.querySelector('form'), fields=modal.querySelector('[data-fields]'), error=modal.querySelector('[role=alert]');
+      fields.replaceChildren();
+      error.textContent='';
+      for(const [key,label,config,required] of defs) {
+        const wrapper=node('label',label);
+        const select=Array.isArray(config)&&config[0]!=='number';
+        const control=node(select?'select':'input','',inputClass);
+        if(select)for(const opt of config)control.add(Array.isArray(opt)?new Option(opt[1],opt[0]):new Option(opt,opt));
+        else if(Array.isArray(config))[control.type,control.min,control.max,control.step]=config;
+        else control.type=config||'text';
+        control.id='shopping-input-'+key;
+        control.name=key;
+        control.required=!!required;
+        control.maxLength=config==='url'?2000:150;
+        if(key==='date')control.max=day();
+        control.value=values[key]??'';
+        wrapper.htmlFor=control.id;
+        wrapper.append(control);
+        fields.append(wrapper);
+      }
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const submit=form.querySelector('button');
+        submit.disabled=true;
+        error.textContent='';
+        try {
+          if(await save(Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]))))modal.close();
+        } catch(e){error.textContent=e.message;}
+        finally{submit.disabled=false;}
+      };
+      modal.showModal();
+    }
+    function remove(list,row) {
+      if(!window.confirm('Delete this shopping record?'))return;
+      if(list==='products'&&book.lists.some(l=>l.items.some(item=>item.product===row.id)))throw Error('Remove this product from its shopping lists first.');
+      write({...book,[list]:book[list].filter(x=>x.id!==row.id),
+        ...(list==='products'?{quotes:book.quotes.filter(q=>q.product!==row.id)}:{})});
+    }
+    function budgetCash() {
+      return cents(safeBreakdown().safe);
+    }
+    function expectedDate(cost) {
+      let received=false;
+      return projected(day(),plusDays(day(),Number(window.flowpayChartDays)||60),p=>p.status==='actual'&&!p.taxOnly)
+        .series.find(row=>{
+          received ||= row.in>0;
+          return received&&cents(safeBreakdown(row.date,row.balance,true).safe)>=cost;
+        })?.date;
+    }
+    function affordability(cost) {
+      if(cost==null)return 'Price coverage incomplete';
+      if(cost<=budgetCash())return 'Affordable now';
+      const date=expectedDate(cost);
+      return date?'Projected affordable '+pdate(date)+' after expected income':'Outside the expected-income projection';
+    }
+    function observe(source) {
+      return priceProvider(book.quotes).list().filter(q=>!source||q.product===source);
+    }
+    /* shopping-products */
+    /* shopping-planning */
+    /* shopping-fuel */
+    const views={Products:products,'Shopping lists':lists,'Budgets & alternatives':budgets,'Fuel prices':fuel};
+    function draw() {
+      tabs.replaceChildren();body.replaceChildren();
+      for(const tab of Object.keys(views)) {
+        const b=button(tab,()=>{current=tab;status('');draw();});
+        b.setAttribute('aria-pressed',String(tab===current));
+        if(tab===current)b.classList.add('fp-primary');
+        tabs.append(b);
+      }
+      if(book)views[current]();
+    }
+    function enter() {
+      status('');
+      try{load();draw();}
+      catch{book=null;body.replaceChildren();status('Saved Smart Shopping records could not be read.');}
+    }
+    const original=switchPage;
+    switchPage=function(destination) {
+      original(destination);
+      if(destination!==page)return;
+      document.getElementById('header-page-title').textContent='Smart Shopping';
+      enter();
+    };
+    link.addEventListener('click',()=>switchPage(page));
+    window.addEventListener('storage',event=>{
+      if(view.classList.contains('hidden')||![key,planner].includes(event.key))return;
+      if(modal.open)status('Records changed in another tab. Reopen this page before saving.');
+      else enter();
+    });
+  });
+})();

@@ -1,0 +1,52 @@
+    const grades=['Regular','Midgrade','Premium','Diesel','E85','Other'];
+    function fuelEditor() {
+      edit('Record fuel price',[
+        ['station','Station','text',true],['location','Location','text',true],['grade','Fuel grade',grades,true],
+        ['date','Observation date','date',true],['price','Price per gallon ($)',['number','0.01',100,'0.01'],true],
+        ['miles','Additional round-trip miles',['number',0,1000,'0.01'],true]
+      ],{grade:'Regular',date:day(),miles:0},data=>{
+        if(!data.station||!data.location||!data.date||data.date>day())throw Error('Enter a station, location and observation date.');
+        const row={...data,id:id(),price:cents(data.price),miles:Number(data.miles),order:Date.now()};
+        if(book.fuel.some(q=>['station','location','grade','date','price','miles'].every(key=>q[key]===row[key]))) {
+          throw Error('This fuel observation is already recorded.');
+        }
+        return upsert('fuel',row);
+      });
+    }
+    function fuel() {
+      const trip=book.fuelTrip??{gallons:10,mpg:25,grade:'Regular',reference:'',location:''};
+      const budget=book.budgets[budgetMonth()]?.Fuel, actual=spent('Fuel');
+      body.append(monthControl(),node('p','Fuel spending for selected month '+dollars(actual)+' · Remaining fuel budget '+dollars(budget==null?null:budget-actual)),
+        button('Record fuel price',fuelEditor),button('Set fill-up comparison',()=>edit('Fuel comparison',[
+          ['gallons','Gallons needed',['number','0.01',1000,'0.01'],true],
+          ['mpg','Vehicle miles per gallon',['number','0.01',1000,'0.01']],
+          ['grade','Fuel grade',grades,true],['location','Comparison location'],
+          ['reference','Reference station price per gallon ($)',['number','0.01',100,'0.01']]
+        ],{...trip,reference:trip.reference===''?'':trip.reference/100},data=>write({...book,fuelTrip:{
+          gallons:Number(data.gallons),mpg:data.mpg===''?null:Number(data.mpg),grade:data.grade,location:data.location,
+          reference:data.reference===''?'':cents(data.reference)
+        }}))));
+      body.append(node('p',trip.grade+' · '+trip.gallons+' gallons · '+(trip.mpg==null?'Fuel economy unrecorded':trip.mpg+' MPG')+
+        '. Prices are manually entered.'));
+      const filtered=book.fuel.filter(q=>q.grade===trip.grade&&(!trip.location||q.location.toLowerCase()===trip.location.toLowerCase()));
+      const stationKeys=[...new Set(filtered.map(q=>JSON.stringify([q.station,q.location])))];
+      for(const key of stationKeys) {
+        const [station,location]=JSON.parse(key);
+        const history=filtered.filter(q=>q.station===station&&q.location===location), quote=latest(history);
+        const reference=trip.reference===''?null:trip.reference;
+        const comparison=fuelTotals(quote.price,trip.gallons,trip.mpg,quote.miles,reference??quote.price);
+        const savings=reference===null||comparison.net===null?null:fuelTotals(reference,trip.gallons,trip.mpg,0,reference).total-comparison.net;
+        const item=card(station,location+' · '+pdate(quote.date)+' · '+dollars(quote.price)+'/gal · '+(stale(quote)?'Stale manual price':'Manual price'));
+        item.append(node('p','Fill-up '+dollars(comparison.total)+' · Extra driving '+quote.miles+' mi · Driving cost '+dollars(comparison.travel)+
+          ' · Total '+dollars(comparison.net)+' · Net savings vs reference '+dollars(savings)),
+          node('p',affordability(comparison.net)+(budgetMonth()===day().slice(0,7)&&budget!=null&&comparison.net!=null?' · Fuel budget after trip '+dollars(budget-actual-comparison.net):'')));
+        const rows=node('details','');rows.append(node('summary','Station price history'));
+        for(const q of [...history].sort((a,b)=>b.date.localeCompare(a.date))) {
+          const row=node('p',pdate(q.date)+' · '+dollars(q.price)+'/gal · Manual entry');
+          row.append(button('Delete fuel observation',()=>remove('fuel',q)));
+          rows.append(row);
+        }
+        item.append(rows);body.append(item);
+      }
+      if(!stationKeys.length)body.append(node('p','No recorded fuel prices for this comparison.'));
+    }

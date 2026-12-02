@@ -14,6 +14,11 @@ for(const part of ['model','accounts','activity','views']) {
   debtRuntime=debtRuntime.replace('/* debt-'+part+' */',()=>source);
 }
 const returnsRuntime=readFileSync(new URL('./guest-returns.txt',import.meta.url),'utf8');
+let shoppingRuntime=readFileSync(new URL('./guest-shopping.txt',import.meta.url),'utf8');
+for(const part of ['model','products','planning','fuel']) {
+  const source=readFileSync(new URL('./guest-shopping-'+part+'.txt',import.meta.url),'utf8');
+  shoppingRuntime=shoppingRuntime.replace('/* shopping-'+part+' */',()=>source);
+}
 const purchaseRuntime=readFileSync(new URL('./guest-purchase-planner.txt',import.meta.url),'utf8');
 let html=source;
 html=html.replaceAll('Active Month Bills','Total Remaining Unpaid Bills');
@@ -223,6 +228,7 @@ html=replaceOnce(html,'</body>',()=>'<script id="guest-financial-insights-script
 html=replaceOnce(html,'</body>',()=>'<script id="guest-purchase-planner-script">\n'+purchaseRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-returns-script">\n'+returnsRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-credit-debt-script">\n'+debtRuntime+'\n</script>\n</body>');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-smart-shopping-script">\n'+shoppingRuntime+'\n</script>\n</body>');
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 console.log('Built isolated guest workspace from original FlowPay layout.');
 

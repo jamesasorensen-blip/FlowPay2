@@ -1,0 +1,140 @@
+    const sizeField=['number','0.001',100000,'0.001'];
+    const sourceKinds=[...kinds];
+    const intervalModes=[['once','One time'],['weekly','Weekly'],['monthly','Monthly']];
+    const perUnit=q=>{
+      const result=unitCost(q.price,q.size,q.unit);
+      return result?dollars(result.price)+' / '+{count:'item',mass:'kg',volume:'L'}[result.dimension]:'Unknown unit price';
+    };
+    const stale=q=>q.date<plusDays(day(),-30);
+    function productEditor(product,imported) {
+      const match=imported?.matchId?book.products.find(row=>row.id===imported.matchId):null;
+      const p=product??{id:id(),size:1,unit:'each',quantity:1,category:'Groceries',recurrence:'once',favorite:'No',kind:'Estimated',...imported,...match,...(match?{price:imported.price}: {})};
+      edit(imported?'Review imported purchase':product?'Edit product':'Add product',[
+        ['name','Product name','text',true],['brand','Brand'],['variant','Flavor or variant'],['category','Category',categories,true],
+        ['group','Substitute group'],['quality','Quality preference',['Unrated','Standard','Premium']],
+        ['retailer','Preferred retailer'],['url','Product URL','url'],['barcode','UPC / barcode'],['identifier','Retailer product ID'],
+        ['size','Package size',sizeField,true],['unit','Measurement unit',Object.keys(units),true],['quantity','Default quantity',quantity,true],
+        ['favorite','Favorite',['No','Yes']],['recurrence','Repeats',intervalModes,true],['target','Target package price ($)',amount],
+        ['discount','Desired discount (%)',['number',0,100,'0.01']],
+        ...(!product?[['price','Package price ($)',amount],['kind','Price type',sourceKinds],['location','Retail location']]:[])
+      ],{...p,target:p.target==null?'':p.target/100,discount:p.discount==null?'':p.discount/100},data=>{
+        const url=safeURL(data.url);
+        if(!data.name||url===null||!normalized(data.size,data.unit))throw Error('Enter a name, valid package size and an HTTP or HTTPS link.');
+        if(data.barcode&&!/^\d{8,14}$/.test(data.barcode))throw Error('Use 8–14 digits for a barcode.');
+        const {price,kind,location,...fields}=data;
+        if(price!==undefined&&price!==''&&!data.retailer)throw Error('Enter the retailer for this price.');
+        const next={...p,...fields,url,completedDates:imported?[...(p.completedDates||[]),imported.importDate]:p.completedDates,size:Number(data.size),quantity:Number(data.quantity),
+          target:data.target===''?null:cents(data.target),discount:data.discount===''?null:cents(data.discount)};
+        const evidence=price!==undefined&&price!=='' ? [{id:id(),product:p.id,kind:kind||kinds[0],location,price:cents(price),
+          size:next.size,unit:next.unit,retailer:next.retailer,date:imported?.importDate??day(),order:Date.now()}] : [];
+        return write({...book,products:[...book.products.filter(row=>row.id!==p.id),next],quotes:[...book.quotes,...evidence],
+          imports:imported?[...book.imports,imported.importId]:book.imports});
+      });
+    }
+    function importCompletion() {
+      const data=JSON.parse(localStorage.getItem(planner)||'{"completed":[],"plans":[]}');
+      const available=data.completed.filter(row=>!book.imports.includes(row.id));
+      if(!available.length){status('No unimported completed purchases.');return;}
+      edit('Import completed purchase',[['id','Completion',available.map(row=>[row.id,row.name+' · '+pdate(row.date)+' · '+dollars(row.cost)]),true],
+        ['match','Product in library',[['','Register new product'],...book.products.map(p=>[p.id,p.name+' · '+p.size+' '+p.unit])]]],
+        {id:available[0].id},data=>{
+          const row=available.find(entry=>entry.id===data.id);
+          const packages=row.quantity??1;
+          modal.close();
+          productEditor(null,{name:row.name,retailer:row.retailer||'',quantity:packages,kind:'Estimated',
+            price:row.unitPrice==null?'':row.unitPrice/100,importDate:row.date,importId:row.id,matchId:data.match,
+            url:row.url||'',identifier:row.productId||'',category:categories.includes(row.category)?row.category:'Groceries'});
+          return false;
+        });
+    }
+    function priceEditor(product) {
+      edit('Record price',[
+        ['retailer','Retailer','text',true],['location','Retail location'],['date','Observation date','date',true],
+        ['price','Package price ($)',amount,true],['kind','Price type',kinds,true],['size','Observed package size',sizeField,true],
+        ['unit','Observed measurement unit',Object.keys(units),true]
+      ],{retailer:product.retailer,date:day(),kind:kinds[0],size:product.size,unit:product.unit},data=>{
+        if(!data.retailer||!data.date||data.date>day()||!normalized(data.size,data.unit))throw Error('Enter retailer, date and a valid package size.');
+        const quote={...data,id:id(),product:product.id,size:Number(data.size),price:cents(data.price),order:Date.now()};
+        if(book.quotes.some(q=>['product','retailer','location','date','kind','price','size','unit'].every(k=>q[k]===quote[k]))) {
+          throw Error('This observation is already recorded.');
+        }
+        return upsert('quotes',quote);
+      });
+    }
+    function showObservations(panel,product,quotes) {
+      const actual=quotes.filter(q=>q.kind===kinds[0]);
+      const recent=latest(quotes);
+      const exact=quotes.filter(q=>q.size===product.size&&q.unit===product.unit);
+      const paidDates=[...new Set([...actual.map(q=>q.date),...(product.completedDates||[])])].sort();
+      const count=paidDates.length;
+      if(count>1) panel.append(node('p',count+' recorded purchase days · Last interval '+
+        (Date.parse(paidDates.at(-1))-Date.parse(paidDates.at(-2)))/86400000+' days'));
+      if(!recent){panel.append(node('p','No price observations'));return;}
+      const recentActual=latest(actual);
+      const stats=exact.length?'Lowest '+dollars(Math.min(...exact.map(q=>q.price)))+' · Average '+
+        dollars(Math.round(exact.reduce((sum,q)=>sum+q.price,0)/exact.length)):'No observations for the current package';
+      panel.append(node('p',stats+' · Last purchase '+(recentActual?dollars(recentActual.price):'Unknown')));
+      const previous=latest(quotes.filter(q=>q!==recent&&q.retailer===recent.retailer&&q.location===recent.location&&q.kind===recent.kind&&q.date<recent.date));
+      if(previous) {
+        if(previous.size===recent.size&&previous.unit===recent.unit) {
+          const change=recent.price-previous.price;
+          panel.append(node('p','Package price change '+(change>0?'+':'')+dollars(change)+
+            (previous.price?' · '+(100*change/previous.price).toFixed(1)+'%':'')));
+        } else if(packageChange(previous,recent))panel.append(node('p','Potential shrinkflation · Package size decreased at the same retailer and location.',
+          'font-semibold text-amber-700 dark:text-amber-300'));
+      }
+      const baseline=latest(exact.filter(q=>q.kind===kinds[0]&&q.date<recent.date&&q.retailer===recent.retailer&&q.location===recent.location));
+      const eligible=!stale(recent)&&recent.size===product.size&&recent.unit===product.unit;
+      if(eligible&&((product.target!==null&&recent.price<=product.target)||
+          (product.discount!==null&&baseline?.price&&recent.price<baseline.price&&
+            (baseline.price-recent.price)*10000>=baseline.price*product.discount))) {
+        panel.append(node('p','Price alert · Recorded price meets your target','font-semibold text-emerald-700 dark:text-emerald-300'));
+      }
+      const history=node('details','');
+      history.append(node('summary','Price history'));
+      for(const q of [...quotes].sort((a,b)=>b.date.localeCompare(a.date)||b.order-a.order)) {
+        const row=node('p',[pdate(q.date),q.retailer,q.location||'Location unrecorded',q.kind,
+          dollars(q.price),q.size+' '+q.unit,perUnit(q),stale(q)?'Stale manual entry':'Manual entry'].join(' · '));
+        row.append(button('Delete observation',()=>remove('quotes',q)));
+        history.append(row);
+      }
+      panel.append(history);
+    }
+    function products() {
+      body.append(button('Add product',()=>productEditor()),button('Import completed purchase',importCompletion));
+      const controls=node('div','','flex flex-wrap gap-2'), rows=node('div','','space-y-3');
+      for(const [name,value,values,set] of [
+        ['Search products',search,null,value=>{search=value;}],['Filter products',filter,[['','All products'],['favorite','Favorites'],...categories],value=>{filter=value;}],
+        ['Sort products',sort,[['name','Name'],['price','Latest price'],['date','Most recent price']],value=>{sort=value;}]
+      ]) {
+        const field=node('label',name), control=node(values?'select':'input','',inputClass);
+        if(values)for(const entry of values)control.add(Array.isArray(entry)?new Option(entry[1],entry[0]):new Option(entry,entry));
+        else control.type='search';
+        control.value=value;
+        control.oninput=()=>{set(control.value);drawProducts();};
+        field.append(control);controls.append(field);
+      }
+      body.append(controls,rows);
+      function drawProducts() {
+        rows.replaceChildren();
+        const products=book.products.filter(p=>[p.name,p.brand,p.variant,p.retailer,p.barcode].some(value=>String(value??'').toLowerCase().includes(search.trim().toLowerCase()))&&
+          (!filter||(filter==='favorite'?p.favorite==='Yes':p.category===filter)));
+        const quote=p=>latest(observe(p.id));
+        products.sort((a,b)=>sort==='date'?(quote(b)?.date||'').localeCompare(quote(a)?.date||''):
+          sort==='price'?(quote(a)?.price??Infinity)-(quote(b)?.price??Infinity):a.name.localeCompare(b.name));
+        for(const product of products) {
+          const q=quote(product);
+          const panel=card(product.name,[product.brand,product.variant,product.category,product.size+' '+product.unit,product.retailer,
+            product.favorite==='Yes'?'Favorite':'',product.recurrence==='once'?'':product.recurrence,q?dollars(q.price)+' · '+q.kind:'Price unknown'].filter(Boolean).join(' · '));
+          if(safeURL(product.url)) {
+            const a=node('a','Open retailer product','underline');
+            a.href=safeURL(product.url);a.rel='noopener noreferrer';a.target='_blank';panel.append(a);
+          }
+          panel.append(button('Edit product',()=>productEditor(product)),button('Record price',()=>priceEditor(product)),button('Delete product',()=>remove('products',product)));
+          showObservations(panel,product,observe(product.id));
+          rows.append(panel);
+        }
+        if(!products.length)rows.append(node('p','No matching products.'));
+      }
+      drawProducts();
+    }

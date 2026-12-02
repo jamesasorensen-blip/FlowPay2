@@ -74,6 +74,8 @@
     return rows;
   }
 
+  if (typeof window !== 'undefined') window.flowpayGuestExpenseRows = insightsRows;
+
   function insightMonthOffset(month, offset) {
     const [year, number] = month.split('-').map(Number);
     const date = new Date(Date.UTC(year, number - 1 + offset, 1));
