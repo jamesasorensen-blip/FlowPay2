@@ -19,8 +19,8 @@
       entry && !entry.taxOnly && !entry.isTransfer && ![entry.type, entry.category, entry.source].some(
         field => typeof field === 'string' && field.trim().toLowerCase() === 'transfer'
       ) && insightsDate(entry.date) && typeof entry.amount === 'number' &&
-      Number.isSafeInteger(Math.round(entry.amount * 100)) && entry.amount > 0;
-    for (const entry of budget.paychecks || []) {
+      Number.isSafeInteger(Math.round(entry.amount * 100)) && Math.round(entry.amount * 100) > 0;
+    for (const entry of Array.isArray(budget.paychecks) ? budget.paychecks : []) {
       if (!eligible(entry) || !['received', 'actual', 'potential'].includes(entry.status)) continue;
       const id = entry.id == null ? null : String(entry.id);
       if (id !== null && paychecks.has(id)) continue;
@@ -34,7 +34,7 @@
         if (id !== null) receivedKeys.set(id, key);
       }
     }
-    for (const entry of budget.manualTransactions || []) {
+    for (const entry of Array.isArray(budget.manualTransactions) ? budget.manualTransactions : []) {
       if (!eligible(entry) || !['income', 'expense'].includes(entry.type)) continue;
       const id = entry.id == null ? null : String(entry.id);
       if (id !== null && manual.has(id)) continue;
@@ -53,7 +53,8 @@
           continue;
         }
       }
-      rows.push({date: entry.date, cents, kind: entry.type, category: entry.category});
+      rows.push({date: entry.date, cents, kind: entry.type, category: entry.category,
+        transactionId: id, description: entry.name});
     }
     return rows;
   }
@@ -130,6 +131,7 @@
         <div data-history class="space-y-3"></div>
       </article>`;
     dashboard.after(view);
+    const renderDetails = guestMountInsightDetails(view);
     const region = name => view.querySelector('[data-' + name + ']');
     const year = region('year'), month = region('month');
     const dateLabel = new Intl.DateTimeFormat('en-US', {month: 'long', year: 'numeric', timeZone: 'UTC'});
@@ -214,6 +216,7 @@
       region('comparison').replaceChildren(comparisonTile('Income change', result.income), comparisonTile('Expense change', result.expense, true));
       region('planned').replaceChildren(tile('Expected income', format(totals.expected)), tile('Potential income', format(totals.potential)));
       history(rows, selected, today);
+      renderDetails(rows, selected, today);
     }
     month.value = day().slice(5, 7);
     month.addEventListener('change', renderInsights);

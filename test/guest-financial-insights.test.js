@@ -12,6 +12,10 @@ assert.ok(beforeUI > 0);
 const {insightsRows, insightsComparison} = vm.runInNewContext(
   runtime.slice(0, beforeUI) + 'return {insightsRows, insightsComparison}; })()'
 );
+const details = fs.readFileSync(path.join(__dirname, '../scripts/guest-insights-detail.txt'), 'utf8');
+const {guestInsightGroups, guestShiftMinutes, guestInsightCSV} = vm.runInNewContext(
+  details + ';({guestInsightGroups, guestShiftMinutes, guestInsightCSV})'
+);
 
 const paycheck = (id, date, amount, status = 'received', name = 'Employer') => ({id, date, amount, status, name});
 const manual = (id, date, amount, type = 'expense', name = 'Groceries') => ({id, date, amount, type, name});
@@ -75,4 +79,32 @@ test('missing history and expenses remain unknown rather than creating a zero or
   assert.equal(x.totals.expense,null);
   assert.equal(x.totals.remaining,null);
   assert.equal(x.totals.savingsRate,null);
+});
+
+test('detail views reuse recorded cash and keep incomplete and uncategorized history explicit', () => {
+  const rows = insightsRows({
+    paychecks:[paycheck('a','2026-05-05',100),paycheck('b','2026-05-20',500),
+      paycheck('c','2026-04-02',150),paycheck('d','2025-12-30',800)],
+    manualTransactions:[{...manual('e','2026-04-08',10),category:'Food'},
+      {...manual('f','2026-05-05',15),category:'Food'},manual('g','2026-05-05',25)]
+  });
+  const result = guestInsightGroups(rows,'2026','2026-05','2026-05-10');
+  assert.equal(result.employers.get('Employer'),10000);
+  assert.equal(result.spending.get('Uncategorized'),2500);
+  assert.equal(result.trend.get('2026-04').get('Food'),1000);
+  assert.equal(result.annualEmployers.get('Employer'),25000);
+  assert.equal(result.annual.remaining,20000);
+});
+
+test('shift duration supports overnight work, validates breaks and rejects invalid times', () => {
+  assert.equal(guestShiftMinutes('09:00','17:00',30),450);
+  assert.equal(guestShiftMinutes('22:00','06:00',30),450);
+  assert.equal(guestShiftMinutes('09:00','09:00',0),null);
+  assert.equal(guestShiftMinutes('01:00','02:00',60),null);
+  assert.equal(guestShiftMinutes('24:01','06:00',0),null);
+});
+
+test('financial CSV preserves negative amounts and prevents spreadsheet formula execution', () => {
+  const csv = guestInsightCSV([['=1+1','Say "hi", today',-45,null]]);
+  assert.equal(csv, '"\'=1+1","Say ""hi"", today",-45,');
 });
