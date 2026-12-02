@@ -305,3 +305,61 @@ test('business expense totals allocate business use in cents and isolate years',
  assert.equal(result.paid,18001);assert.equal(result.business,8301);
  assert.equal(vm.runInContext('guestExpenseTotals([],"2026").business',ctx),0);
 });
+
+function calculateScheduleSE(...inputs) {
+ const code=scripts.find(script=>script.includes('function guestSE2026('));
+ assert.ok(code);
+ const start=code.indexOf('function guestSE2026(');
+ const end=code.indexOf('const seButton=',start);
+ assert.ok(end>start);
+ const ctx=vm.createContext({inputs});
+ const result=vm.runInContext(code.slice(start,end)+';guestSE2026(...inputs)',ctx);
+ return result && {...result};
+}
+
+test('Schedule SE applies the $400 net-earnings threshold before display rounding',()=>{
+ assert.equal(calculateScheduleSE(433.13,0,0,'single').total,0);
+ const exact=calculateScheduleSE(400/.9235,0,0,'single');
+ assert.equal(exact.total,61.20);
+ assert.deepEqual(calculateScheduleSE(433.14,0,0,'single'),{
+  earnings:400,social:49.60,medicare:11.60,additional:0,total:61.20,deduction:30.60
+ });
+});
+
+test('business losses do not offset wages for Additional Medicare or create a deduction',()=>{
+ assert.deepEqual(calculateScheduleSE(-20000,184500,250000,'single'),{
+  earnings:0,social:0,medicare:0,additional:0,total:0,deduction:0
+ });
+});
+
+test('combined Social Security wages use the 2026 cap but regular Medicare is uncapped',()=>{
+ assert.deepEqual(calculateScheduleSE(10000,180000,180000,'single'),{
+  earnings:9235,social:558,medicare:267.82,additional:0,total:825.82,deduction:412.91
+ });
+ for(const wages of [184500,190000]){
+  const result=calculateScheduleSE(10000,wages,190000,'single');
+  assert.equal(result.social,0);
+  assert.equal(result.medicare,267.82);
+ }
+ assert.equal(calculateScheduleSE(300000,0,0,'single').social,22878);
+});
+
+test('Additional Medicare uses filing status and separate Medicare wages and is not deductible',()=>{
+ for(const [status,threshold] of [
+  ['single',200000],['joint',250000],['separate',125000],['head',200000],['survivor',200000]
+ ]){
+  const exactly=calculateScheduleSE(10000,0,threshold-9235,status);
+  assert.equal(exactly.additional,0,status);
+  const result=calculateScheduleSE(10000,0,threshold-8235,status);
+  assert.equal(result.additional,9,status);
+  assert.equal(result.total-exactly.total,9,status);
+  assert.equal(result.deduction,exactly.deduction,status);
+ }
+ assert.equal(calculateScheduleSE(10000,0,300000,'joint').additional,83.12);
+});
+
+test('Schedule SE rejects invalid amounts or filing statuses',()=>{
+ for(const values of [[NaN,0,0,'single'],[1,-1,0,'joint'],[1,0,-1,'single'],[1,0,0,'constructor']]){
+  assert.equal(calculateScheduleSE(...values),null);
+ }
+});
