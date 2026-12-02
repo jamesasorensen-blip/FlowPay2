@@ -75,7 +75,7 @@ html=html.replaceAll("return guestStorage.getItem('flowpay_guest_v2:'+key)","ret
 const adapterStart=html.indexOf('const guestStorage={');
 const adapterEnd=html.indexOf('\n};',adapterStart)+3;
 if(adapterStart<0||adapterEnd<3)throw new Error('Guest storage adapter missing');
-html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(')+html.slice(adapterEnd);
+html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(').replaceAll('guestRecovery.write(guestStorage,','guestRecovery.write(localStorage,')+html.slice(adapterEnd);
 html=replaceOnce(html,'<!-- AUTHENTICATION & REGISTRATION MODAL GATE -->','<!-- Guest workspace: no authentication controls -->');
 html=html.replace(/<div id="auth-modal"[\s\S]*?(?=    <!--)/,'');
 html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`<div id="modal-settings" class="fixed inset-0 bg-slate-950/80 z-[110] hidden items-center justify-center p-4">
