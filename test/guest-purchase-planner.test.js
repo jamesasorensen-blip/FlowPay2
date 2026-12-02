@@ -54,24 +54,18 @@ test('duplicate expense checks use a stable occurrence ID and corrupt planner da
 test('guest calendar and Safe to Spend reuse the same bills without reserving settled bills twice',()=>{
   execFileSync(process.execPath,[file('scripts/build-guest-demo.mjs')]);
   const html=fs.readFileSync(file('guest-demo.html'),'utf8');
-  const extract = name => {
-    const start=html.indexOf('function '+name+'(');
-    const end=html.indexOf('\n',start);
-    assert.ok(start>=0 && end>start);
-    return html.slice(start,end);
-  };
   const context = vm.createContext({
     day:()=> '2026-05-10',
     plusDays:(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10),
     plusMonths:()=> '2026-06-10', monthKey:date=>date.slice(0,7), payOnDate:p=>p.date,
     effectiveBalance:()=>400, selectedBankBalance:()=>null, num:Number, isPaid:()=>false,
     billsBetween:(start,end)=>[{date:'2026-05-12',key:'bill',bill:{id:'bill',amount:90}}].filter(o=>o.date>=start&&o.date<=end),
-    unpaidMonth:()=>[],
-    state:{includedNextMonthBillIds:[],essentialSpending:50,pendingTransactions:20,emergencyBuffer:40,
+    occurrences:(_bill,_start,end)=>end>='2026-05-12'?[{date:'2026-05-12',key:'bill',bill:{id:'bill',amount:90}}]:[],
+    state:{bills:[{dueDate:'2026-05-12'}],includedNextMonthBillIds:[],essentialSpending:50,pendingTransactions:20,emergencyBuffer:40,
       paychecks:[{date:'2026-05-15',status:'actual',amount:500},{date:'2026-05-13',status:'potential',amount:300}]}
   });
-  vm.runInContext(['projected','nextPayDate','safeBreakdown'].map(extract).join('\n'),context);
+  vm.runInContext(html.slice(html.indexOf('function guestCents('),html.indexOf('function render(){')),context);
   assert.equal(vm.runInContext('safeBreakdown().safe',context),200);
-  assert.equal(vm.runInContext('safeBreakdown("2026-05-13",projected(day(),"2026-05-13").series.at(-1).balance,true).safe',context),500);
+  assert.equal(vm.runInContext('safeBreakdown("2026-05-13",projected(day(),"2026-05-13",p=>p.status==="potential").series.at(-1).balance,true).safe',context),500);
   assert.equal(vm.runInContext('safeBreakdown("2026-05-15",projected(day(),"2026-05-15",p=>p.status==="actual").series.at(-1).balance,true).safe',context),700);
 });

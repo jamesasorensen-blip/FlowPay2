@@ -83,7 +83,7 @@
     if (!Number.isSafeInteger(balance)) throw Error('Invalid balance');
     const next = structuredClone(budget);
     const source = purchase.expenseId;
-    const expense = next.manualTransactions?.find(tx => String(tx.id) === source && tx.type === 'expense');
+    const expense = next.manualTransactions?.find(tx => String(tx.id) === source && tx.type === 'expense' && tx.source !== 'debt-payment');
     const alreadyRefunded = next.manualTransactions?.filter(tx => tx.source === 'returns-refund' && String(tx.expenseId) === source)
       .reduce((sum,tx) => sum + cents(tx.amount),0) ?? 0;
     if (source && !expense) throw Error('Linked expense is unavailable');
@@ -240,7 +240,7 @@
       return policyLink(value);
     }
     function budgetExpenses() {
-      const expenses = (state.manualTransactions || []).filter(tx => tx.type === 'expense');
+      const expenses = (state.manualTransactions || []).filter(tx => tx.type === 'expense' && tx.source !== 'debt-payment');
       return [['','No linked budget expense'],...expenses.map(tx => [tx.id,tx.name + ' · ' + tx.date + ' · ' + money(tx.amount)])];
     }
     function purchaseEditor(purchase, importing = false) {

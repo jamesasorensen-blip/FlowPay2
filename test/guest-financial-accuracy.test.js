@@ -1,0 +1,69 @@
+'use strict';
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const scripts=[...fs.readFileSync('guest-demo.html','utf8').matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(x=>x[1]);
+const core=scripts.find(x=>x.includes('const defaults='));
+const run=(context,code)=>vm.runInContext(code,context);
+function guest(){
+ class FixedDate extends Date {constructor(...args){super(...(args.length?args:['2028-03-01T12:00:00Z']));}}
+ const context=vm.createContext({window:{addEventListener(){},confirm:()=>true},document:{addEventListener(){}},structuredClone,Date:FixedDate,Intl});
+ run(context,core);
+ run(context,"effectiveBalance=()=>state.balance; selectedBankBalance=()=>null;");
+ return context;
+}
+
+test('overdue installments including leap day reserve once and negative balances retain cent precision',()=>{
+ const c=guest();
+ run(c,`
+ state.balance=-0.01;state.essentialSpending=2.03;state.pendingTransactions=1.01;state.emergencyBuffer=3.01;
+ state.bills=[{id:'loan',frequency:'monthly',dueDate:'2027-12-31',amount:10.01},{id:'same',frequency:'monthly',dueDate:'2028-03-15',amount:9.99}];
+ state.paidOccurrences=['loan|2027-12-31','loan|2028-01-31'];
+ state.paychecks=[{date:'2028-03-02',status:'potential',amount:400},{date:'2028-03-05',status:'actual',amount:0},
+ {date:'2028-03-07',status:'actual',amount:999,taxOnly:true},{date:'2028-03-15',status:'actual',amount:100}];
+ `);
+ const result=JSON.parse(run(c,`const original=JSON.stringify(state);const safe=safeBreakdown();const path=projected(day(),'2028-03-15');
+ JSON.stringify({safe,path,unchanged:original===JSON.stringify(state),settled:safeBreakdown('2028-03-15',path.series.at(-1).balance,true)})`));
+ assert.equal(result.safe.billTotal,20);
+ assert.equal(result.safe.safe,-26.06);
+ assert.equal(result.path.series[0].out,10.01);
+ assert.equal(result.path.ins,100);
+ assert.equal(result.path.outs,20);
+ assert.equal(result.settled.safe,63.93);
+ assert.ok(result.unchanged);
+});
+
+test('monthly bill due-day changes keep already paid cycles and avoid a second reservation',()=>{
+ const c=guest();
+ run(c,`state.bills=[{id:'card',frequency:'monthly',dueDate:'2028-01-15',amount:50}];
+ state.paidOccurrences=['card|2028-01-31',{key:'card|2028-02-29'}];
+ state.paychecks=[{status:'actual',date:'2028-03-20',amount:100}];`);
+ assert.equal(run(c,'safeBreakdown().billTotal'),50);
+ assert.equal(run(c,`isPaid(billsBetween('2028-02-15','2028-02-15')[0])`),true);
+});
+
+test('financial insight reconciliation reserves explicit paycheck links before legacy lookalikes',()=>{
+ const c=vm.createContext({window:{},document:{addEventListener(){}}});
+ run(c,scripts.find(x=>x.includes('function insightsRows')));
+ const rows=JSON.parse(run(c,`JSON.stringify(window.flowpayGuestExpenseRows({
+ paychecks:[{id:'p',name:'Employer',date:'2026-12-31',status:'received',amount:500}],
+ manualTransactions:[
+ {id:'distinct',name:'Employer',type:'income',date:'2026-12-31',amount:500},
+ {id:'linked',name:'Employer',type:'income',date:'2026-12-31',amount:500,paycheckId:'p'},
+ {id:'transfer',name:'Internal',type:'income',date:'2026-12-31',amount:100,isTransfer:true},
+ {id:'payment',name:'Loan repayment',type:'expense',date:'2026-12-31',amount:90,principal:8000,interest:900,fees:100,source:'debt-payment'},
+ {id:'refund',name:'Refund',type:'income',date:'2027-01-01',amount:10,expenseId:'payment',source:'returns-refund'}
+ ]}))`));
+ assert.deepEqual(rows.map(r=>[r.kind,r.cents]),[['income',50000],['income',50000],['expense',1000],['refund',1000]]);
+});
+
+test('existing paycheck deposits are matched by normalized label, exact cents and date',()=>{
+ const c=guest();
+ const result=run(c,`guestMatchingDeposit({manualTransactions:[
+ {id:'transfer',name:'Salary',type:'income',date:'2028-03-01',amount:115.13,category:'Transfer'},
+ {id:'different',name:'Salary',type:'income',date:'2028-03-01',amount:115.13,paycheckId:'other'},
+ {id:'cash',name:'  SALARY ',type:'income',date:'2028-03-01',amount:115.13}
+ ]},'Salary',115.13,'2028-03-01','expected').id`);
+ assert.equal(result,'cash');
+});

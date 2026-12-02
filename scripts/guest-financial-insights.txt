@@ -12,7 +12,7 @@
     const paychecks = new Set();
     const manual = new Set();
     const transactions = Array.isArray(budget.manualTransactions) ? budget.manualTransactions : [];
-        const mirrors = new Map();
+    const mirrors = new Map();
     const receivedKeys = new Map();
     const mirroredKey = (date, cents, name) =>
       JSON.stringify([date, cents, String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase()]);
@@ -21,7 +21,7 @@
         field => typeof field === 'string' && field.trim().toLowerCase() === 'transfer'
       ) && insightsDate(entry.date) && typeof entry.amount === 'number' &&
       Number.isSafeInteger(Math.round(entry.amount * 100)) && Math.round(entry.amount * 100) > 0;
-    const expenses = new Map(transactions.filter(entry => eligible(entry) && entry.type === 'expense' && entry.id != null)
+    const expenses = new Map(transactions.filter(entry => eligible(entry) && entry.type === 'expense' && entry.source !== 'debt-payment' && entry.id != null)
       .map(entry => [String(entry.id),entry]));
     for (const entry of Array.isArray(budget.paychecks) ? budget.paychecks : []) {
       if (!eligible(entry) || !['received', 'actual', 'potential'].includes(entry.status)) continue;
@@ -36,6 +36,14 @@
         mirrors.set(key, (mirrors.get(key) || 0) + 1);
         if (id !== null) receivedKeys.set(id, key);
       }
+    }
+    const linkedDeposits = new Set();
+    for (const entry of transactions) {
+      if (!eligible(entry) || entry.type !== 'income' || entry.source === 'returns-refund') continue;
+      const linked = entry.paycheckId != null && receivedKeys.get(String(entry.paycheckId));
+      if (!linked) continue;
+      if (!linkedDeposits.has(String(entry.paycheckId))) mirrors.set(linked, Math.max(0, (mirrors.get(linked) || 0) - 1));
+      linkedDeposits.add(String(entry.paycheckId));
     }
     for (const entry of transactions) {
       if (!eligible(entry) || !['income', 'expense'].includes(entry.type)) continue;
@@ -59,10 +67,7 @@
         const key = mirroredKey(entry.date, cents, entry.name);
         const unmatched = mirrors.get(key) || 0;
         const linked = entry.paycheckId != null && receivedKeys.get(String(entry.paycheckId));
-        if (linked) {
-          mirrors.set(linked, Math.max(0, (mirrors.get(linked) || 0) - 1));
-          continue;
-        }
+        if (linked) continue;
         if (unmatched) {
           mirrors.set(key, unmatched - 1);
           continue;

@@ -11,8 +11,11 @@ function guestBillIcon(b){
 // A payment changes the obligation only; the confirmed bank balance is independent.
 function guestToggleBill(key){
  const next=structuredClone(state);
- const paid=next.paidOccurrences.some(p=>(typeof p==='string'?p:p.key)===key);
- if(paid)next.paidOccurrences=next.paidOccurrences.filter(p=>(typeof p==='string'?p:p.key)!==key);
+ const date=key.slice(-10);
+ const occurrence=billsBetween(date,date).find(o=>o.key===key);
+ const matches=p=>occurrence?guestMatchesBillOccurrence(typeof p==='string'?p:p.key,occurrence):(typeof p==='string'?p:p.key)===key;
+ const paid=next.paidOccurrences.some(matches);
+ if(paid)next.paidOccurrences=next.paidOccurrences.filter(p=>!matches(p));
  else next.paidOccurrences.push(key);
  next.activity.unshift({message:paid?'Bill payment reversed':'Bill marked paid',time:new Date().toISOString()});
  try{guestStorage.setItem('budget',JSON.stringify(next));}catch{toast('Bill status not saved. Your previous budget is unchanged.',true);return;}

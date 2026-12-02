@@ -1,0 +1,68 @@
+function guestCents(value){return Math.round(num(value)*100);}
+function guestIncomeProjection(p){return p.status==='actual'&&!p.taxOnly&&typeof p.date==='string'&&p.date.length>0&&guestCents(p.amount)>0;}
+function potentialIncomeThrough(end){
+ return state.paychecks.filter(p=>p.status==='potential'&&!p.taxOnly&&p.date>=day()&&(!end||p.date<=end))
+  .reduce((sum,p)=>sum+Math.max(0,guestCents(p.amount)),0)/100;
+}
+function potentialSafeLabel(value){return (value>0?'↑ +':value<0?'↓ −':'')+money(Math.abs(value));}
+function guestMatchesBillOccurrence(key,occurrence){
+ if(key===occurrence.key)return true;
+ if(typeof key!=='string'||occurrence.bill.frequency!=='monthly')return false;
+ const split=key.lastIndexOf('|');
+ return split>0&&key.slice(0,split)===String(occurrence.bill.id)&&
+  /^\d{4}-\d{2}-\d{2}$/.test(key.slice(split+1))&&key.slice(split+1,split+8)===occurrence.date.slice(0,7);
+}
+function guestOpenBills(end){
+ return state.bills.flatMap(b=>b.dueDate?occurrences(b,b.dueDate,end):[]).filter(o=>!isPaid(o));
+}
+function projected(start,end,includePaycheck=guestIncomeProjection){
+ if(end<start)return {series:[],ins:0,outs:0};
+ const byDate=new Map();
+ for(const o of guestOpenBills(end)){
+  const due=o.date<start?start:o.date;
+  byDate.set(due,(byDate.get(due)||0)+guestCents(o.bill.amount));
+ }
+ const income=new Map();
+ for(const p of state.paychecks){
+  if(p.taxOnly||!p.date||p.date<start||p.date>end||guestCents(p.amount)<=0||!includePaycheck(p))continue;
+  income.set(p.date,(income.get(p.date)||0)+guestCents(p.amount));
+ }
+ let balance=guestCents(effectiveBalance()), ins=0, outs=0;
+ const series=[];
+ for(let date=start;date<=end;date=plusDays(date,1)){
+  const received=income.get(date)||0, due=byDate.get(date)||0;
+  balance+=received-due;
+  ins+=received;
+  outs+=due;
+  series.push({date,balance:balance/100,in:received/100,out:due/100});
+ }
+ return {series,ins:ins/100,outs:outs/100};
+}
+function unpaidMonth(month){
+ return billsBetween(month+'-01',plusDays(plusMonths(month+'-01',1),-1)).filter(o=>!isPaid(o));
+}
+function nextPayDate(asOf=day(),settled=false){
+ const paychecks=state.paychecks.filter(p=>guestIncomeProjection(p)&&(settled?p.date>asOf:p.date>=asOf));
+ return paychecks.sort((a,b)=>a.date.localeCompare(b.date))[0]?.date||plusDays(asOf,30);
+}
+function safeBreakdown(today=day(),balance=effectiveBalance(),settled=false){
+ const pay=nextPayDate(today,settled);
+ const before=settled?billsBetween(plusDays(today,1),pay).filter(o=>!isPaid(o)):guestOpenBills(pay);
+ const covered=new Set(before.map(o=>o.key));
+ const included=new Set(state.includedNextMonthBillIds.map(String));
+ const next=unpaidMonth(monthKey(plusMonths(today,1))).filter(o=>included.has(String(o.bill.id))&&!covered.has(o.key));
+ const billTotal=before.reduce((n,o)=>n+guestCents(o.bill.amount),0);
+ const nextTotal=next.reduce((n,o)=>n+guestCents(o.bill.amount),0);
+ const pending=selectedBankBalance()===null?guestCents(state.pendingTransactions):0;
+ const safe=guestCents(balance)-billTotal-nextTotal-pending-guestCents(state.essentialSpending)-guestCents(state.emergencyBuffer);
+ return {billTotal:billTotal/100,nextTotal:nextTotal/100,safe:safe/100};
+}
+function guestSameIncome(row,name,amount,date){
+ const normalized=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
+ return row.date===date&&guestCents(row.amount)===guestCents(amount)&&normalized(row.name)===normalized(name);
+}
+function guestMatchingDeposit(budget,name,amount,date,paycheckId){
+ return (budget.manualTransactions||[]).find(tx=>tx.type==='income'&&!tx.isTransfer&&!tx.taxOnly&&
+  ![tx.source,tx.category].some(value=>String(value??'').trim().toLowerCase()==='transfer')&&tx.source!=='returns-refund'&&
+  (tx.paycheckId==null||String(tx.paycheckId)===String(paycheckId))&&guestSameIncome(tx,name,amount,date));
+}

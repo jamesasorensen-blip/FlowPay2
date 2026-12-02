@@ -179,29 +179,34 @@ for(const [from,to] of [
 for(const forbidden of ['supabase.co','workers.dev','cdn.plaid.com','flowpayGetAccessToken','flowpay_session_active','flowpay_user_account','fetch(','XMLHttpRequest','sendBeacon','serviceWorker.register']){
  if(html.includes(forbidden))throw new Error('Guest output contains forbidden integration: '+forbidden);
 }
-// Guest accounting: potential income is not a confirmed funding cutoff.
-html=replaceOnce(html,"function nextPayDate(){return state.paychecks.filter(p=>p.status!=='received'&&p.date>=day())","function nextPayDate(){return state.paychecks.filter(p=>p.status==='actual'&&p.date>=day())");
-html=replaceOnce(html,"o.date<pay","o.date<=pay");
-// The planner reuses the calendar projection with an optional income scenario.
-html=replaceOnce(html,"function projected(start,end){","function projected(start,end,includePaycheck=p=>p.status!=='received'){");
-html=replaceOnce(html,"payOnDate(p)===s&&p.status!=='received'","payOnDate(p)===s&&includePaycheck(p)");
-// Daily projected balances have already settled that day's income and bills.
-html=replaceOnce(html,"function nextPayDate(){return state.paychecks.filter(p=>p.status==='actual'&&p.date>=day())","function nextPayDate(asOf=day(),settled=false){return state.paychecks.filter(p=>p.status==='actual'&&(settled?p.date>asOf:p.date>=asOf))");
-html=replaceOnce(html,"[0]?.date||plusDays(day(),30)}","[0]?.date||plusDays(asOf,30)}");
-html=replaceOnce(html,"function safeBreakdown(){const today=day(),pay=nextPayDate();const before=billsBetween(today,pay)","function safeBreakdown(today=day(),balance=effectiveBalance(),settled=false){const pay=nextPayDate(today,settled);const before=billsBetween(settled?plusDays(today,1):today,pay)");
-html=replaceOnce(html,"safe:effectiveBalance()-billTotal-nextTotal","safe:balance-billTotal-nextTotal");
+// Guest cash-flow uses the same expected-income and obligation rules on every page.
+const auditRuntime=readFileSync(new URL('./guest-financial-accuracy.txt',import.meta.url),'utf8');
+const auditStart=html.indexOf('function projected(start,end)');
+const auditEnd=html.indexOf('function render(){',auditStart);
+if(auditStart<0||auditEnd<0)throw Error('Guest cash-flow boundaries changed');
+html=html.slice(0,auditStart)+auditRuntime+html.slice(auditEnd);
+html=replaceOnce(html,'for(let i=0;d<=end&&i<1000;i++,d=plusDays(d,7))','for(;d<=end;d=plusDays(d,7))');
+html=replaceOnce(html,'i<240;i++','i<lastMonthOffset;i++');
+html=replaceOnce(html,'for(;i<lastMonthOffset;i++)','const lastMonthOffset=(date(end).getFullYear()-date(d).getFullYear())*12+date(end).getMonth()-date(d).getMonth()+1;for(;i<lastMonthOffset;i++)');
+html=replaceOnce(html,"(typeof p==='string'?p:p.key)===o.key","guestMatchesBillOccurrence(typeof p==='string'?p:p.key,o)");
 // Preserve reconciled historical deposits; new deposits track their balance impact.
 html=replaceOnce(html,"for(const tx of state.manualTransactions||[])tx.affectsBalance=false;","for(const tx of state.manualTransactions||[])tx.affectsBalance=false;for(const p of state.paychecks||[])p.affectsBalance=false;");
 html=replaceOnce(html,"state.paychecks=state.paychecks.filter(x=>String(x.id)!==id);log('Paycheck deleted');change()","const before=structuredClone(state);const p=state.paychecks.find(x=>String(x.id)===id);if(p?.status==='received'&&p.affectsBalance===true)state.balance=Math.round((state.balance-p.amount)*100)/100;state.paychecks=state.paychecks.filter(x=>String(x.id)!==id);log('Paycheck deleted');if(guestPersistPayChange(before))render()");
 html=replaceOnce(html,"p.name=$('edit-paycheck-name').value.trim();p.amount=num($('edit-paycheck-amount').value);p.date=$('edit-paycheck-date').value;change();closeModal('modal-edit-paycheck')","const before=structuredClone(state),amount=Number($('edit-paycheck-amount').value),name=$('edit-paycheck-name').value.trim(),date=$('edit-paycheck-date').value;if(!name||!date||!Number.isSafeInteger(Math.round(amount*100))||amount<=0){toast('Enter valid paycheck details.',true);return;}if(p.status==='received'&&p.affectsBalance===true)state.balance=Math.round((state.balance+amount-p.amount)*100)/100;p.name=name;p.amount=Math.round(amount*100)/100;p.date=date;if(guestPersistPayChange(before)){render();closeModal('modal-edit-paycheck')}");
 html=replaceOnce(html,"const amount=num($('receive-paycheck-amount').value);if(amount<=0)","const before=structuredClone(state),amount=Math.round(Number($('receive-paycheck-amount').value)*100)/100;if(!Number.isSafeInteger(Math.round(amount*100))||amount<=0||!$('receive-paycheck-date').value||$('receive-paycheck-date').value>day())");
-html=replaceOnce(html,"p.status='received';state.balance+=amount;","p.status='received';p.affectsBalance=true;state.balance=Math.round((state.balance+amount)*100)/100;");
+html=replaceOnce(html,"p.status='received';state.balance+=amount;","const depositDate=$('receive-paycheck-date').value;if(state.paychecks.some(row=>String(row.id)!==String(p.id)&&row.status==='received'&&!row.taxOnly&&guestSameIncome(row,p.name,amount,depositDate))){toast('A matching paycheck is already marked received.',true);return;}const posted=guestMatchingDeposit(state,p.name,amount,depositDate,p.id);if(posted&&!window.confirm('A matching deposit is already saved. Link this paycheck to it without adding money again?'))return;if(!posted&&!Number.isSafeInteger(guestCents(state.balance)+guestCents(amount))){toast('The resulting balance is outside the supported range.',true);return;}p.status='received';p.affectsBalance=!posted;if(posted)posted.paycheckId=p.id;else state.balance=(guestCents(state.balance)+guestCents(amount))/100;");
 html=replaceOnce(html,"change();closeModal('modal-mark-received')","if(guestPersistPayChange(before)){render();closeModal('modal-mark-received')}");
 html=replaceOnce(html,"function renderPaychecks(){","function guestPersistPayChange(before){try{guestStorage.setItem('budget',JSON.stringify(state));return true}catch{state=before;toast('Paycheck change not saved. Reload before retrying.',true);return false}}\nfunction renderPaychecks(){");
 // Calendar: show historical records without replaying them against today's balance.
 html=replaceOnce(html,"for(const o of billsBetween(start,end)){","for(const o of billsBetween(calendarMonth+'-01'<start?calendarMonth+'-01':start,end)){");
 html=replaceOnce(html,"if(!isPaid(o))eventMap[o.date].at(-1).amount","if(!isPaid(o)&&o.date>=start)eventMap[o.date].at(-1).amount");
 html=replaceOnce(html,"if(p.date>=start&&p.date<=end)(eventMap[p.date]??=[]).push","if(p.date>=(calendarMonth+'-01'<start?calendarMonth+'-01':start)&&p.date<=end)(eventMap[p.date]??=[]).push");
+html=replaceOnce(html,'let running=effectiveBalance();const eventMap={};','const balances=new Map(projected(start,end).series.map(row=>[row.date,row.balance]));const eventMap={};');
+html=replaceOnce(html,'const eventMap={};for(const o of billsBetween(calendarMonth','const conditional=potentialIncomeThrough(end)>0?new Map(projected(start,end,p=>guestIncomeProjection(p)||p.status==="potential").series.map(row=>[row.date,row.balance])):null;const eventMap={};for(const o of billsBetween(calendarMonth');
+html=html.replaceAll('safeBreakdown().safe+potentialIncomeThrough(s)','safeBreakdown(s,conditional.get(s),true).safe');
+
+html=replaceOnce(html,'for(const [eventDate,events] of Object.entries(eventMap))if(eventDate<calendarMonth+"-01")for(const e of events)running+=num(e.amount);','');
+html=replaceOnce(html,'for(const e of eventMap[s]||[])running+=num(e.amount);','const running=balances.get(s);');
 html=replaceOnce(html,"amount:p.status==='received'?0:num(p.amount)","amount:p.status==='actual'&&p.date>=start?num(p.amount):0");
 html=replaceOnce(html,'${money(running)}</div>','${s<start?"—":money(running)}</div>');
 

@@ -1,8 +1,8 @@
     function simulator() {
       const safe=cents(safeBreakdown().safe);
       const payday=nextPayDate();
-      const reserved=billsBetween(day(),payday).filter(o=>o.date<payday&&!isPaid(o));
-      const unlinked=book.accounts.filter(a=>a.balance>0&&a.due&&a.due<payday).reduce((sum,a)=>{
+      const reserved=guestOpenBills(payday);
+      const unlinked=book.accounts.filter(a=>a.balance>0&&a.due&&a.due<=payday).reduce((sum,a)=>{
         const bill=linkedBill(a);
         const occurrence=bill&&billsBetween(a.due,a.due).find(row=>String(row.bill.id)===String(bill.id));
         if (occurrence&&isPaid(occurrence)) return sum;

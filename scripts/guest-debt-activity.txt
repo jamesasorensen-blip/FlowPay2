@@ -10,6 +10,7 @@
         const principal=cents(data.principal),interest=cents(data.interest),fees=cents(data.fees),total=principal+interest+fees;
         if (!validPosting(data)||!total||principal>Math.max(0,a.balance)) throw Error('Enter a payment and reference. Principal cannot exceed the tracked balance.');
         const bill=options.find(o=>o.key===data.bill);
+        if (bill&&isPaid(bill)) throw Error('This bill occurrence is already paid.');
         if (bill&&total<cents(bill.bill.amount)) throw Error('The payment is below the linked bill amount.');
         const tx={id,name:'Payment to '+a.name,date:data.date,amount:total/100,principal,interest,fees,billKey:data.bill,
           type:'expense',source:'debt-payment',affectsBalance:true};

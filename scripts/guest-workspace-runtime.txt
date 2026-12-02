@@ -24,6 +24,8 @@ function guestCorrectTransaction(id,replacement){
  const index=transactions.findIndex(tx=>tx.id===id);
  if(index<0)throw Error('Transaction not found');
  const old=transactions[index];
+ if(old.paycheckId!=null||['purchase-planner','returns-refund','debt-card-purchase','debt-payment'].includes(old.source))
+  throw Error('This transaction is linked to another record. Its amount and identity are protected.');
  const signed=tx=>{
   const cents=Math.round(tx.amount*100);
   if(!Number.isSafeInteger(cents)||cents<=0||!['expense','income'].includes(tx.type))throw Error('Invalid transaction');
@@ -98,6 +100,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   const cents=Math.round(amount*100), balanceCents=Math.round(state.balance*100);
   if(!Number.isSafeInteger(cents)||cents<=0||!Number.isSafeInteger(balanceCents+(type==='expense'?-cents:cents))){toast('Enter a valid currency amount.',true);return}
   state.manualTransactions??=[];
+  if(type==='income'&&state.paychecks.some(p=>p.status==='received'&&!p.taxOnly&&guestSameIncome(p,name,amount,when))){
+   toast('A matching paycheck is already recorded. Review it before entering another deposit.',true);return;
+  }
   const duplicate=state.manualTransactions.some(tx=>tx.type===type&&tx.date===when&&Math.round(tx.amount*100)===cents&&String(tx.name).trim().toLowerCase()===name.toLowerCase());
   if(duplicate&&!window.confirm('An identical transaction already exists. Record another one?'))return;
   const before=structuredClone(state);
