@@ -1,0 +1,73 @@
+﻿    function accountEditor(a,type) {
+      const card=type===debtTypes[0];
+      const fields=[['name','Account name','text',true],['issuer',card?'Issuer':'Lender'],
+        ['balance',card?'Current balance ($)':'Remaining principal ($)',card?['number',-100000000,100000000,'0.01']:number,true],
+        ['apr','Standard APR (%)',rate],['payment',card?'Minimum payment ($)':'Payment per period ($)',number],
+        ['due','Next payment due','date'],['priority','Custom payoff priority',['number',1,999,1]],
+        ['promo','Promotional APR (%)',rate],['promoEnd','Promotional APR expiration','date']];
+      if (card) fields.push(['lastFour','Optional last four digits'],['limit','Credit limit ($)',number],
+        ['closing','Statement closing date','date'],['annual','Annual fee ($)',number]);
+      else fields.push(['type','Debt type',debtTypes.slice(1),true],['original','Original principal ($)',number],
+        ['frequency','Payment frequency',Object.keys(periods),true],['origination','Origination date','date'],['maturity','Maturity date','date']);
+      const current=a??{id:crypto.randomUUID(),type,frequency:'Monthly',history:[],events:[]};
+      const amounts=['balance','apr','payment','promo','limit','annual','original'];
+      const initial=Object.fromEntries(amounts.map(k=>[k,current[k]==null?'':current[k]/100]));
+      edit(a?'Edit account':card?'Add credit card':'Add loan',fields,{...current,...initial},data=>{
+        if (!data.name) throw Error('Enter an account name.');
+        if (data.lastFour&&!/^\d{4}$/.test(data.lastFour)) throw Error('Enter only four digits.');
+        if (!!data.promoEnd!==(data.promo!=='')) throw Error('Enter both the promotional rate and its expiration.');
+        if (data.origination&&data.maturity&&data.origination>data.maturity) throw Error('Maturity precedes origination.');
+        const next={...current,...data,...Object.fromEntries(amounts.map(k=>[k,optional(data[k])])),priority:data.priority?Number(data.priority):null};
+        if (!a||next.balance!==a.balance) next.history=[...current.history.filter(row=>row.date!==day()),{date:day(),balance:next.balance}];
+        return put('accounts',next);
+      });
+    }
+    function linkedBill(a) {
+      return state.bills.find(b=>String(b.id)===String(a.billId));
+    }
+    function linkBill(a) {
+      const linked=linkedBill(a);
+      const used=new Set(book.accounts.filter(row=>row.id!==a.id).map(row=>String(row.billId)));
+      const choices=[['','No linked bill'],...state.bills.filter(b=>!used.has(String(b.id))).map(b=>[String(b.id),b.name])];
+      if (a.due&&a.payment>0&&a.frequency==='Monthly'&&!linked) choices.push(['new','Create monthly budget bill']);
+      edit('Link payment bill',[['bill','Budget bill',choices]],{bill:linked?String(linked.id):''},async data=>{
+        if (data.bill!=='new') return put('accounts',{...a,billId:data.bill});
+        const id='debt-bill:'+a.id;
+        if (state.bills.some(b=>b.id===id)) return put('accounts',{...a,billId:id});
+        if (!window.confirm('Add a recurring monthly budget bill for '+dollars(a.payment)+'?')) return false;
+        return ledger(()=>{
+          const next=structuredClone(state);
+          next.bills.push({id,name:a.name,amount:a.payment/100,dueDate:a.due,frequency:'monthly',category:'Debt'});
+          writeBudget(next);
+          return put('accounts',{...a,billId:id});
+        });
+      });
+    }
+    function accounts() {
+      body.append(tag('h2','Debt accounts','font-bold'),tag('p','Outstanding debt '+dollars(book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),0))+
+        ' · Combined utilization '+percent(utilization(book.accounts))+' (cards with a recorded limit)'),
+        button('Add credit card',()=>accountEditor(null,debtTypes[0])),button('Add loan',()=>accountEditor(null,debtTypes[1])));
+      for (const a of book.accounts) {
+        const item=box(a.name,[a.type,a.issuer,a.lastFour?'•••• '+a.lastFour:'',a.balance<0?dollars(-a.balance)+' card credit':dollars(a.balance)+' outstanding',
+          a.apr==null?'APR unknown':(a.apr/100).toFixed(2)+'% APR',
+          a.promoEnd?(a.promo/100).toFixed(2)+'% promotional APR until '+date(a.promoEnd):''].filter(Boolean).join(' · '));
+        item.append(tag('p',isCard(a)?'Limit '+dollars(a.limit)+' · Available credit '+dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))+
+          ' · Utilization '+percent(utilization([a]))+' · Annual fee '+dollars(a.annual)+(a.closing?' · Statement closes '+date(a.closing):''):
+          'Original principal '+dollars(a.original)+' · Payoff progress '+percent(a.original?Math.max(0,1-a.balance/a.original):null)+
+          (a.origination?' · Opened '+date(a.origination):'')+(a.maturity?' · Matures '+date(a.maturity):'')));
+        const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
+        item.append(tag('p',dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
+          (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold text-amber-700 dark:text-amber-300':''),
+          button('Edit account',()=>accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),
+          button('Record payment',()=>recordPayment(a)));
+        if (isCard(a)) item.append(button('Record card purchase',()=>recordPurchase(a)),button('Apply card refund',()=>recordRefund(a)));
+        item.append(button('Delete account',()=>remove('accounts',a.id)));
+        const history=tag('details','');
+        history.append(tag('summary','Balance history and recorded activity'));
+        for (const row of [...a.history].reverse()) history.append(tag('p',date(row.date)+' · '+dollars(row.balance)));
+        for (const event of [...a.events].reverse()) history.append(tag('p',date(event.date)+' · '+event.name+
+          (event.principal==null?'':' · Principal '+dollars(event.principal)+' · Interest '+dollars(event.interest)+' · Fees '+dollars(event.fees))));
+        item.append(history);
+        body.append(item);
+      }
+    }

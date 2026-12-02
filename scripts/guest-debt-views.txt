@@ -1,0 +1,115 @@
+    function simulator() {
+      const safe=cents(safeBreakdown().safe);
+      const payday=nextPayDate();
+      const reserved=billsBetween(day(),payday).filter(o=>o.date<payday&&!isPaid(o));
+      const unlinked=book.accounts.filter(a=>a.balance>0&&a.due&&a.due<payday).reduce((sum,a)=>{
+        const bill=linkedBill(a);
+        const occurrence=bill&&billsBetween(a.due,a.due).find(row=>String(row.bill.id)===String(bill.id));
+        if (occurrence&&isPaid(occurrence)) return sum;
+        const offset=reserved.filter(row=>bill&&String(row.bill.id)===String(bill.id))
+          .reduce((total,row)=>total+cents(row.bill.amount),0);
+        return sum+Math.max(0,(a.payment??0)-offset);
+      },0);
+      const available=Math.max(0,safe-unlinked);
+      body.append(tag('h2','Debt payoff simulator','font-bold'),
+        tag('p','Safe to Spend '+dollars(safe)+' · Unlinked payments before payday '+dollars(unlinked)+
+          ' · Extra affordable today '+dollars(available)),
+        tag('p','Monthly estimates use entered rates and payments, including rate changes when promotions expire. Future cash flow, new charges and fees can change the outcome.','text-sm'));
+      const label=tag('label','Additional monthly payment ($)'), input=tag('input','',fieldClass);
+      [input.type,input.min,input.max,input.step]=number;
+      input.value=extra/100;
+      label.append(input);
+      const results=tag('div','','space-y-3');
+      body.append(label,button('Compare payoff strategies',()=>{
+        if (!input.reportValidity()) return;
+        extra=cents(input.value);
+        calculate();
+      }),results);
+      function calculate() {
+        results.replaceChildren();
+        if (extra>available) results.append(tag('p','Extra payment exceeds current affordability.','font-semibold text-amber-700 dark:text-amber-300'));
+        if (!book.accounts.some(a=>a.balance>0)) {results.append(tag('p','No outstanding debts to simulate.'));return;}
+        const base=simulate(book.accounts,day(),0,'snowball');
+        if (!base) {results.append(tag('p','Enter APRs and scheduled payments for each outstanding debt.'));return;}
+        for (const [strategy,name] of [['snowball','Snowball'],['avalanche','Avalanche'],['custom','Custom priority']]) {
+          const result=simulate(book.accounts,day(),extra,strategy);
+          const item=box(name,result.payoff?'Estimated payoff '+date(result.payoff):(result.limit?'Payments do not cover growing debt. Projection stopped at the calculation limit.':'No payoff within 50 years. Payments may be insufficient.'));
+          item.append(tag('p',(result.payoff?'Estimated interest ':'Interest over projection ')+dollars(result.interest)));
+          if (result.payoff&&base.payoff) item.append(tag('p','Compared with minimum-payment snowball · Interest saved '+
+            dollars(base.interest-result.interest)+' · Months saved '+(base.rows.length-result.rows.length)));
+          const plot=tag('div','','flex items-end gap-1 h-16');
+          plot.setAttribute('role','img');
+          plot.setAttribute('aria-label','Projected balance from '+dollars(result.initial)+' to '+dollars(result.rows.at(-1)?.balance));
+          for (const row of result.rows.filter((_,i)=>i%12===0||i===result.rows.length-1)) {
+            const bar=tag('span','','flex-1 rounded-t bg-indigo-500');
+            bar.style.height=Math.max(1,Math.min(100,100*row.balance/result.initial))+'%';
+            bar.title=date(row.date)+' · '+dollars(row.balance);
+            plot.append(bar);
+          }
+          const schedule=tag('details','');
+          schedule.append(tag('summary','Amortization schedule'),tag('p','Payment date · Payment · Interest · Remaining balance'));
+          schedule.addEventListener('toggle',()=>{
+            if (!schedule.open||schedule.childElementCount>2) return;
+            for (const row of result.rows) schedule.append(tag('p',[date(row.date),dollars(row.payment),dollars(row.interest),dollars(row.balance)].join(' · ')));
+          });
+          item.append(plot,schedule);
+          results.append(item);
+        }
+      }
+      calculate();
+    }
+    function scoreEditor(existing) {
+      edit(existing?'Edit credit score':'Add credit score',[
+        ['bureau','Bureau',['Equifax','Experian','TransUnion','Other'],true],['model','Scoring model and version','text',true],
+        ['source','Source','text',true],['date','Score date','date',true],['score','Score (300–850)',['number',300,850,1],true]
+      ],existing??{date:day()},data=>{
+        if (!data.model||!data.source||!data.date||data.date>day()) throw Error('Enter a model, source and valid date.');
+        if (book.scores.some(s=>s.id!==existing?.id&&s.date===data.date&&s.bureau===data.bureau&&s.model.toLowerCase()===data.model.toLowerCase())) {
+          throw Error('A comparable score already exists for this date.');
+        }
+        return put('scores',{...data,score:Number(data.score),id:existing?.id??crypto.randomUUID()});
+      });
+    }
+    function scores() {
+      body.append(tag('h2','Credit scores','font-bold'),button('Add credit score',()=>scoreEditor()));
+      for (const s of [...book.scores].sort((a,b)=>b.date.localeCompare(a.date))) {
+        const change=scoreChange(book.scores,s);
+        const item=box(String(s.score),[s.bureau,s.model,s.source,date(s.date),change==null?'No comparable prior score':
+          (change>=0?'+':'')+change+' points'].join(' · '));
+        const meter=document.createElement('meter');
+        meter.min=300;meter.max=850;meter.value=s.score;
+        meter.setAttribute('aria-label','Credit score '+s.score);
+        item.append(meter,button('Edit score',()=>scoreEditor(s)),button('Delete score',()=>remove('scores',s.id)));
+        body.append(item);
+      }
+    }
+    function assetEditor(existing) {
+      edit(existing?'Edit asset':'Add asset',[
+        ['name','Asset name','text',true],['type','Asset type',['Cash','Savings','Investment','Vehicle','Property','Other asset'],true],
+        ['value','Asset value ($)',number,true]
+      ],existing?{...existing,value:existing.value/100}:{},data=>{
+        if (!data.name) throw Error('Enter an asset name.');
+        return put('assets',{...data,value:cents(data.value),id:existing?.id??crypto.randomUUID()});
+      });
+    }
+    function netWorth() {
+      const cash=cents(state.balance), now=worth(book,cash);
+      body.append(tag('h2','Net worth','font-bold'),
+        tag('p','Assets '+dollars(now.assets)+' · Liabilities '+dollars(now.liabilities)+' · Net worth '+dollars(now.net),'font-semibold'),
+        tag('p','Budget cash '+dollars(cash)+' is already included. Add only separately held assets.'),
+        button('Add asset',()=>assetEditor()),button('Save today’s net worth',()=>put('snapshots',{id:day(),date:day(),...now})));
+      for (const a of book.assets) {
+        const item=box(a.name,a.type+' · '+dollars(a.value));
+        item.append(button('Edit asset',()=>assetEditor(a)),button('Delete asset',()=>remove('assets',a.id)));
+        body.append(item);
+      }
+      for (const a of book.accounts) body.append(tag('p',a.name+' · '+(a.balance<0?'Card credit · ':a.type+' liability · ')+dollars(Math.abs(a.balance))));
+      body.append(tag('h3','Monthly snapshots','font-bold'));
+      const months=new Map();
+      for (const row of [...book.snapshots].sort((a,b)=>a.date.localeCompare(b.date))) months.set(row.date.slice(0,7),row);
+      for (const [month,row] of [...months].reverse()) {
+        const prior=months.get(monthDate(month+'-01',-1).slice(0,7));
+        body.append(tag('p',date(row.date)+' · Assets '+dollars(row.assets)+' · Liabilities '+dollars(row.liabilities)+
+          ' · Net worth '+dollars(row.net)+(prior?' · Change '+dollars(row.net-prior.net):' · No prior-month snapshot')));
+      }
+    }
