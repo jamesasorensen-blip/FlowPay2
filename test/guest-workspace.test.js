@@ -119,11 +119,13 @@ test('guest paycheck persistence rolls back on storage failure',()=>{
 
 test('guest calendar excludes speculative and already received income from projected balances',()=>{
  const core=scripts.find(x=>x.includes('const defaults='));
- const calendar=core.slice(core.indexOf('function renderCalendar(){'),core.indexOf('function renderCalendar(){')+core.slice(core.indexOf('function renderCalendar(){')).indexOf('\n'));
+
  const cells=[];
  const grid={innerHTML:'',append(cell){cells.push(cell)}};
- const context=vm.createContext({calendarMonth:'2027-01',day:()=> '2027-01-10',effectiveBalance:()=>1000,billsBetween:()=>[],state:{paychecks:[{name:'Potential',date:'2027-01-11',status:'potential',amount:500},{name:'Received',date:'2027-01-12',status:'received',amount:200},{name:'Expected',date:'2027-01-13',status:'actual',amount:300}]},$:()=>grid,document:{createElement:()=>({dataset:{},classList:{add(){}}})},money:n=>'$'+n,num:n=>Number(n)||0,esc:s=>s,showPast:true,potentialIncomeThrough:()=>0});
- vm.runInContext(calendar+'\nrenderCalendar()',context);
+ const context=vm.createContext({calendarMonth:'2027-01',day:()=> '2027-01-10',effectiveBalance:()=>1000,billsBetween:()=>[],selectedBankBalance:()=>null,plusMonths:()=> '2027-02-10',monthKey:s=>s.slice(0,7),state:{includedNextMonthBillIds:[],bills:[],paychecks:[{name:'Potential',date:'2027-01-11',status:'potential',amount:500},{name:'Received',date:'2027-01-12',status:'received',amount:200},{name:'Expected',date:'2027-01-13',status:'actual',amount:300}]},$:()=>grid,document:{createElement:()=>({dataset:{},classList:{add(){}}})},money:n=>'$'+n,num:n=>Number(n)||0,esc:s=>s,showPast:true,potentialIncomeThrough:()=>0});
+ context.plusDays=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const calendar=core.split('\n').find(line=>line.startsWith('function renderCalendar(){'));
+ vm.runInContext(fs.readFileSync('scripts/guest-financial-accuracy.txt','utf8')+'\n'+calendar+'\nrenderCalendar()',context);
  const cell=d=>cells.find(c=>c.dataset.calendarDate==='2027-01-'+d).innerHTML;
  assert.match(cell('09'),/—/);
  assert.match(cell('11'),/\$1000<\/div>/);
@@ -186,7 +188,8 @@ test('generated paycheck handlers reconcile deposits and prevent double receipt'
  assert.ok(line);
  const handlers={},nodes={};
  const context=vm.createContext({state:{balance:1000,paychecks:[{id:'a',name:'Salary',amount:500,date:'2026-11-30',status:'actual'}]},bind:(id,event,fn)=>handlers[id]=fn,$:id=>nodes[id]??=( {value:''}),structuredClone,day:()=> '2026-11-30',log(){},money:String,toast(){},closeModal(){},render(){},confirm:()=>true,guestPersistPayChange:()=>true});
- vm.runInContext(line,context);
+ context.num=n=>Number(n)||0;
+ vm.runInContext(fs.readFileSync('scripts/guest-financial-accuracy.txt','utf8')+'\n'+line,context);
  const submit={preventDefault(){}};
  Object.assign(nodes,{'receive-paycheck-id':{value:'a'},'receive-paycheck-amount':{value:'500'},'receive-paycheck-date':{value:'2026-11-30'}});
  handlers['form-mark-received'](submit);
