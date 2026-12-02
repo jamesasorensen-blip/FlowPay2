@@ -1,0 +1,176 @@
+    const budgetMonth=()=>spendingMonth||day().slice(0,7);
+    function monthControl() {
+      const label=node('label','Spending month'), control=node('input','',inputClass);
+      control.type='month';
+      control.max=day().slice(0,7);
+      control.value=budgetMonth();
+      control.onchange=()=>{
+        if(control.value&&control.checkValidity()){spendingMonth=control.value;draw();}
+      };
+      label.append(control);
+      return label;
+    }
+    function spent(category) {
+      let tagged;
+      try {tagged=new Map(JSON.parse(localStorage.getItem('flowpay_guest_v2:insights-expense-categories-v1')||'[]'));}
+      catch {tagged=new Map();}
+      return window.flowpayGuestExpenseRows(state).filter(r=>r.kind==='expense'&&r.date.startsWith(budgetMonth())&&r.date<=day()&&
+        String(tagged.get(r.transactionId)??r.category??'').toLowerCase()===category.toLowerCase()).reduce((sum,r)=>sum+r.cents,0);
+    }
+    function budgets() {
+      body.append(monthControl(),node('p','Safe to Spend today '+dollars(budgetCash())+
+        '. Actual spending uses recorded expenses and Financial Insights categories.'));
+      for(const category of categories) {
+        const value=book.budgets[budgetMonth()]?.[category], actual=spent(category);
+        const panel=card(category,'Actual '+dollars(actual)+' · Monthly budget '+dollars(value)+' · Remaining '+dollars(value==null?null:value-actual));
+        panel.append(button('Set budget for '+category,()=>edit('Monthly '+category+' budget',[['value','Budget ($)',amount]],
+          {value:value==null?'':value/100},data=>{
+            const month=budgetMonth(), budgets={...book.budgets,[month]:{...book.budgets[month],[category]:data.value===''?null:cents(data.value)}};
+            return write({...book,budgets});
+          })));
+        body.append(panel);
+      }
+      const prefs=['Affordable package','Lowest unit price','Preferred brand','Higher quality','Larger package'];
+      body.append(node('h2','Product alternatives','font-bold'),button('Set recommendation preference',()=>edit('Recommendation preference',[
+        ['preference','Prefer',prefs,true]
+      ],{preference:book.preference},data=>write({...book,...data}))));
+      if(budgetMonth()!==day().slice(0,7)) {
+        body.append(node('p','Choose the current month for shopping recommendations.'));
+        return;
+      }
+      const all=observe();
+      for(const original of book.products.filter(p=>p.group)) {
+        const remaining=book.budgets[budgetMonth()]?.[original.category];
+        const available=remaining==null?Infinity:remaining-spent(original.category);
+        const baseline=latest(exactQuotes(original,all));
+        const size=normalized(original.size,original.unit);
+        const alternatives=book.products.filter(p=>p.group.toLowerCase()===original.group.toLowerCase()&&matchingAlternative(original,p)).flatMap(p=>{
+          const q=latest(exactQuotes(p,all).filter(q=>!stale(q)&&
+            (!baseline||q.location===baseline.location)));
+          if(!q)return [];
+          const candidate=normalized(q.size,q.unit);
+          const needed=Number((size.amount*BigInt(original.quantity)+candidate.amount-1n)/candidate.amount);
+          const total=q.price*needed;
+          if(total>available)return [];
+          const unit=unitCost(q.price,q.size,q.unit).price;
+          const brand=+(!!original.brand&&p.brand.toLowerCase()===original.brand.toLowerCase());
+          const quality=+(p.quality==='Premium');
+          const priority={'Affordable package':-total,'Lowest unit price':-unit,'Preferred brand':brand,
+            'Higher quality':quality,'Larger package':Number(candidate.amount)}[book.preference];
+          return [{p,q,total,needed,priority}];
+        }).sort((a,b)=>b.priority-a.priority||a.total-b.total).slice(0,3);
+        if(!alternatives.length)continue;
+        const panel=card('Alternatives for '+original.name,'Matches your substitute group and supplies at least the planned amount.');
+        for(const {p,q,total,needed} of alternatives)panel.append(node('p',p.name+' · '+needed+' packages · '+dollars(total)+' · '+
+          perUnit(q)+' · '+q.retailer+' · '+affordability(total)+' · Ranked by '+book.preference.toLowerCase()+' using recorded data'));
+        body.append(panel);
+      }
+    }
+    function exactQuotes(p,quotes) {
+      const size=normalized(p.size,p.unit);
+      return quotes.filter(q=>{
+        const n=normalized(q.size,q.unit);
+        return q.product===p.id&&n?.dimension===size?.dimension&&n?.amount===size?.amount;
+      });
+    }
+    function listEditor(list) {
+      const existing=list??{id:id(),items:[],coupon:0,tax:0,shipping:0,fees:0,location:''};
+      edit(list?'Edit shopping list':'New shopping list',[
+        ['name','List name','text',true],['location','Price location (blank uses unspecified locations)'],
+        ['coupon','Basket coupon ($)',amount,true],['tax','Estimated sales tax (%)',['number',0,100,'0.01'],true],
+        ['shipping','Shipping per retailer ($)',amount,true],['fees','Fees per retailer ($)',amount,true],
+        ['base','Inflation comparison start','date'],['end','Inflation comparison end','date']
+      ],{...existing,...Object.fromEntries(['coupon','tax','shipping','fees'].map(k=>[k,existing[k]/100]))},data=>{
+        if(!data.name||data.base&&data.end&&data.base>=data.end||data.end&&data.end>day())throw Error('Enter a name and valid comparison dates.');
+        basketId=existing.id;
+        return upsert('lists',{...existing,...data,...Object.fromEntries(['coupon','tax','shipping','fees'].map(k=>[k,cents(data[k])]))});
+      });
+    }
+    function listItem(list,existing) {
+      if(!book.products.length){status('Add a product first.');return;}
+      edit(existing?'Edit list item':'Add list item',[['product','Product',book.products.map(p=>[p.id,p.name+' · '+p.size+' '+p.unit]),true],
+        ['quantity','Quantity',quantity,true],['selected','Include in planner transfer',['Yes','No'],true]],
+      existing??{product:book.products[0].id,quantity:1,selected:'Yes'},data=>{
+        if(list.items.some(i=>i.product===data.product&&i.product!==existing?.product))throw Error('Product is already on this list.');
+        return upsert('lists',{...list,items:[...list.items.filter(i=>i.product!==existing?.product),{...data,quantity:Number(data.quantity)}]});
+      });
+    }
+    function transfer(list,offers) {
+      const items=list.items.filter(item=>item.selected==='Yes');
+      if(!items.length){status('Select products for transfer first.');return;}
+      edit('Transfer to Purchase Planner',[['retailer','Price scenario',[['','Lowest recorded package price'],...offers.covered.map(r=>[r.retailer,r.retailer])]],
+        ['trip','Desired purchase date','date',true]],{trip:day()},async data=>{
+        const quotes=scopeQuotes(list);
+        const chosen=items.map(item=>{
+          const rows=quotes.filter(q=>q.product===item.product&&(!data.retailer||q.retailer===data.retailer));
+          return data.retailer?latest(rows):basketPrices([item],rows,{coupon:0,tax:0,fees:0,shipping:0}).chosen[0];
+        });
+        if(!chosen.every(Boolean))throw Error('Every selected product needs a price in this scenario.');
+        const trips=new Set(chosen.map(q=>q.retailer)).size;
+        const subtotal=chosen.reduce((sum,q,i)=>sum+q.price*items[i].quantity,0);
+        const total=basketTotal(subtotal,{...list,shipping:list.shipping*trips,fees:list.fees*trips});
+        const commit=()=>{
+          if(localStorage.getItem(key)!==raw)throw Error('Shopping list changed. Reopen it first.');
+          const saved=JSON.parse(localStorage.getItem(planner)||'{"plans":[],"completed":[]}');
+          const transferId='shopping:'+list.id+':'+data.trip;
+          if(book.imports.includes(transferId)||saved.plans.some(p=>p.id.startsWith(transferId+':'))||
+            saved.completed.some(p=>p.id.startsWith('purchase:'+transferId+':')))throw Error('This list and trip date were already transferred.');
+          let allocated=0;
+          const plans=items.map((item,i)=>{
+            const p=book.products.find(p=>p.id===item.product), offer=chosen[i];
+            const line=offer.price*item.quantity;
+            const share=i===items.length-1?total-allocated:subtotal?round(BigInt(total)*BigInt(line),BigInt(subtotal)):0;
+            const cost=Math.max(0,Math.min(share,total-allocated));
+            allocated+=cost;
+            const price=Math.floor(cost/item.quantity), shipping=cost-price*item.quantity;
+            if(price>100000000)throw Error('This transfer exceeds Purchase Planner limits.');
+            return {id:transferId+':'+p.id,name:p.name,category:p.category,retailer:offer.retailer,productId:p.identifier||p.barcode||'',
+              desired:data.trip,next:data.trip,recurrence:p.recurrence,priority:'normal',price,shipping,quantity:item.quantity,taxBps:0,
+              url:p.url,selected:true,prices:[],notes:'Shopping estimate with allocated coupon, taxes and fees.'};
+          });
+          localStorage.setItem(planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}));
+          write({...book,imports:[...book.imports,transferId]});
+          status('Transferred '+plans.length+' estimated purchase plans.');
+          return true;
+        };
+        return navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',commit):commit();
+      });
+    }
+    function scopeQuotes(list) {
+      const quotes=observe().filter(q=>q.location.toLowerCase()===list.location.toLowerCase());
+      return list.items.flatMap(item=>{
+        const p=book.products.find(x=>x.id===item.product);
+        return exactQuotes(p,quotes);
+      });
+    }
+    function lists() {
+      body.append(button('New shopping list',()=>listEditor()));
+      if(!book.lists.length)return;
+      const select=node('select','',inputClass), label=node('label','Shopping list');
+      for(const list of book.lists)select.add(new Option(list.name,list.id));
+      const list=book.lists.find(l=>l.id===basketId)??book.lists[0];
+      select.value=list.id;select.onchange=()=>{basketId=select.value;draw();};
+      label.append(select);
+      body.append(label,button('Edit list',()=>listEditor(list)),button('Add list item',()=>listItem(list)),button('Delete list',()=>remove('lists',list)));
+      if(!list.items.length)return;
+      const quotes=scopeQuotes(list), offers=basketPrices(list.items,quotes,list);
+      for(const [i,item] of list.items.entries()) {
+        const p=book.products.find(row=>row.id===item.product), q=offers.chosen[i];
+        const panel=card(p.name,item.quantity+' packages · '+(q?dollars(q.price)+' each at '+q.retailer+' · '+q.kind+
+          (stale(q)?' · Stale manual price':' · Manual price'):'No matching package price'));
+        panel.append(button('Edit list item',()=>listItem(list,item)),button('Remove list item',()=>upsert('lists',
+          {...list,items:list.items.filter(row=>row!==item)})));
+        body.append(panel);
+      }
+      const comparison=card('Basket comparison','Coupon applies once. Estimated tax applies after the coupon. Shipping and fees apply per retailer.');
+      for(const offer of offers.covered)comparison.append(node('p',offer.retailer+' · '+(offer.total==null?'Missing product prices':dollars(offer.total))));
+      comparison.append(node('p','Lowest package prices across retailers · '+dollars(offers.split)+(offers.savings==null?'':' · Estimated savings '+dollars(offers.savings))),
+        node('p',affordability(offers.split)+(offers.split==null?'':' · Remaining Safe to Spend '+dollars(budgetCash()-offers.split))),
+        button('Transfer selected products',()=>transfer(list,offers)));
+      if(list.base&&list.end) {
+        const result=basketInflation(list.items,quotes,list.base,list.end);
+        comparison.append(node('p','Personal basket inflation · '+(result?.percent==null?'Comparable purchase prices are incomplete':
+          (result.percent*100).toFixed(1)+'% · '+dollars(result.previous)+' to '+dollars(result.current))));
+      }
+      body.append(comparison);
+    }

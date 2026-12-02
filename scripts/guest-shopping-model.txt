@@ -1,0 +1,76 @@
+  const units = {
+    each:['count',1],g:['mass',1000000],kg:['mass',1000000000],oz:['mass',28349523],lb:['mass',453592370],
+    mL:['volume',1000000],L:['volume',1000000000],'fl oz':['volume',29573530],gal:['volume',3785411784]
+  };
+  const cents=n=>Math.round(Number(n)*100);
+  const moneyOK=n=>Number.isSafeInteger(n)&&n>=0;
+  const round=(numerator,denominator)=>Number((2n*numerator+denominator)/(2n*denominator));
+  const kinds=['Actual purchase','Advertised','Estimated'];
+  const categories=['Groceries','Household','Fuel','Automotive','Other'];
+  const latest = rows=>[...rows].sort((a,b)=>b.date.localeCompare(a.date)||b.order-a.order)[0];
+  function safeURL(value) {
+    if (!value) return '';
+    try {
+      const url=new URL(value);
+      return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?url.href:null;
+    } catch {return null;}
+  }
+  function normalized(size,unit) {
+    if (!Object.hasOwn(units,unit)||!Number.isInteger(Math.round(Number(size)*1000))||
+        !Number.isFinite(Number(size))||Number(size)<=0||Number(size)>100000) return null;
+    const value=Math.round(Number(size)*1000);
+    if (Math.abs(value/1000-Number(size))>1e-9 || !value) return null;
+    const [dimension,factor]=units[unit];
+    return {dimension,amount:BigInt(value)*BigInt(factor)};
+  }
+  function unitCost(price,size,unit) {
+    const n=normalized(size,unit);
+    if (!n||!moneyOK(price)) return null;
+    return {dimension:n.dimension,price:round(BigInt(price)*(n.dimension==='count'?1000000000n:1000000000000n),n.amount)};
+  }
+  function packageChange(prior,current) {
+    const a=normalized(prior.size,prior.unit),b=normalized(current.size,current.unit);
+    return !!(a&&b&&a.dimension===b.dimension&&b.amount<a.amount);
+  }
+  function basketTotal(subtotal,{coupon=0,tax=0,shipping=0,fees=0}) {
+    if (subtotal==null) return null;
+    const discounted=Math.max(0,subtotal-coupon);
+    return discounted+round(BigInt(discounted)*BigInt(tax),10000n)+shipping+fees;
+  }
+  function basketPrices(items,quotes,options) {
+    const retailers=[...new Set(quotes.map(row=>row.retailer))];
+    const covered=retailers.map(retailer=>{
+      const rows=items.map(item=>latest(quotes.filter(q=>q.product===item.product&&q.retailer===retailer)));
+      return {retailer,total:rows.every(Boolean)?basketTotal(rows.reduce((sum,q,i)=>sum+q.price*items[i].quantity,0),options):null};
+    });
+    const chosen=items.map(item=>retailers.map(retailer=>latest(quotes.filter(q=>q.product===item.product&&q.retailer===retailer)))
+      .filter(Boolean).sort((a,b)=>a.price-b.price)[0]);
+    const trips=new Set(chosen.filter(Boolean).map(q=>q.retailer)).size;
+    const bestSingle=covered.filter(r=>r.total!==null).sort((a,b)=>a.total-b.total)[0];
+    const split=chosen.every(Boolean)?basketTotal(chosen.reduce((sum,q,i)=>sum+q.price*items[i].quantity,0),
+      {...options,shipping:options.shipping*trips,fees:options.fees*trips}):null;
+    return {covered,chosen,split,savings:bestSingle&&split!==null?bestSingle.total-split:null};
+  }
+  function basketInflation(items,quotes,base,end) {
+    const prices=date=>items.map(item=>latest(quotes.filter(q=>q.product===item.product&&q.date<=date&&q.kind===kinds[0])));
+    const before=prices(base), after=prices(end);
+    const consistent=(a,b)=>a&&b&&normalized(a.size,a.unit)?.dimension===normalized(b.size,b.unit)?.dimension&&
+      normalized(a.size,a.unit)?.amount===normalized(b.size,b.unit)?.amount&&a.retailer===b.retailer&&a.location===b.location;
+    if (!before.every((a,i)=>consistent(a,after[i]))) return null;
+    const cost=rows=>rows.reduce((sum,row,i)=>sum+row.price*items[i].quantity,0);
+    const previous=cost(before),current=cost(after);
+    return {previous,current,percent:previous?(current-previous)/previous:null};
+  }
+  function fuelTotals(price,gallons,mpg,miles,reference) {
+    const total=round(BigInt(price)*BigInt(Math.round(gallons*100)),100n);
+    const travel=mpg>0?Math.round(miles/mpg*reference):miles===0?0:null;
+    return {total,travel,net:travel===null?null:total+travel};
+  }
+  // Providers supply observations only; the guest build uses browser-saved manual data.
+  function priceProvider(observations) {
+    return {list:()=>observations.filter(row=>moneyOK(row.price)&&kinds.includes(row.kind))};
+  }
+  function matchingAlternative(original,candidate) {
+    const a=normalized(original.size,original.unit),b=normalized(candidate.size,candidate.unit);
+    return original.id!==candidate.id&&original.category===candidate.category&&a&&b&&a.dimension===b.dimension;
+  }
