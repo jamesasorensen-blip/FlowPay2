@@ -296,3 +296,12 @@ test('freelance totals isolate tax years, preserve cents and allow business loss
  assert.equal(vm.runInContext('JSON.stringify(records)===before',ctx),true);
  assert.equal(vm.runInContext('guestFreelanceTotals([],"2026").profit',ctx),0);
 });
+
+test('business expense totals allocate business use in cents and isolate years',()=>{
+ const code=scripts.find(x=>x.includes('function guestExpenseTotals('));assert.ok(code);
+ const start=code.indexOf('function guestExpenseTotals('),end=code.indexOf('function resetExpense(',start);
+ const ctx=vm.createContext({});vm.runInContext(code.slice(start,end),ctx);
+ const result=vm.runInContext('guestExpenseTotals([{date:"2026-01-01",amount:120,businessPercent:65},{date:"2026-02-01",amount:10.01,businessPercent:50},{date:"2026-03-01",amount:50,businessPercent:0},{date:"2025-12-31",amount:100,businessPercent:100}],"2026")',ctx);
+ assert.equal(result.paid,18001);assert.equal(result.business,8301);
+ assert.equal(vm.runInContext('guestExpenseTotals([],"2026").business',ctx),0);
+});
