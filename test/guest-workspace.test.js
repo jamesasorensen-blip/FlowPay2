@@ -258,3 +258,15 @@ test('2026 regular tax estimator matches federal bracket boundaries and NC rate'
  assert.equal(estimate('invalid',100,0,0,0,0,0,0,0),null);
  assert.equal(estimate('single',-100,0,0,0,0,0,0,0),null);
 });
+
+test('historical tax records contribute to tax totals without modifying budget paychecks',()=>{
+ const code=scripts.find(x=>x.includes('function guestTaxRecords('));assert.ok(code);
+ const ctx=vm.createContext({document:{addEventListener(){}}});vm.runInContext(code,ctx);
+ vm.runInContext(`const budget={balance:1200,paychecks:[{id:'a',status:'received',date:'2026-01-01',amount:500}],taxHistory:[{id:'b',taxOnly:true,status:'received',date:'2026-02-01',amount:800,taxBreakdown:{gross:100000,federal:10000,stateTax:3000,socialSecurity:4000,medicare:1000,other:2000}}]};const snapshot=JSON.stringify(budget);const totals=guestTaxTotals(guestTaxRecords(budget),'2026','','2026-12-01');`,ctx);
+ assert.equal(vm.runInContext('totals.net',ctx),130000);
+ assert.equal(vm.runInContext('totals.complete',ctx),1);
+ assert.equal(vm.runInContext('totals.federal',ctx),10000);
+ assert.equal(vm.runInContext('JSON.stringify(budget)===snapshot',ctx),true);
+ assert.equal(vm.runInContext('budget.paychecks.length',ctx),1);
+ assert.equal(vm.runInContext('guestTaxRecords({}).length',ctx),0);
+});
