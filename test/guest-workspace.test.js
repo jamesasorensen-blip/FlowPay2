@@ -363,3 +363,48 @@ test('Schedule SE rejects invalid amounts or filing statuses',()=>{
   assert.equal(calculateScheduleSE(...values),null);
  }
 });
+
+function planningFunctions(){
+ const code=scripts.find(script=>script.includes('function guestAnnualize2026('));
+ assert.ok(code);
+ const se=code.slice(code.indexOf('function guestSE2026('),code.indexOf('const seButton='));
+ const calculators=code.slice(code.indexOf('function guestAnnualize2026('),code.indexOf('const planningButton='));
+ const regular=scripts.find(script=>script.includes('function guestEstimate2026('));
+ const ctx=vm.createContext({document:{addEventListener(){}}});
+ vm.runInContext(regular,ctx);
+ return vm.runInContext(se+calculators+';({guestAnnualize2026,guestFederal2026,guestPlanningEstimate2026,guestPaymentLedger2026})',ctx);
+}
+
+test('guest projections annualize partial 2026 earnings and stop extrapolating after year end',()=>{
+ const {guestAnnualize2026}=planningFunctions();
+ assert.equal(guestAnnualize2026(1810,'2026-06-30'),3650);
+ assert.equal(guestAnnualize2026(-1810,'2026-06-30'),-3650);
+ assert.equal(guestAnnualize2026(1234.56,'2027-01-01'),1234.56);
+ assert.equal(guestAnnualize2026(0,'2025-12-31'),null);
+});
+
+test('federal brackets are progressive and state estimates reconcile independently',()=>{
+ const {guestFederal2026,guestPlanningEstimate2026}=planningFunctions();
+ for(const [status,income,tax] of [['single',50400,5800],['joint',100800,11600],['head',67450,7740],['separate',384350,103291.75],['survivor',100800,11600]]){
+  assert.equal(guestFederal2026(status,income),tax);
+ }
+ const values={status:'single',income:66500,profit:0,ss:66500,med:66500,deduction:16100,federalWithheld:5000,stateWithheld:900,stateTax:1500};
+ const estimate=guestPlanningEstimate2026(values,50000,10000);
+ assert.equal(estimate.taxable,50400);
+ assert.equal(estimate.federalBalance,-300);
+ assert.equal(estimate.stateBalance,-500);
+ assert.equal(estimate.combined,-800);
+ assert.equal(estimate.federalReserve+estimate.stateReserve,800);
+ const high=guestPlanningEstimate2026({...values,income:250000,med:250000},0,0);
+ assert.equal(high.federalTax-guestFederal2026('single',high.taxable),450);
+});
+
+test('quarterly payments preserve cents and malformed saved values require recovery',()=>{
+ const {guestPaymentLedger2026}=planningFunctions();
+ assert.equal(guestPaymentLedger2026(null).length,4);
+ const raw=JSON.stringify([{federal:12345,state:25},...Array.from({length:3},()=>({federal:0,state:0}))]);
+ assert.equal(guestPaymentLedger2026(raw)[0].federal,12345);
+ assert.equal(guestPaymentLedger2026(raw.replace('12345','-1')),null);
+ assert.equal(guestPaymentLedger2026('{}'),null);
+ assert.equal(guestPaymentLedger2026('invalid'),null);
+});

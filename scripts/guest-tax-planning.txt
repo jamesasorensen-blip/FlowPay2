@@ -1,0 +1,256 @@
+function guestAnnualize2026(amount, today) {
+ const yearStart=Date.UTC(2026,0,1), nextYear=Date.UTC(2027,0,1);
+ const date=Date.parse(today+'T00:00:00Z');
+ if(!Number.isFinite(date)||date<yearStart)return null;
+ const days=Math.min((nextYear-yearStart)/86400000,(date-yearStart)/86400000+1);
+ return Math.round(amount*(nextYear-yearStart)/86400000/days*100)/100;
+}
+
+function guestFederal2026(status, taxable) {
+ const federalStatus=status==='survivor'?'joint':status;
+ if(!['single','joint','separate','head'].includes(federalStatus)||!Number.isFinite(taxable))return null;
+ return guestEstimate2026(federalStatus,Math.max(0,taxable),0,0,0,0,0,0,0)?.federal??null;
+}
+
+function guestPlanningEstimate2026(values, federalPaid, statePaid) {
+ const {status,income,profit,ss,med,deduction,federalWithheld,stateWithheld,stateTax}=values;
+ const se=guestSE2026(profit,ss,med,status);
+ if(!se)return null;
+ const taxable=Math.max(0,income+profit-se.deduction-deduction);
+ const incomeTax=guestFederal2026(status,taxable);
+ if(incomeTax===null)return null;
+ const medicareThreshold=status==='joint'?250000:status==='separate'?125000:200000;
+ const additionalWageTax=Math.max(0,med-medicareThreshold)*.009;
+ const cents=amount=>Math.round(amount*100);
+ const federalTax=(cents(incomeTax)+cents(additionalWageTax)+cents(se.total))/100;
+ const federalBalance=(cents(federalWithheld)+federalPaid-cents(federalTax))/100;
+ const stateBalance=(cents(stateWithheld)+statePaid-cents(stateTax))/100;
+ return {
+  taxable,federalTax,federalBalance,stateBalance,
+  combined:(cents(federalBalance)+cents(stateBalance))/100,
+  federalReserve:Math.max(0,-federalBalance),stateReserve:Math.max(0,-stateBalance),
+  seEarnings:Math.max(0,profit*.9235),medicareThreshold
+ };
+}
+
+function guestPaymentLedger2026(raw) {
+ if(raw===null)return Array.from({length:4},()=>({federal:0,state:0}));
+ try{
+  const saved=JSON.parse(raw);
+  if(!Array.isArray(saved)||saved.length!==4||
+    !saved.every(row=>row && ['federal','state'].every(k=>Number.isSafeInteger(row[k])&&row[k]>=0&&row[k]<=1000000000)))return null;
+  return saved;
+ }catch{return null;}
+}
+
+const planningButton=document.createElement('button');
+planningButton.type='button';
+planningButton.className='fp-ui-btn';
+planningButton.textContent='2026 tax planning';
+seButton.after(planningButton);
+const planning=document.createElement('dialog');
+planning.className=dialog.className;
+planning.style.cssText=dialog.style.cssText;
+planning.innerHTML='<h2 class="font-bold text-lg">2026 tax planning</h2>'+
+ '<h3 class="font-semibold">Annual income projection</h3><p data-projection></p>'+
+ '<h3 class="font-semibold">Federal and state refund estimate</h3>'+
+ '<p class="text-sm">Use expected full-year amounts. Estimate North Carolina liability or enter it from your state worksheet. Federal amounts cover ordinary income and self-employment tax for one self-employed taxpayer. Include any Additional Medicare withholding in federal withholding. Credits and other special taxes are excluded.</p>'+
+ '<div data-fields class="grid grid-cols-2 gap-2"></div>'+
+ '<button type="button" data-standard class="fp-ui-btn">Use basic federal standard deduction</button>'+
+ '<button type="button" data-nc class="fp-ui-btn">Estimate North Carolina liability</button>'+
+ '<button type="button" data-estimate class="fp-ui-btn fp-primary">Calculate estimate</button>'+
+ '<p data-estimate-result role="status"></p><div data-thresholds></div>'+
+ '<h3 class="font-semibold">2026 estimated payments</h3><p class="text-sm">Enter amounts already paid. Dates shown are standard federal deadlines. Check your state’s deadlines separately.</p>'+
+ '<div data-payments></div><button type="button" data-save class="fp-ui-btn">Save payment totals</button>'+
+ '<p data-save-status role="status"></p>'+
+ '<button type="button" data-export class="fp-ui-btn">Export annual tax report (CSV)</button>'+
+ '<button type="button" data-close class="fp-ui-btn">Close</button>';
+document.body.append(planning);
+const plan=id=>planning.querySelector('[data-'+id+']');
+const planFields=[
+ ['income','Adjusted ordinary income before business profit ($)'],['profit','Net business profit or loss ($)'],
+ ['ss','Your Social Security wages for this business owner ($)'],['med','Medicare wages for the return ($)'],
+ ['deduction','Income deductions beyond half of SE tax ($)'],['federalWithheld','Federal withholding ($)'],
+ ['stateWithheld','State withholding ($)'],['stateTax','Estimated state tax liability ($)']
+];
+const planInput={};
+const statusLabel=document.createElement('label');
+statusLabel.textContent='Filing status';
+const planStatus=document.createElement('select');
+for(const [value,label] of [['','Select'],['single','Single'],['joint','Married filing jointly'],['separate','Married filing separately'],['head','Head of household'],['survivor','Qualifying surviving spouse']]){
+ planStatus.add(new Option(label,value));
+}
+statusLabel.append(planStatus);
+plan('fields').append(statusLabel);
+for(const [key,label] of planFields){
+ const wrapper=document.createElement('label');
+ wrapper.textContent=label;
+ const input=document.createElement('input');
+ input.type='number';
+ input.className='block w-full rounded bg-slate-100 dark:bg-slate-700 p-2';
+ input.min=key==='profit'?'-10000000':'0';
+ input.max='10000000';
+ input.step='.01';
+ input.required=true;
+ wrapper.append(input);
+ plan('fields').append(wrapper);
+ planInput[key]=input;
+}
+const paymentInputs=[];
+for(const [i,due] of ['Apr 15, 2026','Jun 15, 2026','Sep 15, 2026','Jan 15, 2027'].entries()){
+ const row=document.createElement('fieldset');
+ const legend=document.createElement('legend');
+ legend.textContent='Quarter '+(i+1)+' · '+due;
+ row.append(legend);
+ const inputs={};
+ for(const jurisdiction of ['federal','state']){
+  const label=document.createElement('label');
+  label.textContent=jurisdiction==='federal'?'Federal paid ($) ':'State paid ($) ';
+  const amount=document.createElement('input');
+  amount.type='number';
+  amount.className='rounded bg-slate-100 dark:bg-slate-700 p-2 w-28';
+  amount.min='0';amount.max='10000000';amount.step='.01';amount.required=true;
+  label.append(amount);row.append(label);inputs[jurisdiction]=amount;
+ }
+ paymentInputs.push(inputs);
+ plan('payments').append(row);
+}
+const paymentKey='tax-estimated-payments-2026';
+let paymentRaw,paymentLedger,estimate=null,report=null;
+function recorded2026() {
+ const today=day();
+ const payroll=guestTaxTotals(guestTaxRecords(state),'2026','',today);
+ const freelance=guestFreelanceTotals((state.taxFreelance||[]).filter(x=>x.date<=today),'2026');
+ const business=guestExpenseTotals((state.taxBusinessExpenses||[]).filter(x=>x.date<=today),'2026').business;
+ return {today,payroll,freelance,business,profit:freelance.profit-business};
+}
+function refreshPlanning() {
+ const r=recorded2026();
+ const net=guestAnnualize2026(r.payroll.net/100,r.today);
+ const gross=guestAnnualize2026(r.freelance.gross/100,r.today);
+ const profit=guestAnnualize2026(r.profit/100,r.today);
+ const completeGross=r.payroll.count>0&&r.payroll.count===r.payroll.complete
+  ?guestAnnualize2026(r.payroll.gross/100,r.today):null;
+ plan('projection').textContent=net===null?'2026 projections will appear when the tax year starts.':
+  'Based on recorded 2026 earnings through '+r.today+
+  '. Projected paycheck take-home: '+money(net)+
+  '. Projected paycheck gross: '+(completeGross===null?'Needs complete paycheck tax details':money(completeGross))+
+  '. Projected freelance gross: '+money(gross)+'. Projected freelance net: '+money(profit)+'.';
+ report={...r,net,gross,profitProjection:profit,completeGross};
+}
+function clearPlanningEstimate(){
+ estimate=null;
+ plan('estimate-result').textContent='';
+ plan('thresholds').replaceChildren();
+}
+function paymentTotal(jurisdiction){
+ return paymentLedger?.reduce((total,row)=>total+row[jurisdiction],0)??0;
+}
+planningButton.onclick=()=>{
+ refreshPlanning();
+ clearPlanningEstimate();
+ planStatus.value='';
+ for(const input of Object.values(planInput))input.value='';
+ planInput.profit.value=String(report.profitProjection??report.profit/100);
+ plan('save-status').textContent='';
+ try{
+  paymentRaw=localStorage.getItem('flowpay_guest_v2:'+paymentKey);
+  paymentLedger=guestPaymentLedger2026(paymentRaw);
+ }catch{paymentLedger=null;}
+ plan('save').disabled=!paymentLedger;
+ if(!paymentLedger)plan('save-status').textContent='Saved payment records could not be read. They were left untouched.';
+ paymentInputs.forEach((inputs,i)=>{
+  for(const k of Object.keys(inputs))inputs[k].value=paymentLedger?String(paymentLedger[i][k]/100):'';
+ });
+ planning.showModal();
+};
+plan('close').onclick=()=>planning.close();
+planning.oninput=clearPlanningEstimate;
+plan('standard').onclick=()=>{
+ const standard={single:16100,joint:32200,separate:16100,head:24150,survivor:32200};
+ clearPlanningEstimate();
+ if(!Object.hasOwn(standard,planStatus.value)){
+  plan('estimate-result').textContent='Select a filing status first.';return;
+ }
+ planInput.deduction.value=String(standard[planStatus.value]);
+ plan('estimate-result').textContent='Basic deduction entered. Adjust it if your return uses a different amount.';
+};
+plan('nc').onclick=()=>{
+ clearPlanningEstimate();
+ if(!planStatus.value||['income','profit','ss','med'].some(k=>!planInput[k].validity.valid)){
+  plan('estimate-result').textContent='Enter filing status, income, profit, and wages first.';return;
+ }
+ const read=k=>Number(planInput[k].value);
+ const status=planStatus.value==='survivor'?'joint':planStatus.value;
+ const se=guestSE2026(read('profit'),read('ss'),read('med'),planStatus.value);
+ const standard={single:12750,joint:25500,separate:12750,head:19125};
+ const result=se&&guestEstimate2026(status,Math.max(0,read('income')+read('profit')-se.deduction),0,standard[status],0,0,0,0,0);
+ if(!result){plan('estimate-result').textContent='Check the entered amounts.';return;}
+ planInput.stateTax.value=String(result.nc);
+ plan('estimate-result').textContent='North Carolina estimate entered using its basic standard deduction. Adjust for state-specific deductions, additions, and credits.';
+};
+plan('save').onclick=()=>{
+ if(!paymentLedger||paymentInputs.some(row=>Object.values(row).some(input=>!input.validity.valid))){
+  plan('save-status').textContent='Enter valid amounts for all payment totals.';return;
+ }
+ const payments=paymentInputs.map(row=>Object.fromEntries(Object.entries(row).map(([k,input])=>[k,Math.round(Number(input.value)*100)])));
+ try{
+  if(localStorage.getItem('flowpay_guest_v2:'+paymentKey)!==paymentRaw)throw Error('Payment records changed');
+  const serialized=JSON.stringify(payments);
+  guestStorage.setItem(paymentKey,serialized);
+  paymentRaw=serialized;
+  paymentLedger=payments;
+  clearPlanningEstimate();
+  plan('save-status').textContent='Estimated payment totals saved in this browser.';
+ }catch{plan('save-status').textContent='Payment totals could not be saved. Reopen this window before retrying.';}
+};
+const balanceText=amount=>amount>=0?money(amount)+' refund':money(-amount)+' due';
+function planProgress(label,value,threshold){
+ const wrapper=document.createElement('label');
+ wrapper.className='block';
+ wrapper.textContent=label+': '+money(value)+' of '+money(threshold)+' ';
+ const bar=document.createElement('progress');
+ bar.max=threshold;bar.value=Math.min(threshold,value);
+ bar.className='block w-full';
+ wrapper.append(bar);
+ plan('thresholds').append(wrapper);
+}
+plan('estimate').onclick=()=>{
+ clearPlanningEstimate();
+ if(!paymentLedger||!planStatus.value||Object.values(planInput).some(input=>!input.validity.valid)){
+  plan('estimate-result').textContent='Choose a filing status, enter all amounts, and make sure your saved payments can be read.';return;
+ }
+ const values=Object.fromEntries(Object.entries(planInput).map(([k,input])=>[k,Number(input.value)]));
+ const result=guestPlanningEstimate2026({...values,status:planStatus.value},paymentTotal('federal'),paymentTotal('state'));
+ if(!result){plan('estimate-result').textContent='Check the entered amounts.';return;}
+ estimate=result;
+ const reserveTotal=result.federalReserve+result.stateReserve;
+ plan('estimate-result').textContent='Federal estimate: '+balanceText(result.federalBalance)+
+  '. State estimate: '+balanceText(result.stateBalance)+'. Combined: '+balanceText(result.combined)+
+  '. Suggested reserve for unpaid tax: '+money(reserveTotal)+
+  ' (federal '+money(result.federalReserve)+', state '+money(result.stateReserve)+'). Uses saved payments. This is a budget estimate.';
+ planProgress('Schedule SE earnings threshold',result.seEarnings,400);
+ planProgress('Social Security wage base',values.ss+(result.seEarnings>=400?result.seEarnings:0),184500);
+ planProgress('Additional Medicare threshold',values.med+(result.seEarnings>=400?result.seEarnings:0),result.medicareThreshold);
+};
+plan('export').onclick=()=>{
+ refreshPlanning();
+ const rows=[['Measure','Amount USD'],['Recorded paycheck take-home',report.payroll.net/100],
+  ['Documented paycheck gross',report.payroll.complete?report.payroll.gross/100:''],
+  ['Documented federal withholding',report.payroll.complete?report.payroll.federal/100:''],
+  ['Documented state withholding',report.payroll.complete?report.payroll.stateTax/100:''],
+  ['Projected paycheck take-home',report.net??''],['Projected paycheck gross',report.completeGross??''],
+  ['Recorded freelance gross',report.freelance.gross/100],['Recorded freelance expenses',report.freelance.expenses/100],
+  ['Recorded separate business-use expenses',report.business/100],['Recorded provisional freelance profit',report.profit/100],
+  ['Projected freelance gross',report.gross??''],['Projected freelance profit',report.profitProjection??'']];
+ for(const [i,row] of (paymentLedger??[]).entries()){
+  rows.push(['Quarter '+(i+1)+' federal estimated payments',row.federal/100],['Quarter '+(i+1)+' state estimated payments',row.state/100]);
+ }
+ if(estimate)rows.push(['Estimated federal tax',estimate.federalTax],['Estimated federal refund or amount due',estimate.federalBalance],
+  ['Estimated state refund or amount due',estimate.stateBalance],['Estimated combined refund or amount due',estimate.combined],
+  ['Suggested tax reserve',estimate.federalReserve+estimate.stateReserve]);
+ const url=URL.createObjectURL(new Blob([rows.map(row=>row.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ const anchor=document.createElement('a');
+ anchor.href=url;anchor.download='flowpay-tax-summary-2026.csv';
+ anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
