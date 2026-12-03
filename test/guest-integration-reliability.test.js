@@ -109,3 +109,9 @@ test('quota failure in the optional legacy autosave copy leaves an ordinary vali
  assert.equal(run(context,'state.savingsGoal=123; change()'),true);
  assert.equal(JSON.parse(map.get('flowpay_guest_v2:budget')).savingsGoal,123);
 });
+
+test('debt accounts archive their history instead of deleting the account',()=>{
+ assert.match(html,/Archive account/);
+ assert.match(html,/archived:true/);
+ assert.doesNotMatch(html,/Delete account',\(\)=>remove\('accounts'/);
+});

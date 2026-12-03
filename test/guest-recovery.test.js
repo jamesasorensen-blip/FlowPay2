@@ -199,3 +199,14 @@ test('shopping transfer cannot persist only one of its two module records',()=>{
  assert.equal(storage.getItem(prefix+planner),before[planner]);
  assert.equal(storage.getItem(prefix+shopping),before[shopping]);
 });
+
+test('card refund journal restores budget, card and receipt bytes if the receipt write fails',()=>{
+ const names=['budget','credit-debt-v1','returns-v1'];
+ const before=Object.fromEntries(names.map(name=>[name,'old '+name]));
+ const target=Object.fromEntries(names.map(name=>[name,'new '+name]));
+ const storage=memory(Object.fromEntries(names.map(name=>[prefix+name,before[name]])));
+ const write=storage.setItem;
+ storage.setItem=(key,value)=>{if(key===prefix+'returns-v1'&&value===target['returns-v1'])throw Error('quota');write(key,value);};
+ assert.throws(()=>recovery.commitChanges(storage,before,target),/Original workspace/);
+ for(const name of names)assert.equal(storage.getItem(prefix+name),before[name]);
+});

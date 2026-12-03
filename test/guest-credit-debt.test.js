@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -6,9 +6,9 @@ const path=require('node:path');
 const vm=require('node:vm');
 const test=require('node:test');
 const source=name=>fs.readFileSync(path.join(__dirname,'..','scripts',name),'utf8');
-const {simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction}=
+const {simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction,markCardReceipt}=
   vm.runInNewContext('(()=>{'+source('guest-debt-model.txt')+
-    '; return {simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction};})()', {structuredClone});
+    '; return {simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction,markCardReceipt};})()', {structuredClone});
 const insightsRuntime=source('guest-financial-insights.txt').split("  document.addEventListener('DOMContentLoaded'")[0];
 const {insightsRows}=vm.runInNewContext(insightsRuntime+'return {insightsRows};})()');
 const loan={type:'Auto loan',apr:0,balance:12000,payment:3000,frequency:'Monthly'};
@@ -81,4 +81,25 @@ test('card refunds in excess of the balance become a non-cash card credit',()=>{
   assert.deepEqual({...worth({accounts:[credit],assets:[]},10000)},
     {assets:11200,liabilities:0,net:11200});
   assert.equal(simulate([credit],'2026-05-01',0,'avalanche').rows.length,0);
+});
+
+test('partial allocation posts only once and tolerates cumulative installments without a paid flag',()=>{
+ const budget={balance:100,manualTransactions:[],paidOccurrences:[]};
+ const first={id:'payment-1',source:'debt-payment',billKey:'bill|2026-12-01',billAllocation:2500};
+ const final={...first,id:'payment-2',billAllocation:1500};
+ const partial=postDebtTransaction(budget,first,-2500,first.billKey);
+ const combined=postDebtTransaction(partial,final,-2000,final.billKey);
+ assert.equal(combined.balance,55);
+ assert.equal(combined.paidOccurrences.length,0);
+ assert.equal(postDebtTransaction(combined,final,-2000,final.billKey),null);
+});
+
+test('card refunds mark only the applied receipt and preserve the return workflow for partial refunds',()=>{
+ const book={purchases:[{id:'purchase',returns:[{status:'Refund processing',receipts:[{id:'one'},{id:'two'}]}]}]};
+ const marked=markCardReceipt(book,'purchase','one','card');
+ assert.equal(marked.purchases[0].returns[0].status,'Refund processing');
+ assert.equal(marked.purchases[0].returns[0].receipts[0].cardAccount,'card');
+ assert.equal(marked.purchases[0].returns[0].receipts[0].recorded,true);
+ assert.equal(marked.purchases[0].returns[0].receipts[1].recorded,undefined);
+ assert.equal(book.purchases[0].returns[0].receipts[0].recorded,undefined);
 });

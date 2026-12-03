@@ -60,6 +60,10 @@
     const liabilities=book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),Math.max(0,-cash));
     return {assets,liabilities,net:assets-liabilities};
   }
+  function markCardReceipt(book,purchaseId,receiptId,accountId) {
+    return {...book,purchases:book.purchases.map(p=>p.id!==purchaseId?p:{...p,returns:p.returns.map(r=>
+      ({...r,receipts:r.receipts.map(receipt=>receipt.id!==receiptId?receipt:{...receipt,recorded:true,cardAccount:accountId})}))})};
+  }
   function postDebtTransaction(budget,tx,delta,billKey) {
     if (budget.manualTransactions?.some(row=>row.id===tx.id)) return null;
     if (billKey&&(budget.paidOccurrences||[]).some(row=>(typeof row==='string'?row:row.key)===billKey)) throw Error('This bill occurrence is already paid.');
@@ -69,6 +73,6 @@
     next.balance=balance/100;
     next.manualTransactions??=[];
     next.manualTransactions.push(tx);
-    if (billKey) (next.paidOccurrences??=[]).push(billKey);
+    if (billKey&&tx.billAllocation==null) (next.paidOccurrences??=[]).push(billKey);
     return next;
   }

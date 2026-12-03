@@ -108,10 +108,10 @@
       };
       return guestRecovery.locked(()=>navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',run):run());
     }
-    function saveLinkedBudget(next,account) {
+    function saveLinkedBudget(next,account,related) {
       const nextBook={...book,accounts:[...book.accounts.filter(row=>row.id!==account.id),account]};
       const newRaw=JSON.stringify(nextBook);
-      guestCommitLinkedBudget(next,'credit-debt-v1',raw,newRaw);
+      guestCommitLinkedBudget(next,'credit-debt-v1',raw,newRaw,related);
       raw=newRaw;
       book=nextBook;
       render();
@@ -119,12 +119,12 @@
       draw();
       return true;
     }
-    function apply(a,tx,delta,nextBudget) {
+    function apply(a,tx,delta,nextBudget,related) {
       const current=book.accounts.find(row=>row.id===a.id);
       if (current.events.some(row=>row.id===tx.id)) return true;
       const balance=current.balance+delta;
       return saveLinkedBudget(nextBudget,{...current,balance,events:[...current.events,tx],
-        history:[...current.history.filter(row=>row.date!==day()),{date:day(),balance}]});
+        history:[...current.history.filter(row=>row.date!==day()),{date:day(),balance}]},related);
     }
     /* debt-accounts */
     /* debt-activity */
