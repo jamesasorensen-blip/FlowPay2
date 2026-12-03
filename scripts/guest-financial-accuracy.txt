@@ -96,3 +96,15 @@ function guestMatchingDeposit(budget,name,amount,date,paycheckId){
   ![tx.source,tx.category].some(value=>String(value??'').trim().toLowerCase()==='transfer')&&tx.source!=='returns-refund'&&
   (tx.paycheckId==null||String(tx.paycheckId)===String(paycheckId))&&guestSameIncome(tx,name,amount,date));
 }
+
+function guestExpectedCashSummary(today,end){
+ const forecast=projected(today,end,guestIncomeProjection);
+ const payday=forecast.series.findLast(row=>row.in>0);
+ const amount=payday?safeBreakdown(payday.date,payday.balance,true).safe:safeBreakdown(today).safe;
+ return {amount:guestCents(amount)/100||0,expected:forecast.ins,
+  potential:potentialIncomeThrough(end),date:payday?.date??null};
+}
+function guestExpectedCashClass(amount){
+ return amount>0?'text-emerald-600 dark:text-emerald-400':
+  amount<0?'text-red-600 dark:text-red-400':'text-slate-500 dark:text-slate-300';
+}

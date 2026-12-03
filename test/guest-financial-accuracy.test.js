@@ -103,3 +103,21 @@ test('identical independently recorded income remains distinct until explicitly 
  JSON.stringify([first,window.flowpayGuestExpenseRows(data).length]);`));
  assert.deepEqual(rows,[2,1]);
 });
+
+test('expected Safe to Spend uses projected obligations at payday and formats all three cent signs',()=>{
+ const c=guest();
+ run(c,`
+ state.balance=10;state.essentialSpending=0;state.pendingTransactions=0;state.emergencyBuffer=0;
+ state.bills=[{id:'b',frequency:'monthly',dueDate:'2028-03-15',amount:90}];
+ state.paychecks=[{status:'actual',date:'2028-03-02',amount:50},{status:'potential',date:'2028-03-03',amount:999}];
+ `);
+ assert.equal(run(c,"safeBreakdown().safe"),10);
+ const summary=JSON.parse(run(c,"JSON.stringify(guestExpectedCashSummary(day(),'2028-03-31'))"));
+ assert.deepEqual(summary,{amount:-30,expected:50,potential:999,date:'2028-03-02'});
+ assert.match(run(c,"guestExpectedCashClass(-30)"),/red/);
+ assert.equal(run(c,"state.bills[0].amount=60;guestExpectedCashSummary(day(),'2028-03-31').amount"),0);
+ assert.match(run(c,"guestExpectedCashClass(0)"),/slate/);
+ assert.equal(run(c,"state.bills[0].amount=59.99;guestExpectedCashSummary(day(),'2028-03-31').amount"),.01);
+ assert.match(run(c,"guestExpectedCashClass(.01)"),/emerald/);
+ assert.equal(run(c,"state.paychecks=[];state.bills=[];state.balance=-.001;Object.is(guestExpectedCashSummary(day(),'2028-03-31').amount,-0)"),false);
+});
