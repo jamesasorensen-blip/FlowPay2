@@ -11,9 +11,9 @@ const file = name => path.join(__dirname, '..', name);
 const runtime = fs.readFileSync(file('scripts/guest-purchase-planner.txt'), 'utf8');
 const boundary = runtime.indexOf("  document.addEventListener('DOMContentLoaded'");
 assert.ok(boundary > 0);
-const {purchaseTotal, purchaseURL, nextPurchaseDate, purchaseAffordability, purchaseExpenseExists, purchaseRead} =
+const {purchaseTotal, purchaseURL, nextPurchaseDate, purchaseAffordability, purchaseExpenseExists, purchaseRead, checkoutRecord, recurringPlanCosts, planShortfall} =
   vm.runInNewContext(runtime.slice(0,boundary) +
-    'return {purchaseTotal,purchaseURL,nextPurchaseDate,purchaseAffordability,purchaseExpenseExists,purchaseRead}; })()', {URL});
+    'return {purchaseTotal,purchaseURL,nextPurchaseDate,purchaseAffordability,purchaseExpenseExists,purchaseRead,checkoutRecord,recurringPlanCosts,planShortfall}; })()', {URL});
 
 test('purchase costs use integer cents, quantity, subtotal tax and one delivery fee',()=>{
   assert.equal(purchaseTotal({price:15000,quantity:2,taxBps:600,shipping:1200}),33000);
@@ -68,4 +68,28 @@ test('guest calendar and Safe to Spend reuse the same bills without reserving se
   assert.equal(vm.runInContext('safeBreakdown().safe',context),200);
   assert.equal(vm.runInContext('safeBreakdown("2026-05-13",projected(day(),"2026-05-13",p=>p.status==="potential").series.at(-1).balance,true).safe',context),500);
   assert.equal(vm.runInContext('safeBreakdown("2026-05-15",projected(day(),"2026-05-15",p=>p.status==="actual").series.at(-1).balance,true).safe',context),700);
+});
+
+test('actual checkout validates past dates and preserves the estimate and category',()=>{
+  const estimate={id:'purchase:x:2026-06-10',date:'2026-06-10',cost:1500,category:'Groceries'};
+  const receipt=checkoutRecord(estimate,'2026-06-09',1425,'2026-06-10');
+  assert.equal(receipt.id,estimate.id);
+  assert.equal(receipt.estimatedCost,1500);
+  assert.equal(receipt.cost,1425);
+  assert.equal(receipt.category,'Groceries');
+  assert.equal(receipt.actualConfirmed,true);
+  assert.equal(estimate.cost,1500);
+  assert.throws(()=>checkoutRecord(estimate,'2026-06-11',1425,'2026-06-10'),/valid/);
+});
+
+test('cumulative recurring estimates include the leap-month occurrence and peak timing shortfall',()=>{
+  const items=[{next:'2028-01-31',desired:'2028-01-31',recurrence:'monthly',price:1000,quantity:1,taxBps:0,shipping:0}];
+  const costs=recurringPlanCosts(items,'2028-01-31','2028-03-31');
+  assert.deepEqual(JSON.parse(JSON.stringify(costs)),[['2028-01-31',1000],['2028-02-29',1000],['2028-03-31',1000]]);
+  assert.deepEqual({...planShortfall(costs,[{date:'2028-01-31',cents:1500},{date:'2028-02-29',cents:1800},
+    {date:'2028-03-31',cents:3500}])},{cumulative:3000,gap:200});
+});
+
+test('editing a shopping transfer carries forward its integration metadata',()=>{
+  assert.match(runtime,/const plan = \{\.\.\.prior,\.\.\.info/);
 });

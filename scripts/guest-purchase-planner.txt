@@ -42,6 +42,29 @@
     }
     return expectedDate ? {kind:'expected', date:expectedDate} : {kind:'unaffordable'};
   }
+  function checkoutRecord(entry,date,cost,today) {
+    if (!purchaseDate(date)||date>today||!Number.isSafeInteger(cost)||cost<0) throw Error('Enter a valid purchase date and actual checkout total.');
+    return {...entry,estimatedCost:entry.estimatedCost??entry.cost,date,cost,actualConfirmed:true};
+  }
+  function recurringPlanCosts(plans,today,end) {
+    const days=new Map();
+    for(const plan of plans){
+      for(let date=plan.next;date&&date<=end;date=nextPurchaseDate(date,plan.recurrence,plan.desired)){
+        const due=date<today?today:date;
+        if(date>=today||date===plan.next)days.set(due,(days.get(due)||0)+purchaseTotal(plan));
+      }
+    }
+    return [...days].sort(([a],[b])=>a.localeCompare(b));
+  }
+  function planShortfall(costs,balances) {
+    const funds=new Map(balances.map(row=>[row.date,row.cents]));
+    let cumulative=0, gap=0;
+    for(const [date,cost] of costs){
+      cumulative+=cost;
+      gap=Math.max(gap,cumulative-(funds.get(date)??0));
+    }
+    return {cumulative,gap};
+  }
   function purchaseExpenseExists(budget, id) {
     return Array.isArray(budget?.manualTransactions) && budget.manualTransactions.some(tx => tx?.id === id);
   }
@@ -81,6 +104,8 @@
         <p data-storage role="status"></p>
         <div data-summary class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
         <p data-affordability role="status"></p>
+        <label class="block"><input type="checkbox" data-recurring-toggle> Include all scheduled purchases through the projection horizon</label>
+        <p data-recurring role="status"></p>
         <p data-horizon class="text-sm text-slate-500 dark:text-slate-300"></p>
         <div class="overflow-x-auto" tabindex="0" aria-label="Purchase spreadsheet">
           <table class="w-full text-sm text-left">
@@ -248,7 +273,7 @@
         error.textContent = 'Check the name, date and product link. Choose a date that has not already been completed.';
         return;
       }
-      const plan = {...info,url,id:prior?.id ?? crypto.randomUUID(),next,
+      const plan = {...prior,...info,url,id:prior?.id ?? crypto.randomUUID(),next,
         desired:prior && info.desired === prior.next ? prior.desired : info.desired,
         selected:prior?.selected ?? true,price:purchaseCents(Number(read('price'))),
         shipping:purchaseCents(Number(read('shipping'))),taxBps:purchaseCents(Number(read('tax'))),
@@ -300,25 +325,56 @@
       } else priceForm.querySelector('[role=alert]').textContent = warning.textContent;
     };
     priceForm.querySelector('[data-close]').onclick = () => prices.close();
+    const checkout=document.createElement('dialog');
+    checkout.className=editor.className;
+    checkout.style.cssText=editor.style.cssText;
+    checkout.setAttribute('aria-labelledby','purchase-checkout-title');
+    checkout.innerHTML='<form class="space-y-3"><h2 id="purchase-checkout-title" class="font-bold text-lg">Confirm checkout</h2>'+
+      '<p data-estimate></p><label class="block">Actual purchase date<input class="block w-full border rounded p-2 dark:bg-slate-700" name="date" type="date" required></label>'+
+      '<label class="block">Actual checkout total ($)<input class="block w-full border rounded p-2 dark:bg-slate-700" name="cost" type="number" min="0" max="100000000" step="0.01" required></label>'+
+      '<p role="alert"></p><button class="fp-ui-btn fp-primary">Confirm actual checkout</button> <button type="button" class="fp-ui-btn" data-cancel>Cancel</button></form>';
+    document.body.append(checkout);
+    const receiptForm=checkout.querySelector('form');
+    checkout.querySelector('[data-cancel]').onclick=()=>checkout.close();
+    function confirmCheckout(entry,apply){
+      checkout.querySelector('[data-estimate]').textContent='Planned estimate '+dollars(entry.cost)+'. Enter the total actually paid, including taxes and fees.';
+      receiptForm.elements.date.value=entry.date;
+      receiptForm.elements.date.max=day();
+      receiptForm.elements.cost.value='';
+      const error=receiptForm.querySelector('[role=alert]');
+      error.textContent='';
+      receiptForm.onsubmit=event=>{
+        event.preventDefault();
+        try{
+          const total=receiptForm.elements.cost.value;
+          if(total==='')throw Error('Enter the actual checkout total.');
+          const actual=checkoutRecord(entry,receiptForm.elements.date.value,purchaseCents(Number(total)),day());
+          if(apply(actual))checkout.close();
+          else error.textContent=warning.textContent;
+        }catch(err){error.textContent=err.message;}
+      };
+      checkout.showModal();
+    }
     function complete(plan) {
       const id = 'purchase:' + plan.id + ':' + plan.next;
       if (book.completed.some(row => row.id === id)) return;
-      const completion = {id,name:plan.name,date:day(),quantity:plan.quantity,retailer:plan.retailer,cost:purchaseTotal(plan),
-        unitPrice:plan.price,url:plan.url,productId:plan.productId,category:plan.category};
-      let next = nextPurchaseDate(plan.next,plan.recurrence,plan.desired);
-      while (next && book.completed.some(row => row.id === 'purchase:' + plan.id + ':' + next)) {
-        next = nextPurchaseDate(next,plan.recurrence,plan.desired);
-      }
-      store({plans:book.plans.map(row => row.id === plan.id ? {...plan,next,selected:next !== null && plan.selected} : row),
-        completed:[...book.completed,completion]});
+      const estimate = {id,name:plan.name,date:day(),quantity:plan.quantity,retailer:plan.retailer,cost:purchaseTotal(plan),
+        estimatedCost:purchaseTotal(plan),unitPrice:plan.price,url:plan.url,productId:plan.productId,category:plan.category};
+      confirmCheckout(estimate,completion=>{
+        if(book.completed.some(row=>row.id===id))return false;
+        let next=nextPurchaseDate(plan.next,plan.recurrence,plan.desired);
+        while(next&&book.completed.some(row=>row.id==='purchase:'+plan.id+':'+next)) next=nextPurchaseDate(next,plan.recurrence,plan.desired);
+        return store({plans:book.plans.map(row=>row.id===plan.id?{...plan,next,selected:next!==null&&plan.selected}:row),
+          completed:[...book.completed,completion]});
+      });
     }
     async function recordExpense(entry) {
-      if (entry.recorded || purchaseExpenseExists(state,entry.id) ||
+      if (!entry.actualConfirmed || entry.recorded || purchaseExpenseExists(state,entry.id) ||
           !window.confirm('Record ' + dollars(entry.cost) + ' for ' + entry.name + ' as a budget expense and subtract it from your balance?')) return;
       const commit = () => {
         try {
           const current = purchaseRead(localStorage.getItem(storageKey)).completed.find(row => row.id === entry.id);
-          if (!current || current.cost !== entry.cost) throw Error('Purchase completion changed');
+          if (!current?.actualConfirmed || current.cost !== entry.cost || current.date !== entry.date) throw Error('Purchase completion changed');
           const savedBudget = JSON.parse(localStorage.getItem('flowpay_guest_v2:budget') || 'null');
           if (current.recorded || purchaseExpenseExists(savedBudget,entry.id) || purchaseExpenseExists(state,entry.id)) {
             warning.textContent = 'This purchase expense is already recorded.';
@@ -402,6 +458,18 @@
         const row = document.createElement('tr'), empty = cell('No purchases planned yet.');
         empty.colSpan = columns.length; row.append(empty); el('rows').append(row);
       }
+      const running=el('recurring');
+      running.textContent='';
+      if(el('recurring-toggle').checked&&selected.length){
+        const today=day(), costs=recurringPlanCosts(selected,today,flow.end);
+        const expected=p=>p.status==='actual'&&!p.taxOnly;
+        const series=filter=>projected(today,flow.end,filter).series.map(row=>({date:row.date,
+          cents:purchaseCents(safeBreakdown(row.date,row.balance,true).safe)}));
+        const confirmed=planShortfall(costs,series(expected));
+        const conditional=planShortfall(costs,series(p=>expected(p)||(p.status==='potential'&&!p.taxOnly)));
+        running.textContent='Scheduled estimates total '+dollars(confirmed.cumulative)+'. Peak shortfall on scheduled dates '+dollars(confirmed.gap)+
+          ' with expected income, or '+dollars(conditional.gap)+' with potential income. Same-day income and bills are included.';
+      }
       for (const entry of [...book.completed].reverse()) {
         const row = document.createElement('div'), label = document.createElement('span');
         row.className = 'flex flex-wrap justify-between items-center gap-3 py-2';
@@ -409,11 +477,16 @@
         const recorded = entry.recorded || purchaseExpenseExists(state,entry.id);
         if (recorded) label.textContent += ' · Expense recorded';
         row.append(label);
-        if (!recorded && entry.cost > 0) row.append(action('Record budget expense',() => recordExpense(entry)));
+        if(!recorded&&!entry.actualConfirmed) {
+          label.textContent += ' · Actual checkout unverified';
+          row.append(action('Confirm actual checkout',()=>confirmCheckout(entry,actual=>
+            store({...book,completed:book.completed.map(row=>row.id===entry.id?actual:row)}))));
+        }else if(!recorded&&entry.cost>0)row.append(action('Record budget expense',()=>recordExpense(entry)));
         el('completed').append(row);
       }
       if (!book.completed.length) el('completed').textContent = 'No completed purchases yet.';
     }
+    el('recurring-toggle').onchange=renderPlanner;
     const originalSwitch = switchPage;
     switchPage = function(page) {
       originalSwitch(page);
@@ -426,7 +499,7 @@
     link.addEventListener('click',() => switchPage('purchase-planner'));
     window.addEventListener('storage',event => {
       if (event.key === storageKey && !view.classList.contains('hidden')) {
-        if (editor.open || prices.open) warning.textContent = 'Plans changed in another tab. Close this form and reopen the planner.';
+        if (editor.open || prices.open || checkout.open) warning.textContent = 'Plans changed in another tab. Close this form and reopen the planner.';
         else { reload(); renderPlanner(); }
       }
     });
