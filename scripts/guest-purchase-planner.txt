@@ -331,19 +331,22 @@
           next.manualTransactions ??= [];
           next.manualTransactions.push({id:entry.id,name:entry.name,date:entry.date,amount:entry.cost/100,
             type:'expense',affectsBalance:true,source:'purchase-planner',...(entry.category?{category:entry.category}:{})});
-          guestStorage.setItem('budget',JSON.stringify(next));
-          state = next;
-          if (!store({...book,completed:book.completed.map(row => row.id === entry.id ? {...row,recorded:true} : row)})) renderPlanner();
+          const updated = {...book,completed:book.completed.map(row => row.id === entry.id ? {...row,recorded:true} : row)};
+          const data = JSON.stringify(updated);
+          purchaseRead(data);
+          guestCommitLinkedBudget(next,'purchase-planner-v1',loaded,data);
+          loaded = data;
+          book = updated;
+          renderPlanner();
           render();
           renderGuestActivity();
         } catch {
           warning.textContent = 'The expense could not be saved. Reload before retrying.';
         }
       };
-      if (navigator.locks) {
-        try { await navigator.locks.request('flowpay-guest-purchase-expense', commit); }
-        catch { warning.textContent = 'The expense could not be saved. Reload before retrying.'; }
-      } else commit();
+      try {
+        await guestRecovery.locked(()=>navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',commit):commit());
+      } catch { warning.textContent = 'The expense could not be saved. Reload before retrying.'; }
     }
     function renderPlanner() {
       el('add').disabled = !book;

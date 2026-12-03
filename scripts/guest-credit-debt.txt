@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
   'use strict';
   /* debt-model */
   document.addEventListener('DOMContentLoaded',()=>{
@@ -106,20 +106,24 @@
         if (localStorage.getItem(key)!==raw) throw Error('Records changed in another tab. Reopen this page.');
         return task();
       };
-      return navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',run):run();
+      return guestRecovery.locked(()=>navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',run):run());
     }
-    function writeBudget(next) {
-      if (!next) return;
-      guestStorage.setItem('budget',JSON.stringify(next));
-      state=next;
+    function saveLinkedBudget(next,account) {
+      const nextBook={...book,accounts:[...book.accounts.filter(row=>row.id!==account.id),account]};
+      const newRaw=JSON.stringify(nextBook);
+      guestCommitLinkedBudget(next,'credit-debt-v1',raw,newRaw);
+      raw=newRaw;
+      book=nextBook;
       render();
       renderGuestActivity();
+      draw();
+      return true;
     }
-    function apply(a,tx,delta) {
+    function apply(a,tx,delta,nextBudget) {
       const current=book.accounts.find(row=>row.id===a.id);
       if (current.events.some(row=>row.id===tx.id)) return true;
       const balance=current.balance+delta;
-      return put('accounts',{...current,balance,events:[...current.events,tx],
+      return saveLinkedBudget(nextBudget,{...current,balance,events:[...current.events,tx],
         history:[...current.history.filter(row=>row.date!==day()),{date:day(),balance}]});
     }
     /* debt-accounts */

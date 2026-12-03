@@ -1,4 +1,4 @@
-﻿    function accountEditor(a,type) {
+    function accountEditor(a,type) {
       const card=type===debtTypes[0];
       const fields=[['name','Account name','text',true],['issuer',card?'Issuer':'Lender'],
         ['balance',card?'Current balance ($)':'Remaining principal ($)',card?['number',-100000000,100000000,'0.01']:number,true],
@@ -38,8 +38,7 @@
         return ledger(()=>{
           const next=structuredClone(state);
           next.bills.push({id,name:a.name,amount:a.payment/100,dueDate:a.due,frequency:'monthly',category:'Debt'});
-          writeBudget(next);
-          return put('accounts',{...a,billId:id});
+          return saveLinkedBudget(next,{...a,billId:id});
         });
       });
     }
