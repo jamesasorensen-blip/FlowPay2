@@ -154,13 +154,29 @@ const guestRecovery=(()=>{
       }
     }
     const plan=parsed['purchase-planner-v1'], debt=parsed['credit-debt-v1'], budget=parsed.budget;
-    const warnings=[];
-    const transactions=new Set((budget?.manualTransactions||[]).map(row=>String(row.id)));
+    const warnings=[], issues=[];
+    const transactions=new Map((budget?.manualTransactions||[]).map(row=>[String(row.id),row]));
     const bills=new Set((budget?.bills||[]).map(row=>String(row.id)));
-    if(returned?.purchases.some(p=>p.expenseId&&!transactions.has(String(p.expenseId))))warnings.push('Some returns reference a removed budget expense.');
-    if(debt?.accounts.some(a=>a.billId&&!bills.has(String(a.billId))))warnings.push('Some debt accounts reference a removed bill.');
-    if(plan?.completed.some(a=>a.recorded&&!transactions.has(String(a.id))))warnings.push('Some recorded purchase completions reference a removed transaction.');
-    return {counts,warnings};
+    const cards=new Set((debt?.accounts||[]).filter(a=>a.type==='Credit card').map(a=>String(a.id)));
+    for(const p of returned?.purchases||[]){
+      if(p.expenseId&&transactions.get(String(p.expenseId))?.type!=='expense'){
+        const active=!p.returns.length||p.returns.some(row=>!['Refund received','Rejected','Canceled'].includes(row.status)||
+          row.receipts.some(receipt=>receipt.method==='Original payment method'&&!receipt.recorded&&!transactions.has('return-refund:'+receipt.id)));
+        (active?issues:warnings).push((active?'Open return':'Historical return')+' references an unavailable expense ('+p.id+').');
+      }
+      for(const row of p.returns)for(const receipt of row.receipts){
+        if(!receipt.cardAccount)continue;
+        const posting=transactions.get('return-refund:'+receipt.id);
+        if(!posting||posting.cardAccount!==receipt.cardAccount||!cards.has(String(receipt.cardAccount))){
+          issues.push('Card refund receipt has no matching posting and account ('+receipt.id+').');
+        }
+      }
+    }
+    for(const account of debt?.accounts||[])if(account.billId&&!bills.has(String(account.billId))){
+      (account.archived?warnings:issues).push((account.archived?'Archived':'Active')+' debt account references a missing bill ('+account.id+').');
+    }
+    if(plan?.completed.some(a=>a.recorded&&!transactions.has(String(a.id))))warnings.push('Some completed purchases reference a removed historical transaction.');
+    return {counts,warnings,issues};
   }
   const hex=buffer=>Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,'0')).join('');
   const checksum=async text=>hex(await crypto.subtle.digest('SHA-256',bytes(text)));

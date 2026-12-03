@@ -411,3 +411,17 @@ test('quarterly payments preserve cents and malformed saved values require recov
  assert.equal(guestPaymentLedger2026('{}'),null);
  assert.equal(guestPaymentLedger2026('invalid'),null);
 });
+
+test('tax projection scenarios and estimate input signatures preserve the enabled-year boundary',()=>{
+ const body=fs.readFileSync('scripts/guest-tax-planning.txt','utf8').split('function guestFederal2026')[0];
+ const c=vm.createContext({Date});
+ vm.runInContext(body,c);
+ assert.equal(vm.runInContext("guestTaxProjection(2026,'2026-06-01','recorded',400,800)",c),400);
+ assert.equal(vm.runInContext("guestTaxProjection(2026,'2026-06-01','scenario',400,-125)",c),275);
+ assert.equal(vm.runInContext("guestTaxProjection(2026,'2026-06-01','scenario',400,null)",c),null);
+ assert.equal(vm.runInContext("guestTaxProjection(2026,'2027-01-01','scenario',400,999)",c),400);
+ assert.equal(vm.runInContext("Object.keys(guestTaxPlans).join(',')",c),'2026');
+ const stamp=vm.runInContext('guestTaxEstimateStamp',c);
+ assert.notEqual(stamp(2026,{profit:10},'old',{},'pace',[]),stamp(2026,{profit:20},'old',{},'pace',[]));
+ assert.notEqual(stamp(2026,{},'old',{},'pace',[]),stamp(2026,{},'new',{},'pace',[]));
+});

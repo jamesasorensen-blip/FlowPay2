@@ -92,3 +92,14 @@ test('overdue expected income is excluded while the dashboard exposes reconcilia
  assert.equal(run(c,"projected(day(),'2028-03-10').series.at(-1).balance"),90);
  assert.match(scripts.find(x=>x.includes('guest-pay-projection')),/Reconcile deposit/);
 });
+
+test('identical independently recorded income remains distinct until explicitly reconciled',()=>{
+ const c=vm.createContext({window:{},document:{addEventListener(){}}});
+ run(c,scripts.find(x=>x.includes('function insightsRows')));
+ const rows=JSON.parse(run(c,`const common={name:'Employer',amount:25,date:'2026-12-01'};
+ const data={paychecks:[{...common,id:'p',status:'received'}],manualTransactions:[{...common,id:'m',type:'income'}]};
+ const first=window.flowpayGuestExpenseRows(data).length;
+ data.manualTransactions[0].paycheckId='p';
+ JSON.stringify([first,window.flowpayGuestExpenseRows(data).length]);`));
+ assert.deepEqual(rows,[2,1]);
+});

@@ -210,3 +210,20 @@ test('card refund journal restores budget, card and receipt bytes if the receipt
  assert.throws(()=>recovery.commitChanges(storage,before,target),/Original workspace/);
  for(const name of names)assert.equal(storage.getItem(prefix+name),before[name]);
 });
+
+test('restore blocks broken active relationships while allowing historical warnings and independent recovery',()=>{
+ const storage=memory();
+ const before=recovery.capture(storage);
+ const broken={...before,'credit-debt-v1':JSON.stringify({accounts:[
+  {id:'card',name:'Card',type:'Credit card',balance:300,frequency:'Monthly',billId:'missing',history:[],events:[]}
+ ],assets:[],scores:[],snapshots:[]})};
+ assert.equal(recovery.validate(broken).issues.length,1);
+ assert.throws(()=>recovery.restore(storage,before,broken),/broken active/);
+ assert.ok(recovery.same(before,recovery.capture(storage)));
+ const historical=JSON.parse(broken['credit-debt-v1']);
+ historical.accounts[0].archived=true;
+ const archived={...broken,'credit-debt-v1':JSON.stringify(historical)};
+ assert.equal(recovery.validate(archived).issues.length,0);
+ assert.equal(recovery.validate(archived).warnings.length,1);
+ assert.equal(recovery.restore(storage,before,archived),true);
+});

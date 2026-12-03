@@ -1,3 +1,18 @@
+const guestTaxPlans={
+ 2026:{paymentKey:'tax-estimated-payments-2026',
+  deadlines:['Apr 15, 2026','Jun 15, 2026','Sep 15, 2026','Jan 15, 2027'],
+  standard:{single:16100,joint:32200,separate:16100,head:24150,survivor:32200},
+  estimate:(values,federal,state)=>guestPlanningEstimate2026(values,federal,state)}
+};
+function guestTaxProjection(year,today,mode,recorded,remaining){
+ if(today<year+'-01-01')return null;
+ if(mode==='recorded'||today>year+'-12-31')return recorded;
+ if(mode==='scenario')return remaining===null?null:Math.round((recorded+remaining)*100)/100;
+ return year===2026?guestAnnualize2026(recorded,today):null;
+}
+function guestTaxEstimateStamp(year,records,paymentRaw,values,mode,remaining){
+ return JSON.stringify([year,records,paymentRaw,values,mode,remaining]);
+}
 function guestAnnualize2026(amount, today) {
  const yearStart=Date.UTC(2026,0,1), nextYear=Date.UTC(2027,0,1);
  const date=Date.parse(today+'T00:00:00Z');
@@ -52,7 +67,13 @@ const planning=document.createElement('dialog');
 planning.className=dialog.className;
 planning.style.cssText=dialog.style.cssText;
 planning.innerHTML='<h2 class="font-bold text-lg">2026 tax planning</h2>'+
- '<h3 class="font-semibold">Annual income projection</h3><p data-projection></p>'+
+ '<h3 class="font-semibold">Annual income projection</h3>'+
+ '<p>Tax estimates use the enabled 2026 configuration. Other years require verified rules.</p>'+
+ '<label>Projection method <select data-method class="rounded p-2 bg-slate-100 dark:bg-slate-700">'+
+ '<option value="pace">Year-to-date pace</option><option value="recorded">Recorded only</option><option value="scenario">Enter remaining-year income</option></select></label>'+
+ '<div data-scenario hidden><label>Additional paycheck take-home ($) <input data-remaining-net type="number" min="0" max="10000000" step=".01"></label> '+
+ '<label>Additional freelance gross ($) <input data-remaining-gross type="number" min="0" max="10000000" step=".01"></label> '+
+ '<label>Additional freelance net profit or loss ($) <input data-remaining-profit type="number" min="-10000000" max="10000000" step=".01"></label></div><p data-projection></p>'+
  '<h3 class="font-semibold">Federal and state refund estimate</h3>'+
  '<p class="text-sm">Use expected full-year amounts. Estimate North Carolina liability or enter it from your state worksheet. Federal amounts cover ordinary income and self-employment tax for one self-employed taxpayer. Include any Additional Medicare withholding in federal withholding. Credits and other special taxes are excluded.</p>'+
  '<div data-fields class="grid grid-cols-2 gap-2"></div>'+
@@ -97,7 +118,7 @@ for(const [key,label] of planFields){
  planInput[key]=input;
 }
 const paymentInputs=[];
-for(const [i,due] of ['Apr 15, 2026','Jun 15, 2026','Sep 15, 2026','Jan 15, 2027'].entries()){
+for(const [i,due] of guestTaxPlans[2026].deadlines.entries()){
  const row=document.createElement('fieldset');
  const legend=document.createElement('legend');
  legend.textContent='Quarter '+(i+1)+' · '+due;
@@ -115,28 +136,42 @@ for(const [i,due] of ['Apr 15, 2026','Jun 15, 2026','Sep 15, 2026','Jan 15, 2027
  paymentInputs.push(inputs);
  plan('payments').append(row);
 }
-const paymentKey='tax-estimated-payments-2026';
-let paymentRaw,paymentLedger,estimate=null,report=null;
-function recorded2026() {
- const today=day();
- const payroll=guestTaxTotals(guestTaxRecords(state),'2026','',today);
- const freelance=guestFreelanceTotals((state.taxFreelance||[]).filter(x=>x.date<=today),'2026');
- const business=guestExpenseTotals((state.taxBusinessExpenses||[]).filter(x=>x.date<=today),'2026').business;
+const taxYear=2026, taxPlan=guestTaxPlans[taxYear], paymentKey=taxPlan.paymentKey;
+const budgetStorageKey='flowpay_guest_v2:budget', paymentStorageKey='flowpay_guest_v2:'+paymentKey;
+let paymentRaw,paymentLedger,estimate=null,report=null,openBudgetRaw;
+function recordedTaxYear(){
+ const today=day(), year=String(taxYear);
+ const payroll=guestTaxTotals(guestTaxRecords(state),year,'',today);
+ const freelance=guestFreelanceTotals((state.taxFreelance||[]).filter(x=>x.date<=today),year);
+ const business=guestExpenseTotals((state.taxBusinessExpenses||[]).filter(x=>x.date<=today),year).business;
  return {today,payroll,freelance,business,profit:freelance.profit-business};
 }
-function refreshPlanning() {
- const r=recorded2026();
- const net=guestAnnualize2026(r.payroll.net/100,r.today);
- const gross=guestAnnualize2026(r.freelance.gross/100,r.today);
- const profit=guestAnnualize2026(r.profit/100,r.today);
- const completeGross=r.payroll.count>0&&r.payroll.count===r.payroll.complete
-  ?guestAnnualize2026(r.payroll.gross/100,r.today):null;
- plan('projection').textContent=net===null?'2026 projections will appear when the tax year starts.':
-  'Based on recorded 2026 earnings through '+r.today+
-  '. Projected paycheck take-home: '+money(net)+
-  '. Projected paycheck gross: '+(completeGross===null?'Needs complete paycheck tax details':money(completeGross))+
-  '. Projected freelance gross: '+money(gross)+'. Projected freelance net: '+money(profit)+'.';
- report={...r,net,gross,profitProjection:profit,completeGross};
+const projectionMode=()=>plan('method').value;
+const remainingInputs=()=>['net','gross','profit'].map(key=>{
+ const input=plan('remaining-'+key);
+ return input.value&&input.checkValidity()?Number(input.value):null;
+});
+const currentInputs=()=>Object.fromEntries([...Object.entries(planInput).map(([key,input])=>[key,input.value]),['status',planStatus.value]]);
+function currentStamp(){
+ return guestTaxEstimateStamp(taxYear,recordedTaxYear(),paymentRaw,currentInputs(),projectionMode(),remainingInputs());
+}
+function taxSourcesCurrent(){
+ return localStorage.getItem(budgetStorageKey)===openBudgetRaw&&localStorage.getItem(paymentStorageKey)===paymentRaw;
+}
+function refreshPlanning(){
+ const r=recordedTaxYear(), mode=projectionMode(), [remainingNet,remainingGross,remainingProfit]=remainingInputs();
+ const projected=(recorded,remaining)=>guestTaxProjection(taxYear,r.today,mode,recorded,remaining);
+ const net=projected(r.payroll.net/100,remainingNet), gross=projected(r.freelance.gross/100,remainingGross);
+ const profit=projected(r.profit/100,remainingProfit);
+ const completeGross=r.payroll.count>0&&r.payroll.count===r.payroll.complete?projected(r.payroll.gross/100,null):null;
+ const assumption=r.today>taxYear+'-12-31'||mode==='recorded'?'Recorded totals only.':
+  mode==='pace'?'Assumes the recorded daily pace continues. Seasonal and irregular earnings may differ.':
+  'Adds your remaining-year amounts to recorded earnings. Gross wages are unavailable for this scenario.';
+ const display=value=>value===null?'Unknown':money(value);
+ plan('scenario').hidden=mode!=='scenario';
+ plan('projection').textContent='Records through '+r.today+'. '+assumption+' Paycheck take-home '+display(net)+
+  ' · Paycheck gross '+display(completeGross)+' · Freelance gross '+display(gross)+' · Freelance net '+display(profit)+'.';
+ report={...r,net,gross,profitProjection:profit,completeGross,mode,assumption};
 }
 function clearPlanningEstimate(){
  estimate=null;
@@ -147,6 +182,7 @@ function paymentTotal(jurisdiction){
  return paymentLedger?.reduce((total,row)=>total+row[jurisdiction],0)??0;
 }
 planningButton.onclick=()=>{
+ openBudgetRaw=guestBudgetRaw;
  refreshPlanning();
  clearPlanningEstimate();
  planStatus.value='';
@@ -165,9 +201,12 @@ planningButton.onclick=()=>{
  planning.showModal();
 };
 plan('close').onclick=()=>planning.close();
-planning.oninput=clearPlanningEstimate;
+planning.oninput=event=>{
+ clearPlanningEstimate();
+ if(event.target===plan('method')||event.target.closest('[data-scenario]'))refreshPlanning();
+};
 plan('standard').onclick=()=>{
- const standard={single:16100,joint:32200,separate:16100,head:24150,survivor:32200};
+ const standard=taxPlan.standard;
  clearPlanningEstimate();
  if(!Object.hasOwn(standard,planStatus.value)){
   plan('estimate-result').textContent='Select a filing status first.';return;
@@ -217,13 +256,14 @@ function planProgress(label,value,threshold){
 }
 plan('estimate').onclick=()=>{
  clearPlanningEstimate();
+ if(!taxSourcesCurrent()){plan('estimate-result').textContent='Saved records changed. Reload before calculating.';return;}
  if(!paymentLedger||!planStatus.value||Object.values(planInput).some(input=>!input.validity.valid)){
   plan('estimate-result').textContent='Choose a filing status, enter all amounts, and make sure your saved payments can be read.';return;
  }
  const values=Object.fromEntries(Object.entries(planInput).map(([k,input])=>[k,Number(input.value)]));
- const result=guestPlanningEstimate2026({...values,status:planStatus.value},paymentTotal('federal'),paymentTotal('state'));
+ const result=taxPlan.estimate({...values,status:planStatus.value},paymentTotal('federal'),paymentTotal('state'));
  if(!result){plan('estimate-result').textContent='Check the entered amounts.';return;}
- estimate=result;
+ estimate={...result,stamp:currentStamp()};
  const reserveTotal=result.federalReserve+result.stateReserve;
  plan('estimate-result').textContent='Federal estimate: '+balanceText(result.federalBalance)+
   '. State estimate: '+balanceText(result.stateBalance)+'. Combined: '+balanceText(result.combined)+
@@ -234,8 +274,17 @@ plan('estimate').onclick=()=>{
  planProgress('Additional Medicare threshold',values.med+(result.seEarnings>=400?result.seEarnings:0),result.medicareThreshold);
 };
 plan('export').onclick=()=>{
+ if(!taxSourcesCurrent()){
+  clearPlanningEstimate();
+  plan('estimate-result').textContent='Saved tax records changed. Reload before exporting.';
+  return;
+ }
+ if(estimate&&estimate.stamp!==currentStamp()){
+  clearPlanningEstimate();
+  plan('estimate-result').textContent='The earlier estimate expired. Recalculate to include it in a new export.';
+ }
  refreshPlanning();
- const rows=[['Measure','Amount USD'],['Recorded paycheck take-home',report.payroll.net/100],
+ const rows=[['Measure','Amount USD'],['Tax year',taxYear],['Projection method',report.mode],['Projection assumption',report.assumption],['Recorded paycheck take-home',report.payroll.net/100],
   ['Documented paycheck gross',report.payroll.complete?report.payroll.gross/100:''],
   ['Documented federal withholding',report.payroll.complete?report.payroll.federal/100:''],
   ['Documented state withholding',report.payroll.complete?report.payroll.stateTax/100:''],
@@ -251,6 +300,6 @@ plan('export').onclick=()=>{
   ['Suggested tax reserve',estimate.federalReserve+estimate.stateReserve]);
  const url=URL.createObjectURL(new Blob([rows.map(row=>row.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
  const anchor=document.createElement('a');
- anchor.href=url;anchor.download='flowpay-tax-summary-2026.csv';
+ anchor.href=url;anchor.download='flowpay-tax-summary-'+taxYear+'.csv';
  anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
