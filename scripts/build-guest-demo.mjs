@@ -251,8 +251,7 @@ for(const [oldValue,newValue] of [
   ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data,false,annotationsRaw)'],
   ['localStorage.setItem(key, data)','guestRecovery.write(localStorage,key,data,false,saved)'],
   ['localStorage.setItem(storageKey,data)','guestRecovery.write(localStorage,storageKey,data,false,loaded)'],
-  ['localStorage.setItem(key,serialized)','guestRecovery.write(localStorage,key,serialized,false,raw)'],
-  ['localStorage.setItem(planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}))','guestRecovery.write(localStorage,planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}))']
+  ['localStorage.setItem(key,serialized)','guestRecovery.write(localStorage,key,serialized,false,raw)']
 ]) html=replaceOnce(html,oldValue,newValue);
 html=html.replaceAll('localStorage.setItem(key,value);','guestRecovery.write(localStorage,key,value,false,raw);');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-data-recovery-script">\n'+recoveryUI+'\n</script>\n</body>');

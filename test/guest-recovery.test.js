@@ -187,3 +187,15 @@ test('synchronous storage gate rejects another writer without relying on Web Loc
  assert.equal(storage.getItem(key),'{"balance":100}');
  assert.equal(recovery.writerKeys(storage).length,0);
 });
+
+test('shopping transfer cannot persist only one of its two module records',()=>{
+ const planner='purchase-planner-v1', shopping='smart-shopping-v1';
+ const before={[planner]:'{"plans":[],"completed":[]}',[shopping]:'{"imports":[]}'};
+ const target={[planner]:'{"plans":[{"id":"trip"}],"completed":[]}',[shopping]:'{"imports":["trip"]}'};
+ const storage=memory(Object.fromEntries(Object.entries(before).map(([k,v])=>[prefix+k,v])));
+ const set=storage.setItem;
+ storage.setItem=(k,v)=>{if(k===prefix+shopping&&v===target[shopping])throw Error('Quota');set(k,v);};
+ assert.throws(()=>recovery.commitChanges(storage,before,target),/Original workspace/);
+ assert.equal(storage.getItem(prefix+planner),before[planner]);
+ assert.equal(storage.getItem(prefix+shopping),before[shopping]);
+});

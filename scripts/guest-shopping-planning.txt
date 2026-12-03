@@ -111,7 +111,8 @@
         const total=basketTotal(subtotal,{...list,shipping:list.shipping*trips,fees:list.fees*trips});
         const commit=()=>{
           if(localStorage.getItem(key)!==raw)throw Error('Shopping list changed. Reopen it first.');
-          const saved=JSON.parse(localStorage.getItem(planner)||'{"plans":[],"completed":[]}');
+          const plannerRaw=localStorage.getItem(planner);
+          const saved=JSON.parse(plannerRaw||'{"plans":[],"completed":[]}');
           const transferId='shopping:'+list.id+':'+data.trip;
           if(book.imports.includes(transferId)||saved.plans.some(p=>p.id.startsWith(transferId+':'))||
             saved.completed.some(p=>p.id.startsWith('purchase:'+transferId+':')))throw Error('This list and trip date were already transferred.');
@@ -128,12 +129,18 @@
               desired:data.trip,next:data.trip,recurrence:p.recurrence,priority:'normal',price,shipping,quantity:item.quantity,taxBps:0,
               url:p.url,selected:true,prices:[],notes:'Shopping estimate with allocated coupon, taxes and fees.'};
           });
-          localStorage.setItem(planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}));
-          write({...book,imports:[...book.imports,transferId]});
+          const next={...book,imports:[...book.imports,transferId]};
+          const nextRaw=JSON.stringify(next);
+          guestRecovery.commitChanges(localStorage,{'purchase-planner-v1':plannerRaw,'smart-shopping-v1':raw},{
+            'purchase-planner-v1':JSON.stringify({...saved,plans:[...saved.plans,...plans]}),'smart-shopping-v1':nextRaw
+          });
+          book=next;
+          raw=nextRaw;
+          draw();
           status('Transferred '+plans.length+' estimated purchase plans.');
           return true;
         };
-        return navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',commit):commit();
+        return guestRecovery.locked(()=>navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',commit):commit());
       });
     }
     function scopeQuotes(list) {
