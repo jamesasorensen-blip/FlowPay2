@@ -67,8 +67,8 @@
       try{
         records=guestRecovery.capture(storage);
         checks=guestRecovery.validate(records);
-        result.append(text('p',checks.warnings.length?'Workspace is readable. Review flagged references.':'Workspace records passed integrity and identifier checks.'));
-        for(const message of checks.warnings)result.append(text('p',message,'text-amber-700 dark:text-amber-300'));
+        result.append(text('p',(checks.issues.length||checks.warnings.length)?'Workspace is readable. Review flagged references.':'Workspace records passed integrity and identifier checks.'));
+        for(const message of [...checks.issues,...checks.warnings])result.append(text('p',message,'text-amber-700 dark:text-amber-300'));
       }catch(error){result.append(text('p',error.message,'text-red-600 dark:text-red-400'));}
       if(records){
         const bytes=Object.values(records).reduce((sum,raw)=>sum+2*(raw?.length??0),0);
@@ -125,7 +125,7 @@
         text('p',data.created?'Backup created '+stamp(data.created):'Local budget copy · Date unrecorded'));
       for(const key of guestRecovery.keys)panel.append(text('p',guestRecovery.modules[key]+' · '+
         (existing[key]??'Unreadable')+' current → '+data.counts[key]+' backup · '+(base[key]===data.records[key]?'Unchanged':'Different')));
-      for(const warning of data.warnings)panel.append(text('p',warning,'text-amber-700 dark:text-amber-300'));
+      for(const warning of [...(data.issues||[]),...data.warnings])panel.append(text('p',warning,'text-amber-700 dark:text-amber-300'));
       const checks=[];
       if(selective){
         panel.append(text('p','Selective restore is available for independent categories. Related financial records restore together.'));
@@ -152,7 +152,9 @@
           }
         });
       }
-      panel.append(action('Replace workspace',()=>apply(null)));
+      if(data.issues?.length){
+        panel.append(text('p','Full replacement is blocked. Restore only independent categories, or correct the linked records in the source workspace and export a new backup.'));
+      }else panel.append(action('Replace workspace',()=>apply(null)));
       if(selective)panel.append(action('Restore checked categories',()=>apply(checks.filter(c=>c.checked).map(c=>c.value))));
       panel.append(action('Cancel restore preview',()=>{preview=null;panel.replaceChildren();}));
     }

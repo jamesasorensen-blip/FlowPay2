@@ -12,10 +12,7 @@
     const paychecks = new Set();
     const manual = new Set();
     const transactions = Array.isArray(budget.manualTransactions) ? budget.manualTransactions : [];
-    const mirrors = new Map();
-    const receivedKeys = new Map();
-    const mirroredKey = (date, cents, name) =>
-      JSON.stringify([date, cents, String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase()]);
+    const receivedIds = new Set();
     const eligible = entry =>
       entry && !entry.taxOnly && !entry.isTransfer && ![entry.type, entry.category, entry.source].some(
         field => typeof field === 'string' && field.trim().toLowerCase() === 'transfer'
@@ -31,19 +28,7 @@
       const cents = Math.round(entry.amount * 100);
       const kind = {received: 'income', actual: 'expected', potential: 'potential'}[entry.status];
       rows.push({date: entry.date, cents, kind, employer: entry.name});
-      if (kind === 'income' && String(entry.name ?? '').trim()) {
-        const key = mirroredKey(entry.date, cents, entry.name);
-        mirrors.set(key, (mirrors.get(key) || 0) + 1);
-        if (id !== null) receivedKeys.set(id, key);
-      }
-    }
-    const linkedDeposits = new Set();
-    for (const entry of transactions) {
-      if (!eligible(entry) || entry.type !== 'income' || entry.source === 'returns-refund') continue;
-      const linked = entry.paycheckId != null && receivedKeys.get(String(entry.paycheckId));
-      if (!linked) continue;
-      if (!linkedDeposits.has(String(entry.paycheckId))) mirrors.set(linked, Math.max(0, (mirrors.get(linked) || 0) - 1));
-      linkedDeposits.add(String(entry.paycheckId));
+      if (kind === 'income' && id !== null) receivedIds.add(id);
     }
     for (const entry of transactions) {
       if (!eligible(entry) || !['income', 'expense'].includes(entry.type)) continue;
@@ -63,16 +48,7 @@
           category:expense?.category,transactionId:expense ? String(expense.id) : id,description:entry.name,refund:true});
         continue;
       }
-      if (entry.type === 'income') {
-        const key = mirroredKey(entry.date, cents, entry.name);
-        const unmatched = mirrors.get(key) || 0;
-        const linked = entry.paycheckId != null && receivedKeys.get(String(entry.paycheckId));
-        if (linked) continue;
-        if (unmatched) {
-          mirrors.set(key, unmatched - 1);
-          continue;
-        }
-      }
+      if (entry.type === 'income' && entry.paycheckId != null && receivedIds.has(String(entry.paycheckId))) continue;
       rows.push({date: entry.date, cents, kind: entry.type, category: entry.category,
         transactionId: id, description: entry.name});
     }

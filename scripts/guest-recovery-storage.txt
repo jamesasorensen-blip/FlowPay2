@@ -97,7 +97,9 @@
     }
   }
   function restore(storage,expected,target) {
-    validate(target);
+    const check=validate(target);
+    const onlyIndependent=keys.every(k=>expected[k]===target[k]||independent.includes(k));
+    if(check.issues.length&&!onlyIndependent)fail('Backup has broken active financial links. Repair the source workspace or choose independent categories.');
     guardBudgetOnly(expected,target);
     if(journal(storage))fail('Finish the interrupted recovery before restoring.');
     if(!same(capture(storage),expected))fail('Workspace changed after the preview. Select the backup again.');

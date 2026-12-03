@@ -20,7 +20,7 @@ const {guestInsightGroups, guestShiftMinutes, guestInsightCSV} = vm.runInNewCont
 const paycheck = (id, date, amount, status = 'received', name = 'Employer') => ({id, date, amount, status, name});
 const manual = (id, date, amount, type = 'expense', name = 'Groceries') => ({id, date, amount, type, name});
 
-test('received cash uses one-to-one matches and ignores tax and schedule-only history', () => {
+test('received cash uses explicit reconciliation links and ignores tax and schedule-only history', () => {
   const budget = {
     paychecks: [paycheck('p', '2026-05-03', 500), paycheck('p', '2026-05-03', 500),
       {...paycheck('tax', '2026-05-03', 500), taxOnly: true},
@@ -28,7 +28,7 @@ test('received cash uses one-to-one matches and ignores tax and schedule-only hi
     taxHistory: [paycheck('h', '2026-05-03', 200)],
     taxFreelance: [{date:'2026-05-03',gross: 500,expenses: 25}],
     bills: [{id:'b', amount: 80}], paidOccurrences: ['b|2026-05-04'],
-    manualTransactions: [manual('m', '2026-05-03', 500, 'income', ' employer '),
+    manualTransactions: [{...manual('m', '2026-05-03', 500, 'income', ' employer '),paycheckId:'p'},
       manual('m2', '2026-05-03', 500, 'income', 'Employer'),
       manual('b', '2026-05-04', 80), manual('b', '2026-05-04', 80),
       {...manual('transfer','2026-05-04', 200), category:'Transfer'},
