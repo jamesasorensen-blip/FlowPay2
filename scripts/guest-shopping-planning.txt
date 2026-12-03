@@ -95,20 +95,31 @@
         return upsert('lists',{...list,items:[...list.items.filter(i=>i.product!==existing?.product),{...data,quantity:Number(data.quantity)}]});
       });
     }
+    function checkoutTerms(list,quotes){
+      const retailers=[...new Set(quotes.map(q=>q.retailer))];
+      if(!retailers.length){status('Record a retailer price before configuring checkout.');return;}
+      edit('Retailer checkout terms',[
+        ['retailer','Retailer',retailers,true],['shipping','Retailer shipping ($)',amount],
+        ['fees','Retailer fees ($)',amount],['coupon','Retailer coupon ($)',amount],
+        ['tax','Retailer sales tax (%)',['number',0,100,'0.01']]
+      ],{retailer:retailers[0]},data=>{
+        const previous=list.terms?.find(row=>row.retailer===data.retailer);
+        const terms={...previous,retailer:data.retailer};
+        for(const key of ['shipping','fees','coupon','tax'])if(data[key]!=='')terms[key]=cents(data[key]);
+        return upsert('lists',{...list,terms:[...(list.terms||[]).filter(row=>row.retailer!==data.retailer),terms]});
+      });
+    }
     function transfer(list,offers) {
       const items=list.items.filter(item=>item.selected==='Yes');
       if(!items.length){status('Select products for transfer first.');return;}
-      edit('Transfer to Purchase Planner',[['retailer','Price scenario',[['','Lowest recorded package price'],...offers.covered.map(r=>[r.retailer,r.retailer])]],
-        ['trip','Desired purchase date','date',true]],{trip:day()},async data=>{
-        const quotes=scopeQuotes(list);
-        const chosen=items.map(item=>{
-          const rows=quotes.filter(q=>q.product===item.product&&(!data.retailer||q.retailer===data.retailer));
-          return data.retailer?latest(rows):basketPrices([item],rows,{coupon:0,tax:0,fees:0,shipping:0}).chosen[0];
-        });
-        if(!chosen.every(Boolean))throw Error('Every selected product needs a price in this scenario.');
-        const trips=new Set(chosen.map(q=>q.retailer)).size;
-        const subtotal=chosen.reduce((sum,q,i)=>sum+q.price*items[i].quantity,0);
-        const total=basketTotal(subtotal,{...list,shipping:list.shipping*trips,fees:list.fees*trips});
+      edit('Transfer to Purchase Planner',[['retailer','Price scenario',[['','Lowest compared checkout'],...offers.covered.map(r=>[r.retailer,r.retailer])]],
+        ['trip','Desired purchase date','date',true],
+        ['stale','Acknowledge stale prices if used',['No','Yes'],true]],{trip:day(),stale:'No'},async data=>{
+        const options=optimizeCheckout(items,scopeQuotes(list),list);
+        const scenario=data.retailer?options.covered.find(row=>row.retailer===data.retailer)?.scenario:options.best;
+        if(!scenario)throw Error('Every selected product needs a price in this scenario.');
+        const chosen=scenario.selected, staleOffers=chosen.filter(stale);
+        if(staleOffers.length&&data.stale!=='Yes')throw Error('This checkout uses '+staleOffers.length+' stale price observation(s). Review and acknowledge them before transfer.');
         const commit=()=>{
           if(localStorage.getItem(key)!==raw)throw Error('Shopping list changed. Reopen it first.');
           const plannerRaw=localStorage.getItem(planner);
@@ -116,18 +127,13 @@
           const transferId='shopping:'+list.id+':'+data.trip;
           if(book.imports.includes(transferId)||saved.plans.some(p=>p.id.startsWith(transferId+':'))||
             saved.completed.some(p=>p.id.startsWith('purchase:'+transferId+':')))throw Error('This list and trip date were already transferred.');
-          let allocated=0;
           const plans=items.map((item,i)=>{
-            const p=book.products.find(p=>p.id===item.product), offer=chosen[i];
-            const line=offer.price*item.quantity;
-            const share=i===items.length-1?total-allocated:subtotal?round(BigInt(total)*BigInt(line),BigInt(subtotal)):0;
-            const cost=Math.max(0,Math.min(share,total-allocated));
-            allocated+=cost;
+            const p=book.products.find(p=>p.id===item.product), offer=chosen[i], cost=scenario.lineCosts[i];
             const price=Math.floor(cost/item.quantity), shipping=cost-price*item.quantity;
             if(price>100000000)throw Error('This transfer exceeds Purchase Planner limits.');
             return {id:transferId+':'+p.id,name:p.name,category:p.category,retailer:offer.retailer,productId:p.identifier||p.barcode||'',
               desired:data.trip,next:data.trip,recurrence:p.recurrence,priority:'normal',price,shipping,quantity:item.quantity,taxBps:0,
-              url:p.url,selected:true,prices:[],notes:'Shopping estimate with allocated coupon, taxes and fees.'};
+              url:p.url,selected:true,prices:[],shoppingProductId:p.id,shoppingListId:list.id,priceObserved:offer.date,notes:'Shopping estimate with allocated coupon, taxes and fees.'};
           });
           const next={...book,imports:[...book.imports,transferId]};
           const nextRaw=JSON.stringify(next);
@@ -160,9 +166,10 @@
       label.append(select);
       body.append(label,button('Edit list',()=>listEditor(list)),button('Add list item',()=>listItem(list)),button('Delete list',()=>remove('lists',list)));
       if(!list.items.length)return;
-      const quotes=scopeQuotes(list), offers=basketPrices(list.items,quotes,list);
+      const quotes=scopeQuotes(list), offers=optimizeCheckout(list.items,quotes,list);
+      body.append(button('Retailer checkout terms',()=>checkoutTerms(list,quotes)));
       for(const [i,item] of list.items.entries()) {
-        const p=book.products.find(row=>row.id===item.product), q=offers.chosen[i];
+        const p=book.products.find(row=>row.id===item.product), q=offers.individual?.selected[i]??latest(quotes.filter(row=>row.product===item.product));
         const panel=card(p.name,item.quantity+' packages · '+(q?dollars(q.price)+' each at '+q.retailer+' · '+q.kind+
           (stale(q)?' · Stale manual price':' · Manual price'):'No matching package price'));
         panel.append(button('Edit list item',()=>listItem(list,item)),button('Remove list item',()=>upsert('lists',
@@ -171,8 +178,10 @@
       }
       const comparison=card('Basket comparison','Coupon applies once. Estimated tax applies after the coupon. Shipping and fees apply per retailer.');
       for(const offer of offers.covered)comparison.append(node('p',offer.retailer+' · '+(offer.total==null?'Missing product prices':dollars(offer.total))));
-      comparison.append(node('p','Lowest package prices across retailers · '+dollars(offers.split)+(offers.savings==null?'':' · Estimated savings '+dollars(offers.savings))),
-        node('p',affordability(offers.split)+(offers.split==null?'':' · Remaining Safe to Spend '+dollars(budgetCash()-offers.split))),
+      const total=offers.best?.total;
+      comparison.append(node('p','Checkout using cheapest individual products · '+dollars(offers.individual?.total)),
+        node('p',(offers.exhaustive?'Lowest checkout total':'Lowest checked checkout total (limited search)')+' · '+dollars(total)),
+        node('p',affordability(total)+(total==null?'':' · Remaining Safe to Spend '+dollars(budgetCash()-total))),
         button('Transfer selected products',()=>transfer(list,offers)));
       if(list.base&&list.end) {
         const result=basketInflation(list.items,quotes,list.base,list.end);

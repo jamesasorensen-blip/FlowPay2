@@ -6,8 +6,8 @@ const path=require('node:path');
 const vm=require('node:vm');
 const test=require('node:test');
 const model=fs.readFileSync(path.join(__dirname,'../scripts/guest-shopping-model.txt'),'utf8');
-const {unitCost,packageChange,basketTotal,basketPrices,basketInflation,safeURL,fuelTotals,matchingAlternative,priceProvider}=
-  vm.runInNewContext('(()=>{'+model+';return {unitCost,packageChange,basketTotal,basketPrices,basketInflation,safeURL,fuelTotals,matchingAlternative,priceProvider};})()', {URL});
+const {unitCost,packageChange,basketTotal,basketPrices,basketInflation,safeURL,fuelTotals,matchingAlternative,priceProvider,optimizeCheckout,shoppingPriceStale}=
+  vm.runInNewContext('(()=>{'+model+';return {unitCost,packageChange,basketTotal,basketPrices,basketInflation,safeURL,fuelTotals,matchingAlternative,priceProvider,optimizeCheckout,shoppingPriceStale};})()', {URL});
 
 test('unit pricing converts compatible sizes and distinguishes mass from volume',()=>{
   assert.equal(unitCost(350,500,'g').price,700);
@@ -68,4 +68,23 @@ test('compiled shopping runtime parses as JavaScript',()=>{
   const runtime=html.split('<script id="guest-smart-shopping-script">')[1]?.split('</script>')[0];
   assert.ok(runtime);
   assert.doesNotThrow(()=>new vm.Script(runtime));
+});
+
+test('retailer-specific checkout costs can favor a different basket than cheapest individual items',()=>{
+ const items=[{product:'a',quantity:1},{product:'b',quantity:1}];
+ const quotes=[{product:'a',retailer:'A',price:500,date:'2026-01-01'},
+  {product:'b',retailer:'A',price:600,date:'2026-01-01'},{product:'b',retailer:'B',price:500,date:'2026-01-01'}];
+ const result=optimizeCheckout(items,quotes,{coupon:100,tax:500,shipping:400,fees:0,terms:[
+  {retailer:'A',shipping:0,coupon:100,tax:0},{retailer:'B',fees:100}
+ ]});
+ assert.equal(result.individual.total,1322); // A 356 cents and B 966 cents after the shared coupon, tax and fees.
+ assert.equal(result.best.total,900);
+ assert.equal(result.best.lineCosts.reduce((sum,cost)=>sum+cost,0),900);
+ assert.equal(result.best.selected.every(q=>q.retailer==='A'),true);
+});
+
+test('price freshness is explicit at the day boundary and missing totals remain unknown',()=>{
+ assert.equal(shoppingPriceStale({date:'2026-11-01'},'2026-12-01',30),false);
+ assert.equal(shoppingPriceStale({date:'2026-11-01'},'2026-12-02',30),true);
+ assert.equal(optimizeCheckout([{product:'missing',quantity:1}],[],{}).best,null);
 });

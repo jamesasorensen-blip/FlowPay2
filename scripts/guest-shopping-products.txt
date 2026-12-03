@@ -5,7 +5,8 @@
       const result=unitCost(q.price,q.size,q.unit);
       return result?dollars(result.price)+' / '+{count:'item',mass:'kg',volume:'L'}[result.dimension]:'Unknown unit price';
     };
-    const stale=q=>q.date<plusDays(day(),-30);
+    const freshnessDays=()=>Number.isInteger(book.freshnessDays)?book.freshnessDays:30;
+    const stale=q=>shoppingPriceStale(q,day(),freshnessDays());
     function productEditor(product,imported) {
       const match=imported?.matchId?book.products.find(row=>row.id===imported.matchId):null;
       const p=product??{id:id(),size:1,unit:'each',quantity:1,category:'Groceries',recurrence:'once',favorite:'No',kind:'Estimated',...imported,...match,...(match?{price:imported.price}: {})};
@@ -101,7 +102,10 @@
       panel.append(history);
     }
     function products() {
-      body.append(button('Add product',()=>productEditor()),button('Import completed purchase',importCompletion));
+      body.append(button('Add product',()=>productEditor()),button('Import completed purchase',importCompletion),
+        button('Price freshness',()=>edit('Price freshness',[
+          ['days','Maximum price age (days)',['number',1,365,1],true]
+        ],{days:freshnessDays()},data=>write({...book,freshnessDays:Number(data.days)}))));
       const controls=node('div','','flex flex-wrap gap-2'), rows=node('div','','space-y-3');
       for(const [name,value,values,set] of [
         ['Search products',search,null,value=>{search=value;}],['Filter products',filter,[['','All products'],['favorite','Favorites'],...categories],value=>{filter=value;}],

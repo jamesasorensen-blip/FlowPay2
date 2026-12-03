@@ -51,6 +51,63 @@
       {...options,shipping:options.shipping*trips,fees:options.fees*trips}):null;
     return {covered,chosen,split,savings:bestSingle&&split!==null?bestSingle.total-split:null};
   }
+  function checkoutCost(items,selected,options) {
+    if(!selected.every(Boolean))return null;
+    const groups=new Map(), lines=items.map((item,i)=>selected[i].price*item.quantity);
+    for(const [i,offer] of selected.entries()){
+      if(!groups.has(offer.retailer))groups.set(offer.retailer,[]);
+      groups.get(offer.retailer).push(i);
+    }
+    const carts=[...groups].map(([retailer,indices])=>{
+      const terms=options.terms?.find(row=>row.retailer===retailer);
+      const subtotal=indices.reduce((sum,i)=>sum+lines[i],0);
+      return {indices,subtotal,discounted:Math.max(0,subtotal-(terms?.coupon??0)),
+        tax:terms?.tax??options.tax??0,shipping:terms?.shipping??options.shipping??0,fees:terms?.fees??options.fees??0};
+    });
+    const remaining=carts.reduce((sum,cart)=>sum+cart.discounted,0);
+    const coupon=Math.min(remaining,options.coupon??0), totals=Array(items.length).fill(0);
+    let running=0, allocatedCoupon=0;
+    for(const cart of carts){
+      running+=cart.discounted;
+      const endCoupon=remaining?round(BigInt(coupon)*BigInt(running),BigInt(remaining)):0;
+      const total=basketTotal(cart.discounted,{...cart,coupon:endCoupon-allocatedCoupon});
+      allocatedCoupon=endCoupon;
+      let cumulative=0, allocated=0;
+      for(const i of cart.indices){
+        cumulative+=lines[i];
+        const share=i===cart.indices.at(-1)?total:cart.subtotal?round(BigInt(total)*BigInt(cumulative),BigInt(cart.subtotal)):0;
+        totals[i]=share-allocated;
+        allocated=share;
+      }
+    }
+    return {selected,lineCosts:totals,total:totals.reduce((sum,cost)=>sum+cost,0)};
+  }
+  function optimizeCheckout(items,quotes,options) {
+    const retailers=[...new Set(quotes.map(q=>q.retailer))];
+    const choices=items.map(item=>retailers.map(retailer=>latest(quotes.filter(q=>q.product===item.product&&q.retailer===retailer)))
+      .filter(Boolean).sort((a,b)=>a.price-b.price||a.retailer.localeCompare(b.retailer)));
+    const individual=checkoutCost(items,choices.map(rows=>rows[0]),options);
+    const covered=retailers.map(retailer=>{
+      const scenario=checkoutCost(items,choices.map(rows=>rows.find(q=>q.retailer===retailer)),options);
+      return {retailer,scenario,total:scenario?.total??null};
+    });
+    let best=individual;
+    const consider=scenario=>{if(scenario&&(!best||scenario.total<best.total))best=scenario;};
+    for(const row of covered)consider(row.scenario);
+    const exhaustive=items.length<=16&&choices.reduce((count,rows)=>count*rows.length,1)<=50000;
+    if(individual&&exhaustive){
+      const selected=[];
+      function search(i){
+        if(i===choices.length){consider(checkoutCost(items,[...selected],options));return;}
+        for(const offer of choices[i]){selected[i]=offer;search(i+1);}
+      }
+      search(0);
+    }
+    return {individual,best,covered,exhaustive};
+  }
+  function shoppingPriceStale(quote,today,days) {
+    return (Date.parse(today)-Date.parse(quote.date))/86400000>days;
+  }
   function basketInflation(items,quotes,base,end) {
     const prices=date=>items.map(item=>latest(quotes.filter(q=>q.product===item.product&&q.date<=date&&q.kind===kinds[0])));
     const before=prices(base), after=prices(end);
