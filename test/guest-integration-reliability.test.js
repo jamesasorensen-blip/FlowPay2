@@ -91,3 +91,21 @@ test('the guest build exposes focus, reduced motion and accessible save notices'
  assert.match(html,/prefers-reduced-motion:reduce/);
  assert.match(html,/setAttribute\('role',error\?'alert':'status'\)/);
 });
+
+test('transaction correction uses one labelled dialog and keeps linked entries protected',()=>{
+ assert.match(html,/editor\.id='guest-transaction-editor'/);
+ assert.match(html,/editor\.setAttribute\('aria-labelledby','guest-transaction-editor-title'\)/);
+ assert.match(html,/save\.disabled=remove\.disabled=protectedRecord/);
+ assert.doesNotMatch(html,/Type EDIT to correct it|prompt\('Amount',String\(tx\.amount\)/);
+});
+
+test('quota failure in the optional legacy autosave copy leaves an ordinary valid budget write available',()=>{
+ const {context,localStorage,map}=fixture();
+ const put=localStorage.setItem;
+ localStorage.setItem=(key,value)=>{
+  if(key==='flowpay_guest_v2:autosave-backup')throw Object.assign(Error('Quota'),{name:'QuotaExceededError'});
+  put(key,value);
+ };
+ assert.equal(run(context,'state.savingsGoal=123; change()'),true);
+ assert.equal(JSON.parse(map.get('flowpay_guest_v2:budget')).savingsGoal,123);
+});

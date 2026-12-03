@@ -41,7 +41,7 @@ ${recoveryRuntime}
 let guestBudgetRead=false, guestBudgetRaw=null, guestBudgetBlocked=false, guestBudgetView=null;
 const guestStorage={
  getItem(key){try{const raw=localStorage.getItem('flowpay_guest_v2:'+key);if(key==='budget'){guestBudgetRead=true;guestBudgetRaw=raw;if(raw!==null){try{const parsed=JSON.parse(raw);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||typeof parsed.balance!=='number'||!Number.isFinite(parsed.balance))throw Error('Invalid budget')}catch{guestBudgetBlocked=true;throw Error('Saved budget requires recovery')}}}return raw}catch(e){if(key==='budget'){guestBudgetBlocked=true;throw e}return null}},
- setItem(key,value){if(key==='budget'){if(!guestBudgetRead||guestBudgetBlocked)throw Error('Budget storage requires recovery');const current=localStorage.getItem('flowpay_guest_v2:'+key);if(current!==guestBudgetRaw){guestBudgetBlocked=true;throw Error('Budget changed in another tab')}if(current===value)return;if(current!==null)localStorage.setItem('flowpay_guest_v2:autosave-backup',current);guestRecovery.write(localStorage,'flowpay_guest_v2:'+key,value);guestBudgetRaw=value;guestBudgetView=JSON.parse(value);return}guestRecovery.write(localStorage,'flowpay_guest_v2:'+key,value)},
+ setItem(key,value,expected){return guestRecovery.withWriter(localStorage,()=>{if(key==='budget'){if(!guestBudgetRead||guestBudgetBlocked)throw Error('Budget storage requires recovery');const current=localStorage.getItem('flowpay_guest_v2:'+key);if(current!==guestBudgetRaw){guestBudgetBlocked=true;throw Error('Budget changed in another tab')}if(current===value)return;if(current!==null)try{localStorage.setItem('flowpay_guest_v2:autosave-backup',current)}catch(error){if(error.name!=='QuotaExceededError')throw error;}guestRecovery.write(localStorage,'flowpay_guest_v2:'+key,value);guestBudgetRaw=value;guestBudgetView=JSON.parse(value);return}guestRecovery.write(localStorage,'flowpay_guest_v2:'+key,value,false,expected)})},
  removeItem(key){localStorage.removeItem('flowpay_guest_v2:'+key)}
 };
 ${dateRuntime}
@@ -75,7 +75,7 @@ html=html.replaceAll("return guestStorage.getItem('flowpay_guest_v2:'+key)","ret
 const adapterStart=html.indexOf('const guestStorage={');
 const adapterEnd=html.indexOf('\n};',adapterStart)+3;
 if(adapterStart<0||adapterEnd<3)throw new Error('Guest storage adapter missing');
-html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(').replaceAll('guestRecovery.write(guestStorage,','guestRecovery.write(localStorage,')+html.slice(adapterEnd);
+html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('guestStorage.getItem(', 'localStorage.getItem(').replaceAll('guestStorage.setItem(', 'localStorage.setItem(').replaceAll('guestStorage.removeItem(', 'localStorage.removeItem(').replaceAll('guestRecovery.write(guestStorage,','guestRecovery.write(localStorage,').replaceAll('guestRecovery.withWriter(guestStorage,','guestRecovery.withWriter(localStorage,')+html.slice(adapterEnd);
 html=replaceOnce(html,'<!-- AUTHENTICATION & REGISTRATION MODAL GATE -->','<!-- Guest workspace: no authentication controls -->');
 html=html.replace(/<div id="auth-modal"[\s\S]*?(?=    <!--)/,'');
 html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`<div id="modal-settings" class="fixed inset-0 bg-slate-950/80 z-[110] hidden items-center justify-center p-4">
@@ -248,13 +248,12 @@ html=replaceOnce(html,'</body>',()=>'<script id="guest-returns-script">\n'+retur
 html=replaceOnce(html,'</body>',()=>'<script id="guest-credit-debt-script">\n'+debtRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-smart-shopping-script">\n'+shoppingRuntime+'\n</script>\n</body>');
 for(const [oldValue,newValue] of [
-  ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data)'],
-  ['localStorage.setItem(key, data)','guestRecovery.write(localStorage,key,data)'],
-  ['localStorage.setItem(storageKey,data)','guestRecovery.write(localStorage,storageKey,data)'],
-  ['localStorage.setItem(key,serialized)','guestRecovery.write(localStorage,key,serialized)'],
-  ['localStorage.setItem(planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}))','guestRecovery.write(localStorage,planner,JSON.stringify({...saved,plans:[...saved.plans,...plans]}))']
+  ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data,false,annotationsRaw)'],
+  ['localStorage.setItem(key, data)','guestRecovery.write(localStorage,key,data,false,saved)'],
+  ['localStorage.setItem(storageKey,data)','guestRecovery.write(localStorage,storageKey,data,false,loaded)'],
+  ['localStorage.setItem(key,serialized)','guestRecovery.write(localStorage,key,serialized,false,raw)']
 ]) html=replaceOnce(html,oldValue,newValue);
-html=html.replaceAll('localStorage.setItem(key,value);','guestRecovery.write(localStorage,key,value);');
+html=html.replaceAll('localStorage.setItem(key,value);','guestRecovery.write(localStorage,key,value,false,raw);');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-data-recovery-script">\n'+recoveryUI+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 html=replaceOnce(html,'<html lang="en" class="h-full">',()=>'<html lang="en" class="h-full" data-guest-version='+JSON.stringify(version)+'>');

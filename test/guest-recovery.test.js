@@ -134,3 +134,68 @@ test('all tracked modules round trip with linked card refunds, planner receipts 
   assert.throws(()=>recovery.validate({...records,budget:JSON.stringify({balance:400,
     manualTransactions:[expense,{...refund,amount:5}]})}),/conflicts/);
 });
+
+test('budget-only replacement protects debt, refund, planner and category references',()=>{
+ const empty=recovery.capture(memory());
+ const budget=JSON.stringify({balance:500,bills:[{id:'bill'}],manualTransactions:[{id:'tx'},{id:'return-refund:receipt'}]});
+ const replacement='{"balance":0}';
+ const cases={
+  'credit-debt-v1':{accounts:[{billId:'bill'}]},
+  'returns-v1':{purchases:[{returns:[{receipts:[{id:'receipt'}]}]}]},
+  'purchase-planner-v1':{completed:[{id:'tx'}]},
+  'insights-expense-categories-v1':[['tx','Groceries']]
+ };
+ for(const [category,book] of Object.entries(cases)){
+  const before={...empty,budget,[category]:JSON.stringify(book)};
+  assert.throws(()=>recovery.guardBudgetOnly(before,{...before,budget:replacement}),/linked/);
+  assert.throws(()=>recovery.guardBudgetOnly(before,{...before,budget:replacement,'activity-tab-collapsed':'true'}),/linked/);
+  assert.doesNotThrow(()=>recovery.guardBudgetOnly(before,{...before,budget:replacement,[category]:null}));
+ }
+});
+
+test('oversized records require an exact downloadable recovery copy before destructive edits',async()=>{
+ const storage=memory(), key=prefix+'budget';
+ const huge=JSON.stringify({balance:350,activity:Array.from({length:8},()=>({message:'x'.repeat(190000)}))});
+ storage.setItem(key,huge);
+ assert.throws(()=>recovery.write(storage,key,'{"balance":350,"activity":[]}'),/too large/);
+ assert.equal(storage.getItem(key),huge);
+ const captured=recovery.capture(storage);
+ const encoded=await recovery.encode(captured);
+ assert.equal((await recovery.decode(encoded)).records.budget,huge);
+ recovery.rememberDownload(captured);
+ storage.setItem(key,huge+' ');
+ assert.throws(()=>recovery.write(storage,key,'{"balance":350,"activity":[]}'),/too large/);
+ storage.setItem(key,huge);
+ recovery.write(storage,key,'{"balance":350,"activity":[]}');
+ assert.equal(JSON.parse(storage.getItem(key)).balance,350);
+});
+
+test('synchronous storage gate rejects another writer without relying on Web Locks',()=>{
+ const storage={
+  get length(){return Object.keys(this).filter(k=>k.startsWith(prefix)).length;},
+  getItem(key){return this[key]??null;},
+  setItem(key,value){this[key]=value;},removeItem(key){delete this[key];}
+ };
+ const key=prefix+'budget';
+ storage.setItem(key,'{"balance":50}');
+ storage.setItem(prefix+'writer:another','active');
+ assert.throws(()=>recovery.write(storage,key,'{"balance":100}'),/Another tab/);
+ assert.equal(storage.getItem(key),'{"balance":50}');
+ storage.removeItem(prefix+'writer:another');
+ recovery.write(storage,key,'{"balance":100}');
+ assert.throws(()=>recovery.write(storage,key,'{"balance":99}',false,'{"balance":50}'),/changed/);
+ assert.equal(storage.getItem(key),'{"balance":100}');
+ assert.equal(recovery.writerKeys(storage).length,0);
+});
+
+test('shopping transfer cannot persist only one of its two module records',()=>{
+ const planner='purchase-planner-v1', shopping='smart-shopping-v1';
+ const before={[planner]:'{"plans":[],"completed":[]}',[shopping]:'{"imports":[]}'};
+ const target={[planner]:'{"plans":[{"id":"trip"}],"completed":[]}',[shopping]:'{"imports":["trip"]}'};
+ const storage=memory(Object.fromEntries(Object.entries(before).map(([k,v])=>[prefix+k,v])));
+ const set=storage.setItem;
+ storage.setItem=(k,v)=>{if(k===prefix+shopping&&v===target[shopping])throw Error('Quota');set(k,v);};
+ assert.throws(()=>recovery.commitChanges(storage,before,target),/Original workspace/);
+ assert.equal(storage.getItem(prefix+planner),before[planner]);
+ assert.equal(storage.getItem(prefix+shopping),before[shopping]);
+});

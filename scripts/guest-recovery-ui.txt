@@ -1,4 +1,4 @@
-﻿(function(){
+(function(){
   'use strict';
   document.addEventListener('DOMContentLoaded',()=>{
     const anchor=document.querySelector('#app-sidebar [data-page="smart-shopping"]');
@@ -77,6 +77,12 @@
       for(const [key,label] of Object.entries(guestRecovery.modules)) {
         result.append(text('p',label+' · '+(checks?checks.counts[key]+' records':records?.[key]==null?'No saved category':'Saved category')));
       }
+      const writers=guestRecovery.writerKeys(storage);
+      if(writers.length)result.append(action('Recover an interrupted write',()=>{
+        if(!window.confirm('Close every other FlowPay tab before continuing. Confirm that this is the only FlowPay tab using these records.'))return;
+        guestRecovery.clearInterruptedWriter(storage,writers);
+        location.reload();
+      }));
       const p=prefs();
       el('days').value=p.days;
       el('last').textContent=p.last?'Last backup generated '+stamp(p.last):'No portable backup generated in this browser.';
@@ -162,6 +168,7 @@
       a.href=url;
       a.download='flowpay-workspace-'+day()+(password?'-encrypted':'')+'.json';
       a.click();
+      if(window.confirm('Confirm once you have saved this backup file. This allows a change if the workspace is too large for a local snapshot.'))guestRecovery.rememberDownload(records);
       setTimeout(()=>URL.revokeObjectURL(url),1000);
       try{savePrefs({...prefs(),last:new Date().toISOString()});health();}
       catch{setStatus('Backup generated. Browser storage could not save its date.');return;}
