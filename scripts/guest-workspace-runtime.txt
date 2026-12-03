@@ -6,10 +6,11 @@ function guestSample(){
  paychecks:[{id:'guest-paycheck',name:'Sample paycheck',date:plusDays(today,5),amount:1850,status:'actual'}],manualTransactions:[],activity:[]};
 }
 function guestEmpty(){return {...structuredClone(defaults),balance:0,emergencyBuffer:0,essentialSpending:0,pendingTransactions:0,savingsGoal:0,manualTransactions:[]};}
-function guestCommitLinkedBudget(next,module,oldRaw,newRaw){
+function guestCommitLinkedBudget(next,module,oldRaw,newRaw,related){
  if(!guestBudgetRead||guestBudgetBlocked)throw Error('Budget storage requires recovery.');
  const value=JSON.stringify(next);
- guestRecovery.commitChanges(localStorage,{budget:guestBudgetRaw,[module]:oldRaw},{budget:value,[module]:newRaw});
+ guestRecovery.commitChanges(localStorage,{budget:guestBudgetRaw,[module]:oldRaw,...(related?{[related.module]:related.before}:{})},
+  {budget:value,[module]:newRaw,...(related?{[related.module]:related.after}:{})});
  guestBudgetRaw=value;
  guestBudgetView=structuredClone(next);
  state=next;

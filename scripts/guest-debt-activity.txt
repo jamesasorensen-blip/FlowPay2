@@ -1,21 +1,21 @@
     const validPosting=(data)=>data.reference&&/^\d{4}-\d{2}-\d{2}$/.test(data.date)&&data.date<=day();
     function recordPayment(a) {
-      const options=billsBetween(plusDays(day(),-45),day()).filter(o=>String(o.bill.id)===String(a.billId)&&!isPaid(o));
+      const options=guestOpenBills(day()).filter(o=>String(o.bill.id)===String(a.billId));
       edit('Record debt payment',[
         ['date','Payment date','date',true],['reference','Unique payment reference','text',true],
         ['principal','Principal or card balance paid ($)',number,true],['interest','Interest paid ($)',number,true],
-        ['fees','Fees paid ($)',number,true],['bill','Mark linked bill paid',[['','No bill occurrence'],...options.map(o=>[o.key,date(o.date)+' · '+money(o.bill.amount)])]]
+        ['fees','Fees paid ($)',number,true],['bill','Allocate to bill occurrence',[['','No bill occurrence'],...options.map(o=>[o.key,date(o.date)+' · '+dollars(guestBillRemaining(o))+' remaining'])]]
       ],{date:day(),interest:0,fees:0,bill:options.find(o=>o.date===a.due)?.key||''},async data=>{
         const id='debt-payment:'+a.id+':'+data.reference.toLowerCase();
         const principal=cents(data.principal),interest=cents(data.interest),fees=cents(data.fees),total=principal+interest+fees;
         if (!validPosting(data)||!total||principal>Math.max(0,a.balance)) throw Error('Enter a payment and reference. Principal cannot exceed the tracked balance.');
         const bill=options.find(o=>o.key===data.bill);
         if (bill&&isPaid(bill)) throw Error('This bill occurrence is already paid.');
-        if (bill&&total<cents(bill.bill.amount)) throw Error('The payment is below the linked bill amount.');
-        const tx={id,name:'Payment to '+a.name,date:data.date,amount:total/100,principal,interest,fees,billKey:data.bill,
+        const billAllocation=bill?Math.min(total,guestBillRemaining(bill)):0;
+        const tx={id,name:'Payment to '+a.name,date:data.date,amount:total/100,principal,interest,fees,billKey:data.bill,billAllocation,
           type:'expense',source:'debt-payment',affectsBalance:true};
         return commitActivity(a,tx,-total,-principal,data.bill,
-          'Record '+dollars(total)+' from your budget and update this debt?');
+          'Record '+dollars(total)+' from your budget and update this debt?'+(bill?' Apply '+dollars(billAllocation)+' to the selected obligation.':''));
       });
     }
     function recordPurchase(a) {
@@ -34,11 +34,11 @@
       if (a.events.some(event=>event.id===tx.id)) throw Error('This transaction is already recorded.');
       if (!window.confirm(confirmation)) return false;
       return ledger(()=>{
-        if (validate) validate();
+        const related=validate?.();
         const saved=state.manualTransactions?.find(row=>row.id===tx.id);
         if (saved&&Object.keys(tx).some(k=>saved[k]!==tx[k])) throw Error('This transaction reference was already used with different details.');
         const nextBudget=postDebtTransaction(state,tx,budgetDelta,billKey)??state;
-        return apply(a,tx,debtDelta,nextBudget);
+        return apply(a,tx,debtDelta,nextBudget,related);
       });
     }
     function recordRefund(a) {
@@ -64,7 +64,9 @@
           ...(receipt.reference?{refundReference:receipt.reference.toLowerCase()}:{}),
           ...(original?{expenseId:original.id,category:original.category??null}:{})};
         return commitActivity(a,tx,0,-receipt.amount,'','Apply '+dollars(receipt.amount)+' to this card without changing cash?',()=>{
-          const latest=read().purchases.find(p=>p.id===purchase.id);
+          const returnsRaw=localStorage.getItem(returnsKey);
+          const returns=JSON.parse(returnsRaw||'{"purchases":[]}');
+          const latest=returns.purchases.find(p=>p.id===purchase.id);
           const found=latest?.returns.flatMap(r=>r.receipts).find(s=>s.id===receipt.id);
           if (!found||JSON.stringify(found)!==JSON.stringify(receipt)||latest.expenseId!==purchase.expenseId) throw Error('The refund changed. Reopen the page.');
           const refunds=(state.manualTransactions||[]).filter(t=>t.source==='returns-refund'&&t.id!==id);
@@ -73,6 +75,7 @@
           }
           const past=refunds.filter(t=>t.expenseId===data.expense).reduce((sum,t)=>sum+cents(t.amount),0);
           if (original&&past+receipt.amount>cents(original.amount)) throw Error('Refund exceeds the linked purchase amount.');
+          return {module:'returns-v1',before:returnsRaw,after:JSON.stringify(markCardReceipt(returns,purchase.id,receipt.id,a.id))};
         });
       });
     }

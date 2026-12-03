@@ -57,10 +57,16 @@
         const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
         item.append(tag('p',dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
           (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold text-amber-700 dark:text-amber-300':''),
-          button('Edit account',()=>accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),
+          button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),
           button('Record payment',()=>recordPayment(a)));
-        if (isCard(a)) item.append(button('Record card purchase',()=>recordPurchase(a)),button('Apply card refund',()=>recordRefund(a)));
-        item.append(button('Delete account',()=>remove('accounts',a.id)));
+        if (isCard(a)&&!a.archived) item.append(button('Record card purchase',()=>recordPurchase(a)),button('Apply card refund',()=>recordRefund(a)));
+        if(a.archived){
+          item.append(tag('p','Archived account · History retained'));
+          for(const control of item.querySelectorAll('button'))if(control.textContent!=='Restore account')control.disabled=true;
+        }else if(a.balance===0&&!bill)item.append(button('Archive account',()=>{
+          if(window.confirm('Archive this account and keep its financial history?'))put('accounts',{...a,archived:true});
+        }));
+        else item.append(tag('p','Accounts can be archived after settling the balance and unlinking the active bill.'));
         const history=tag('details','');
         history.append(tag('summary','Balance history and recorded activity'));
         for (const row of [...a.history].reverse()) history.append(tag('p',date(row.date)+' · '+dollars(row.balance)));

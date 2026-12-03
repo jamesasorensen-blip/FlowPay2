@@ -195,6 +195,8 @@ html=replaceOnce(html,'for(let i=0;d<=end&&i<1000;i++,d=plusDays(d,7))','for(;d<
 html=replaceOnce(html,'i<240;i++','i<lastMonthOffset;i++');
 html=replaceOnce(html,'for(;i<lastMonthOffset;i++)','const lastMonthOffset=(date(end).getFullYear()-date(d).getFullYear())*12+date(end).getMonth()-date(d).getMonth()+1;for(;i<lastMonthOffset;i++)');
 html=replaceOnce(html,"(typeof p==='string'?p:p.key)===o.key","guestMatchesBillOccurrence(typeof p==='string'?p:p.key,o)");
+html=replaceOnce(html,"function isPaid(o){return state.paidOccurrences.some","function isPaid(o){return guestBillRemaining(o)===0||state.paidOccurrences.some");
+html=replaceOnce(html,"unpaid.reduce((a,o)=>a+num(o.bill.amount),0)","unpaid.reduce((a,o)=>a+guestBillRemaining(o)/100,0)");
 // Preserve reconciled historical deposits; new deposits track their balance impact.
 html=replaceOnce(html,"for(const tx of state.manualTransactions||[])tx.affectsBalance=false;","for(const tx of state.manualTransactions||[])tx.affectsBalance=false;for(const p of state.paychecks||[])p.affectsBalance=false;");
 html=replaceOnce(html,"state.paychecks=state.paychecks.filter(x=>String(x.id)!==id);log('Paycheck deleted');change()","const before=structuredClone(state);const p=state.paychecks.find(x=>String(x.id)===id);if(p?.status==='received'&&p.affectsBalance===true)state.balance=Math.round((state.balance-p.amount)*100)/100;state.paychecks=state.paychecks.filter(x=>String(x.id)!==id);for(const tx of state.manualTransactions||[])if(tx.paycheckId!=null&&String(tx.paycheckId)===id)delete tx.paycheckId;log('Paycheck deleted');if(guestPersistPayChange(before))render()");

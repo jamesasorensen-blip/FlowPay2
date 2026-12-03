@@ -67,3 +67,28 @@ test('existing paycheck deposits are matched by normalized label, exact cents an
  ]},'Salary',115.13,'2028-03-01','expected').id`);
  assert.equal(result,'cash');
 });
+
+test('Safe to Spend and projected cash reserve only cumulative occurrence remainders',()=>{
+ const c=guest();
+ run(c,`
+ state.balance=500;state.essentialSpending=0;state.pendingTransactions=0;state.emergencyBuffer=0;
+ state.bills=[{id:'loan',frequency:'monthly',dueDate:'2028-02-28',amount:100}];
+ state.paychecks=[{status:'actual',date:'2028-03-05',amount:100}];
+ state.manualTransactions=[
+  {id:'one',source:'debt-payment',billKey:'loan|2028-02-28',billAllocation:3000},
+  {id:'two',source:'debt-payment',billKey:'loan|2028-02-29',billAllocation:2500},
+  {id:'unallocated',source:'debt-payment',billKey:'',billAllocation:0}
+ ];
+ `);
+ assert.equal(run(c,'safeBreakdown().billTotal'),45);
+ assert.equal(run(c,"projected(day(),'2028-03-04').outs"),45);
+ assert.equal(run(c,"state.manualTransactions.push({source:'debt-payment',billKey:'loan|2028-02-28',billAllocation:5000});safeBreakdown().safe"),500);
+});
+
+test('overdue expected income is excluded while the dashboard exposes reconciliation',()=>{
+ const c=guest();
+ run(c,"state.paychecks=[{id:'late',date:'2028-02-29',status:'actual',amount:800}];state.balance=90;");
+ assert.equal(run(c,"projected(day(),'2028-03-10').ins"),0);
+ assert.equal(run(c,"projected(day(),'2028-03-10').series.at(-1).balance"),90);
+ assert.match(scripts.find(x=>x.includes('guest-pay-projection')),/Reconcile deposit/);
+});

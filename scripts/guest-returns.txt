@@ -461,7 +461,8 @@
           if (![...closed,'Refund received'].includes(item.status)) box.append(action('Log received refund',() => addReceipt(p,item)));
           for (const receipt of item.receipts) {
             box.append(text('p',[receipt.method,amount(receipt.amount),guestFormatDate(receipt.date),receipt.reference].filter(Boolean).join(' · ')));
-            if (receipt.recorded || hasTransaction(state,refundId(receipt))) box.append(text('p','Recorded in budget'));
+            const posted=state.manualTransactions?.find(tx=>tx.id===refundId(receipt));
+            if (receipt.recorded || posted) box.append(text('p',receipt.cardAccount||posted?.cardAccount?'Applied to credit card':'Recorded in budget'));
             else if (receipt.method === methods[0]) {
               if (state.manualTransactions?.some(tx => tx.id === p.expenseId && tx.source === 'debt-card-purchase')) {
                 box.append(text('p','Apply this refund to its card in Credit & Debt.'));

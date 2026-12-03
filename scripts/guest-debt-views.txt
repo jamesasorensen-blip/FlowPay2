@@ -7,7 +7,7 @@
         const occurrence=bill&&billsBetween(a.due,a.due).find(row=>String(row.bill.id)===String(bill.id));
         if (occurrence&&isPaid(occurrence)) return sum;
         const offset=reserved.filter(row=>bill&&String(row.bill.id)===String(bill.id))
-          .reduce((total,row)=>total+cents(row.bill.amount),0);
+          .reduce((total,row)=>total+guestBillRemaining(row),0);
         return sum+Math.max(0,(a.payment??0)-offset);
       },0);
       const available=Math.max(0,safe-unlinked);

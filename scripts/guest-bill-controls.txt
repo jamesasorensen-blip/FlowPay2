@@ -13,6 +13,7 @@ function guestToggleBill(key){
  const next=structuredClone(state);
  const date=key.slice(-10);
  const occurrence=billsBetween(date,date).find(o=>o.key===key);
+ if(occurrence&&guestCents(occurrence.bill.amount)>0&&guestBillRemaining(occurrence)===0){toast('Recorded debt payments already cover this bill.',true);return;}
  const matches=p=>occurrence?guestMatchesBillOccurrence(typeof p==='string'?p:p.key,occurrence):(typeof p==='string'?p:p.key)===key;
  const paid=next.paidOccurrences.some(matches);
  if(paid)next.paidOccurrences=next.paidOccurrences.filter(p=>!matches(p));

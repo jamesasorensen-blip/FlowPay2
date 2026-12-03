@@ -12,8 +12,23 @@ function guestMatchesBillOccurrence(key,occurrence){
  return split>0&&key.slice(0,split)===String(occurrence.bill.id)&&
   /^\d{4}-\d{2}-\d{2}$/.test(key.slice(split+1))&&key.slice(split+1,split+8)===occurrence.date.slice(0,7);
 }
+function guestBillAllocations(budget=state){
+ const exact=new Map(), months=new Map();
+ for(const tx of budget.manualTransactions||[]){
+  if(tx.source!=='debt-payment'||!Number.isSafeInteger(tx.billAllocation)||tx.billAllocation<=0||
+   typeof tx.billKey!=='string'||!/\|\d{4}-\d{2}-\d{2}$/.test(tx.billKey))continue;
+  const cycle=tx.billKey.slice(0,-3);
+  exact.set(tx.billKey,(exact.get(tx.billKey)||0)+tx.billAllocation);
+  months.set(cycle,(months.get(cycle)||0)+tx.billAllocation);
+ }
+ return {exact,months};
+}
+function guestBillRemaining(o,allocations=guestBillAllocations()){
+ const paid=o.bill.frequency==='monthly'?allocations.months.get(o.key.slice(0,-3)):allocations.exact.get(o.key);
+ return Math.max(0,guestCents(o.bill.amount)-(paid||0));
+}
 function guestOpenBills(end){
- const exact=new Set(), months=new Set();
+ const exact=new Set(), months=new Set(), allocations=guestBillAllocations();
  for(const entry of state.paidOccurrences||[]){
   const key=typeof entry==='string'?entry:entry?.key;
   if(typeof key!=='string')continue;
@@ -21,7 +36,7 @@ function guestOpenBills(end){
   if(/\|\d{4}-\d{2}-\d{2}$/.test(key))months.add(key.slice(0,-3));
  }
  return state.bills.flatMap(b=>b.dueDate?occurrences(b,b.dueDate,end):[]).filter(o=>
-  !exact.has(o.key)&&!(o.bill.frequency==='monthly'&&months.has(o.key.slice(0,-3))));
+  !exact.has(o.key)&&!(o.bill.frequency==='monthly'&&months.has(o.key.slice(0,-3)))&&guestBillRemaining(o,allocations)>0);
 }
 function guestBillHasLinkedDebt(id){
  try{
@@ -31,10 +46,10 @@ function guestBillHasLinkedDebt(id){
 }
 function projected(start,end,includePaycheck=guestIncomeProjection){
  if(end<start)return {series:[],ins:0,outs:0};
- const byDate=new Map();
+ const byDate=new Map(), allocations=guestBillAllocations();
  for(const o of guestOpenBills(end)){
   const due=o.date<start?start:o.date;
-  byDate.set(due,(byDate.get(due)||0)+guestCents(o.bill.amount));
+  byDate.set(due,(byDate.get(due)||0)+guestBillRemaining(o,allocations));
  }
  const income=new Map();
  for(const p of state.paychecks){
@@ -65,8 +80,9 @@ function safeBreakdown(today=day(),balance=effectiveBalance(),settled=false){
  const covered=new Set(before.map(o=>o.key));
  const included=new Set(state.includedNextMonthBillIds.map(String));
  const next=unpaidMonth(monthKey(plusMonths(today,1))).filter(o=>included.has(String(o.bill.id))&&!covered.has(o.key));
- const billTotal=before.reduce((n,o)=>n+guestCents(o.bill.amount),0);
- const nextTotal=next.reduce((n,o)=>n+guestCents(o.bill.amount),0);
+ const allocations=guestBillAllocations();
+ const billTotal=before.reduce((n,o)=>n+guestBillRemaining(o,allocations),0);
+ const nextTotal=next.reduce((n,o)=>n+guestBillRemaining(o,allocations),0);
  const pending=selectedBankBalance()===null?guestCents(state.pendingTransactions):0;
  const safe=guestCents(balance)-billTotal-nextTotal-pending-guestCents(state.essentialSpending)-guestCents(state.emergencyBuffer);
  return {billTotal:billTotal/100,nextTotal:nextTotal/100,safe:safe/100};
