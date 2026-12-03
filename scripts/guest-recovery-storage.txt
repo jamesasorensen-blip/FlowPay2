@@ -1,4 +1,4 @@
-﻿  function snapshots(storage) {
+  function snapshots(storage) {
     const raw=storage.getItem(snapshotsKey);
     if(raw===null)return [];
     const rows=JSON.parse(raw);
@@ -42,10 +42,17 @@
     validate(target);
     if(journal(storage))fail('Finish the interrupted recovery before restoring.');
     if(!same(capture(storage),expected))fail('Workspace changed after the preview. Select the backup again.');
-    const changed=keys.filter(k=>expected[k]!==target[k]);
-    if(!changed.length)return false;
+    if(same(expected,target))return false;
     snapshot(storage,'Before restore',expected);
-    if(!same(capture(storage),expected))fail('Workspace changed after the preview. Select the backup again.');
+    return commitChanges(storage,expected,target);
+  }
+  function commitChanges(storage,expected,target) {
+    const categories=Object.keys(expected);
+    if(!categories.length||categories.some(k=>!keys.includes(k)||!Object.hasOwn(target,k)))fail('Unknown workspace category.');
+    if(journal(storage))fail('Finish the interrupted recovery before writing.');
+    if(categories.some(k=>storage.getItem(prefix+k)!==expected[k]))fail('Workspace changed after the preview. Select the backup again.');
+    const changed=categories.filter(k=>expected[k]!==target[k]);
+    if(!changed.length)return false;
     storage.setItem(journalKey,JSON.stringify({version:1,before:Object.fromEntries(changed.map(k=>[k,expected[k]]))}));
     try{
       for(const key of changed)if(target[key]===null)storage.removeItem(prefix+key);

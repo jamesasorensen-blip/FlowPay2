@@ -37,8 +37,8 @@
         if (validate) validate();
         const saved=state.manualTransactions?.find(row=>row.id===tx.id);
         if (saved&&Object.keys(tx).some(k=>saved[k]!==tx[k])) throw Error('This transaction reference was already used with different details.');
-        writeBudget(postDebtTransaction(state,tx,budgetDelta,billKey));
-        return apply(a,tx,debtDelta);
+        const nextBudget=postDebtTransaction(state,tx,budgetDelta,billKey)??state;
+        return apply(a,tx,debtDelta,nextBudget);
       });
     }
     function recordRefund(a) {

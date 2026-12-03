@@ -13,7 +13,21 @@ function guestMatchesBillOccurrence(key,occurrence){
   /^\d{4}-\d{2}-\d{2}$/.test(key.slice(split+1))&&key.slice(split+1,split+8)===occurrence.date.slice(0,7);
 }
 function guestOpenBills(end){
- return state.bills.flatMap(b=>b.dueDate?occurrences(b,b.dueDate,end):[]).filter(o=>!isPaid(o));
+ const exact=new Set(), months=new Set();
+ for(const entry of state.paidOccurrences||[]){
+  const key=typeof entry==='string'?entry:entry?.key;
+  if(typeof key!=='string')continue;
+  exact.add(key);
+  if(/\|\d{4}-\d{2}-\d{2}$/.test(key))months.add(key.slice(0,-3));
+ }
+ return state.bills.flatMap(b=>b.dueDate?occurrences(b,b.dueDate,end):[]).filter(o=>
+  !exact.has(o.key)&&!(o.bill.frequency==='monthly'&&months.has(o.key.slice(0,-3))));
+}
+function guestBillHasLinkedDebt(id){
+ try{
+  const saved=JSON.parse(localStorage.getItem('flowpay_guest_v2:credit-debt-v1')||'{"accounts":[]}');
+  return saved.accounts.some(account=>account.billId!=null&&String(account.billId)===String(id));
+ }catch{return true;}
 }
 function projected(start,end,includePaycheck=guestIncomeProjection){
  if(end<start)return {series:[],ins:0,outs:0};

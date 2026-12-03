@@ -373,18 +373,21 @@
             message('This refund has already been recorded or cannot be added to your balance.');
             return;
           }
-          guestStorage.setItem('budget',JSON.stringify(next));
-          state = next;
-          update({...purchase,returns:purchase.returns.map(row => row.id === item.id ? {...row,
-            receipts:row.receipts.map(entry => entry.id === receipt.id ? {...entry,recorded:true} : entry)} : row)});
+          const updated = {...purchase,returns:purchase.returns.map(row => row.id === item.id ? {...row,
+            receipts:row.receipts.map(entry => entry.id === receipt.id ? {...entry,recorded:true} : entry)} : row)};
+          const nextBook = {...book,purchases:book.purchases.map(row => row.id === purchase.id ? updated : row)};
+          const serialized = JSON.stringify(nextBook);
+          guestCommitLinkedBudget(next,'returns-v1',raw,serialized);
+          raw = serialized;
+          book = nextBook;
+          renderPage();
           render();
           renderGuestActivity();
         } catch (err) { message(err.message || 'The refund could not be recorded.'); }
       };
-      if (navigator.locks) {
-        try { await navigator.locks.request('flowpay-guest-purchase-expense',commit); }
-        catch { message('The refund could not be recorded. Reload before retrying.'); }
-      } else commit();
+      try {
+        await guestRecovery.locked(()=>navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',commit):commit());
+      } catch { message('The refund could not be recorded. Reload before retrying.'); }
     }
 
     function renderPage() {
