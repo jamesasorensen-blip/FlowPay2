@@ -220,5 +220,5 @@ const guestRecovery=(()=>{
     return {...data,...validation};
   }
   /* recovery-storage */
-  return {keys,modules,independent,limit,settingsKey,capture,same,validate,encode,decode,snapshot,snapshots,restore,recover,write,locked,commitChanges};
+  return {keys,modules,independent,limit,settingsKey,capture,same,validate,encode,decode,snapshot,snapshots,restore,recover,write,locked,commitChanges,withWriter,checkpoint,rememberDownload,guardBudgetOnly,writerKeys,clearInterruptedWriter};
 })();

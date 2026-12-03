@@ -7,7 +7,42 @@
     }
     return rows;
   }
+  const writerPrefix=prefix+'writer:';
+  let writerStorage=null;
+  let downloaded=null;
+  function withWriter(storage,fn) {
+    if(writerStorage===storage||typeof storage.length!=='number')return fn();
+    const key=writerPrefix+crypto.randomUUID();
+    storage.setItem(key,'active');
+    try {
+      if(Object.keys(storage).some(candidate=>candidate.startsWith(writerPrefix)&&candidate!==key)){
+        fail('Another tab is writing. Retry after it finishes.');
+      }
+      writerStorage=storage;
+      return fn();
+    } finally {
+      writerStorage=null;
+      storage.removeItem(key);
+    }
+  }
+  const writerKeys=storage=>Object.keys(storage).filter(k=>k.startsWith(writerPrefix));
+  function clearInterruptedWriter(storage,keys){
+    if(writerKeys(storage).some(key=>!keys.includes(key)))fail('Another writer just started. Retry after closing other FlowPay tabs.');
+    for(const key of keys)storage.removeItem(key);
+    return recover(storage);
+  }
+  function rememberDownload(records){downloaded=records;}
+  function checkpoint(storage,reason,records=capture(storage)){
+    try{return snapshot(storage,reason,records);}
+    catch(error){
+      if(same(downloaded||{},records)&&(error.name==='QuotaExceededError'||/too large/.test(error.message)))return null;
+      throw error;
+    }
+  }
   function snapshot(storage,reason,records=capture(storage)) {
+    return withWriter(storage,()=>storeSnapshot(storage,reason,records));
+  }
+  function storeSnapshot(storage,reason,records) {
     const existing=snapshots(storage);
     if(same(existing[0]?.records||{},records))return existing[0];
     const row={id:crypto.randomUUID(),created:new Date().toISOString(),reason,records};
@@ -28,7 +63,8 @@
     }
     return entry;
   }
-  function recover(storage) {
+  function recover(storage){return journal(storage)?withWriter(storage,()=>rollback(storage)):false;}
+  function rollback(storage) {
     const entry=journal(storage);
     if(!entry)return false;
     const changed=Object.entries(entry.before).filter(([key,raw])=>storage.getItem(prefix+key)!==raw);
@@ -38,15 +74,39 @@
     storage.removeItem(journalKey);
     return true;
   }
+  function guardBudgetOnly(before,after){
+    if(before.budget===after.budget)return;
+    let old;
+    try{old=JSON.parse(before.budget||'{}');}catch{old=null;}
+    const next=JSON.parse(after.budget||'{}')||{};
+    const removed=(field,id)=>{
+      if(id==null||id==='')return false;
+      const has=budget=>(budget[field]||[]).some(row=>String(row.id)===String(id));
+      return (!old||has(old))&&!has(next);
+    };
+    const debt=before['credit-debt-v1']===after['credit-debt-v1']?JSON.parse(before['credit-debt-v1']||'{}'):{};
+    const returns=before['returns-v1']===after['returns-v1']?JSON.parse(before['returns-v1']||'{}'):{};
+    const plans=before['purchase-planner-v1']===after['purchase-planner-v1']?JSON.parse(before['purchase-planner-v1']||'{}'):{};
+    const annotations=before['insights-expense-categories-v1']===after['insights-expense-categories-v1']?JSON.parse(before['insights-expense-categories-v1']||'[]'):[];
+    if((debt.accounts||[]).some(a=>removed('bills',a.billId)||(a.events||[]).some(e=>removed('manualTransactions',e.id)))||
+      (returns.purchases||[]).some(p=>removed('manualTransactions',p.expenseId)||
+       (p.returns||[]).some(r=>(r.receipts||[]).some(x=>removed('manualTransactions','return-refund:'+x.id))))||
+      (plans.completed||[]).some(p=>removed('manualTransactions',p.id))||
+      annotations.some(([id])=>removed('manualTransactions',id))){
+      fail('This budget change would remove records linked to another module. Use a complete workspace backup to restore related records together.');
+    }
+  }
   function restore(storage,expected,target) {
     validate(target);
+    guardBudgetOnly(expected,target);
     if(journal(storage))fail('Finish the interrupted recovery before restoring.');
     if(!same(capture(storage),expected))fail('Workspace changed after the preview. Select the backup again.');
     if(same(expected,target))return false;
-    snapshot(storage,'Before restore',expected);
+    checkpoint(storage,'Before restore',expected);
     return commitChanges(storage,expected,target);
   }
-  function commitChanges(storage,expected,target) {
+  function commitChanges(storage,expected,target){return withWriter(storage,()=>commit(storage,expected,target));}
+  function commit(storage,expected,target) {
     const categories=Object.keys(expected);
     if(!categories.length||categories.some(k=>!keys.includes(k)||!Object.hasOwn(target,k)))fail('Unknown workspace category.');
     if(journal(storage))fail('Finish the interrupted recovery before writing.');
@@ -75,14 +135,18 @@
     return object(oldValue)&&object(newValue)&&Object.keys(oldValue).some(k=>
       hasRemoval(oldValue[k],newValue[k])||(!(k in newValue)&&Array.isArray(oldValue[k])&&oldValue[k].length));
   }
-  function write(storage,fullKey,value,significant=false) {
+  function write(storage,key,value,significant=false,expected=storage.getItem(key)){
+    return withWriter(storage,()=>writeLocked(storage,key,value,significant,expected));
+  }
+  function writeLocked(storage,fullKey,value,significant,expected) {
     if(journal(storage))fail('An interrupted restore must finish before new changes can be saved.');
     const previous=storage.getItem(fullKey);
+    if(previous!==expected)fail('Records changed in another tab. Reopen the page before retrying.');
     if(previous===value)return;
     if(keys.includes(fullKey.slice(prefix.length))&&previous!==null) {
       let removal=significant;
       try{removal||=hasRemoval(JSON.parse(previous),JSON.parse(value));}catch{}
-      if(removal)snapshot(storage,'Before a material workspace change');
+      if(removal)checkpoint(storage,'Before a material workspace change');
     }
     storage.setItem(fullKey,value);
   }

@@ -197,7 +197,7 @@ plan('save').onclick=()=>{
  try{
   if(localStorage.getItem('flowpay_guest_v2:'+paymentKey)!==paymentRaw)throw Error('Payment records changed');
   const serialized=JSON.stringify(payments);
-  guestStorage.setItem(paymentKey,serialized);
+  guestStorage.setItem(paymentKey,serialized,paymentRaw);
   paymentRaw=serialized;
   paymentLedger=payments;
   clearPlanningEstimate();
