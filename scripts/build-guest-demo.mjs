@@ -111,8 +111,8 @@ body{padding-bottom:80px}
 #app-sidebar{overflow-y:auto;overscroll-behavior:contain}
 #guest-nav-transactions[aria-current=page]{background:#4338ca;color:white}
 #guest-nav-transactions[aria-current=page] i{color:inherit}
-:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading){scroll-margin-top:8rem}
-:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading):focus-visible{outline:2px solid #6366f1;outline-offset:4px}
+:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading,#guest-savings-goal-heading){scroll-margin-top:8rem}
+:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading,#guest-savings-goal-heading):focus-visible{outline:2px solid #6366f1;outline-offset:4px}
 #widget-safespend{background:#192752}
 #safe-to-spend-amount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #guest-safe-details summary:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}
@@ -336,6 +336,14 @@ html=replaceOnce(html,"['Date','Income','Bills','Balance']",
   "['Date','Expected income','Bills due','Projected balance']");
 html=replaceOnce(html,'table.append(body);details.append(table);forecast.append(details);',
   "table.append(body);const scroll=make('div');scroll.className='overflow-x-auto';scroll.append(table);details.append(scroll);forecast.append(details);");
+html=replaceOnce(html,
+  '<span class="text-xs font-semibold uppercase tracking-wider text-emerald-600">Target Savings Goal</span>',
+  '<h2 id="guest-savings-goal-heading" tabindex="-1" class="text-sm font-semibold text-slate-700 dark:text-slate-200">Savings goal</h2>');
+const savingsAmounts=html.match(/<div class="mt-2"><div class="[^"]*" id="required-weekly-income"[^\r\n]+\r?\n[^\r\n]+id="display-savings-goal"[^\r\n]+/)?.[0];
+if(!savingsAmounts)throw new Error('Guest build source marker missing: savings goal amounts');
+html=replaceOnce(html,savingsAmounts,'<p id="display-savings-goal" class="mt-2 text-3xl font-extrabold tabular-nums text-slate-900 dark:text-white">$0.00/mo</p>');
+html=replaceOnce(html,",\'required-weekly-income\':state.savingsGoal","");
+html=replaceOnce(html,'>Monthly Goal ($)</label>', ' for="savings-goal-input">Monthly savings target ($)</label>');
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
