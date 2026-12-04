@@ -110,24 +110,33 @@
     view.id = 'view-financial-insights';
     view.className = 'app-view hidden space-y-6';
     view.innerHTML = `
-      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4">
-        <div class="flex flex-wrap items-end justify-between gap-3">
-          <h2 class="text-xl font-bold">Monthly financial comparisons</h2>
-          <div class="flex flex-wrap gap-3">
-            <label>Month <select data-month class="p-2 rounded bg-slate-100 dark:bg-slate-700"></select></label>
-            <label>Year <select data-year class="p-2 rounded bg-slate-100 dark:bg-slate-700"></select></label>
+      <section class="insight-overview" aria-labelledby="insight-overview-title">
+        <div class="insight-heading">
+          <h2 id="insight-overview-title" tabindex="-1">Monthly overview</h2>
+          <div class="insight-period">
+            <div><label for="insight-month">Month</label><select id="insight-month" data-month></select></div>
+            <div><label for="insight-year">Year</label><select id="insight-year" data-year></select></div>
           </div>
         </div>
-        <div data-totals class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
-        <p data-comparison-period class="text-sm text-slate-500 dark:text-slate-300"></p>
-        <div data-comparison class="grid sm:grid-cols-2 gap-3"></div>
-        <div data-planned class="flex flex-wrap gap-4 text-sm"></div>
-        <p class="text-sm text-slate-500 dark:text-slate-300">Received paychecks and manual cash activity are included. Tax-only entries, marked transfers, and bill schedule checkmarks are excluded. A missing amount means there are no qualifying records for that measure.</p>
-      </article>
-      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4">
-        <h2 class="text-lg font-bold">Income and expense history</h2>
-        <div data-history class="space-y-3"></div>
-      </article>`;
+        <section class="insight-group" aria-labelledby="insight-month-title">
+          <h3 id="insight-month-title">Your month</h3>
+          <div data-totals class="insight-metrics"></div>
+        </section>
+        <section class="insight-group" aria-labelledby="insight-comparison-title">
+          <h3 id="insight-comparison-title">Compared with last month</h3>
+          <p data-comparison-period class="insight-note"></p>
+          <div data-comparison class="insight-metrics"></div>
+        </section>
+        <section class="insight-group" aria-labelledby="insight-ahead-title">
+          <h3 id="insight-ahead-title">Income yet to arrive</h3>
+          <div data-planned class="insight-metrics"></div>
+        </section>
+        <p class="insight-note">Totals include received paychecks and manual cash activity. Tax-only entries, marked transfers, and bill schedule checkmarks are excluded. Missing amounts indicate there are no qualifying records.</p>
+      </section>
+      <details class="insight-history">
+        <summary>Income and expense history</summary>
+        <div data-history></div>
+      </details>`;
     dashboard.after(view);
     const renderDetails = guestMountInsightDetails(view);
     const region = name => view.querySelector('[data-' + name + ']');
@@ -142,9 +151,8 @@
     }
     function tile(label, value) {
       const box = document.createElement('div');
-      box.className = 'rounded-xl bg-slate-100 dark:bg-slate-700 p-3';
+      box.className = 'insight-metric';
       const title = document.createElement('p'), amount = document.createElement('strong');
-      title.className = 'text-sm';
       title.textContent = label;
       amount.textContent = value;
       box.append(title, amount);
@@ -159,7 +167,7 @@
       if (cents) {
         const favorable = expense ? cents < 0 : cents > 0;
         box.lastElementChild.className = favorable
-          ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300';
+          ? 'insight-favorable' : 'insight-unfavorable';
         box.lastElementChild.setAttribute('aria-label', (favorable ? 'Favorable change: ' : 'Unfavorable change: ') + box.lastElementChild.textContent);
       }
       return box;
@@ -175,7 +183,7 @@
         title.className = 'text-sm font-semibold';
         title.textContent = monthLabel(key);
         row.append(title);
-        for (const [kind, label, color] of [['income', 'Income', 'bg-emerald-500'], ['expense', 'Expenses', 'bg-rose-500']]) {
+        for (const [kind, label, color] of [['income', 'Income', 'insight-bar-income'], ['expense', 'Expenses', 'insight-bar-expense']]) {
           const item = document.createElement('div'), text = document.createElement('span');
           item.className = 'flex items-center gap-2 text-xs';
           text.className = 'shrink-0 min-w-32';
@@ -183,7 +191,7 @@
           item.append(text);
           if (values[i][kind] !== null) {
             const bar = document.createElement('span');
-            bar.className = (values[i][kind] < 0 ? 'bg-emerald-500' : color) + ' inline-block h-2 rounded-full';
+            bar.className = (values[i][kind] < 0 ? 'insight-bar-income' : color) + ' inline-block h-2 rounded-full';
             bar.style.width = (100 * Math.abs(values[i][kind]) / max) + '%';
             bar.setAttribute('aria-hidden', 'true');
             item.append(bar);
@@ -227,6 +235,9 @@
         renderInsights();
       }
     };
-    link.addEventListener('click', () => switchPage('financial-insights'));
+    link.addEventListener('click', () => {
+      switchPage('financial-insights');
+      view.querySelector('#insight-overview-title').focus();
+    });
   });
 })();

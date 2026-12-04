@@ -1,0 +1,68 @@
+/* Full Guest Financial Insights reference theme. */
+#view-financial-insights {
+  --insight-canvas: #f8f9f6;
+  --insight-surface: #fff;
+  --insight-text: #192622;
+  --insight-muted: #52635c;
+  --insight-rule: #cbd6d0;
+  --insight-accent: #12695c;
+  --insight-good: #146343;
+  --insight-bad: #a53442;
+  --insight-potential: #6846a0;
+  color: var(--insight-text);
+  background: var(--insight-canvas);
+  padding: clamp(1rem, 3vw, 2.5rem);
+  border-radius: 1rem;
+}
+.dark #view-financial-insights {
+  --insight-canvas: #17201e;
+  --insight-surface: #202c28;
+  --insight-text: #eff7f1;
+  --insight-muted: #b0c3b9;
+  --insight-rule: #465950;
+  --insight-accent: #79d6c1;
+  --insight-good: #8cddb0;
+  --insight-bad: #ffadb7;
+  --insight-potential: #d1baff;
+}
+.insight-overview { display: grid; gap: 1.5rem; }
+.insight-heading, .insight-period {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.insight-heading { justify-content: space-between; }
+.insight-heading h2 { font-size: clamp(1.5rem, 3vw, 2.25rem); font-weight: 650; line-height: 1.12; }
+.insight-period label { display: grid; gap: .25rem; font-size: .875rem; }
+.insight-period select {
+  min-height: 44px;
+  padding: .45rem .6rem;
+  border: 1px solid var(--insight-rule);
+  border-radius: .5rem;
+  background: var(--insight-surface);
+  color: var(--insight-text);
+}
+#view-financial-insights :focus-visible { outline: 2px solid var(--insight-accent); outline-offset: 3px; }
+.insight-group { border-top: 1px solid var(--insight-rule); padding-top: 1rem; }
+.insight-group h3 { font-size: 1.125rem; font-weight: 650; }
+.insight-note, .insight-metric p { color: var(--insight-muted); font-size: .875rem; line-height: 1.5; }
+.insight-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .5rem 1rem;
+}
+.insight-metric { min-width: 0; padding: .65rem 0; overflow-wrap: anywhere; }
+.insight-metric strong { display: block; font-size: 1rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+[data-totals] .insight-metric strong { font-size: clamp(1rem, 2vw, 1.45rem); }
+.insight-favorable { color: var(--insight-good); }
+.insight-unfavorable { color: var(--insight-bad); }
+[data-planned] .insight-metric:first-child strong { color: var(--insight-accent); }
+[data-planned] .insight-metric:nth-child(2) strong { color: var(--insight-potential); }
+.insight-history { padding: 1rem; border-radius: .75rem; background: var(--insight-surface); border: 1px solid var(--insight-rule); }
+.insight-history summary { min-height: 44px; padding: .55rem 0; cursor: pointer; font-weight: 650; }
+.insight-history [data-history] > div { padding: .6rem 0; border-top: 1px solid var(--insight-rule); }
+.insight-bar-income { background: var(--insight-accent); }
+.insight-bar-expense { background: var(--insight-bad); }
+.insight-period > div { min-width: 0; }
+.insight-period select { max-inline-size: 100%; }
