@@ -70,11 +70,50 @@
           if(window.confirm('Archive this account and keep its financial history?'))put('accounts',{...a,archived:true});
         }));
         else item.append(tag('p','Accounts can be archived after settling the balance and unlinking the active bill.'));
-        const history=tag('details','');
-        history.append(tag('summary','Balance history and recorded activity'));
-        for (const row of [...a.history].reverse()) history.append(tag('p',date(row.date)+' · '+dollars(row.balance)));
-        for (const event of [...a.events].reverse()) history.append(tag('p',date(event.date)+' · '+event.name+
-          (event.principal==null?'':' · Principal '+dollars(event.principal)+' · Interest '+dollars(event.interest)+' · Fees '+dollars(event.fees))));
+        const history=tag('details','','space-y-2');
+        history.append(tag('summary','Recorded balance history and activity','font-semibold cursor-pointer'));
+        const records=(a.history??[]).filter(row=>row&&typeof row.date==='string'&&Number.isSafeInteger(row.balance))
+          .sort((first,last)=>first.date.localeCompare(last.date));
+        if(!records.length)history.append(tag('p','No balance history recorded yet.','text-sm'));
+        if(records.length>1){
+          const first=records[0], last=records.at(-1), change=last.balance-first.balance;
+          const changeLabel=change===0?'No change':dollars(Math.abs(change))+(change<0?' lower':' higher');
+          history.append(tag('p',changeLabel+' from '+date(first.date)+' to '+date(last.date)+'.','text-sm'));
+          const recent=records.slice(-12);
+          const max=recent.reduce((largest,row)=>Math.max(largest,Math.abs(row.balance)),0);
+          if(max>0){
+            const plot=tag('div','','flex items-end gap-1 h-16');
+            plot.setAttribute('aria-hidden','true');
+            for(const row of recent){
+              const bar=tag('span','','flex-1 rounded-t '+(row.balance<0?'bg-emerald-500':'bg-indigo-500'));
+              bar.style.height=100*Math.abs(row.balance)/max+'%';
+              plot.append(bar);
+            }
+            history.append(tag('p','Latest '+recent.length+' recorded balances, oldest to newest.','text-sm'),plot);
+          }
+        }
+        if(records.length){
+          const table=tag('table','','w-full text-left text-sm');
+          const header=table.createTHead().insertRow();
+          for(const label of ['Date','Recorded balance']){
+            const cell=tag('th',label,'py-1 pr-2');
+            cell.scope='col';
+            header.append(cell);
+          }
+          const rows=table.createTBody();
+          for(const record of [...records].reverse()){
+            const row=rows.insertRow();
+            row.append(tag('td',date(record.date),'py-1 pr-2'),
+              tag('td',record.balance<0?dollars(-record.balance)+' card credit':dollars(record.balance),'tabular-nums'));
+          }
+          history.append(table);
+        }
+        const events=a.events??[];
+        if(events.length){
+          history.append(tag('h4','Recorded activity','font-semibold'));
+          for(const event of [...events].reverse())history.append(tag('p',date(event.date)+' · '+event.name+
+            (event.principal==null?'':' · Principal '+dollars(event.principal)+' · Interest '+dollars(event.interest)+' · Fees '+dollars(event.fees))));
+        }
         item.append(history);
         body.append(item);
       }
