@@ -18,6 +18,54 @@ function guestOpenTransactions() {
   document.getElementById('guest-transaction-heading')?.focus();
 }
 
+function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
+  const entries = Object.entries(views);
+  let selected = 0;
+  const controls = entries.map(([label], index) => {
+    const control = button(label, () => select(index));
+    control.id = panel.id + '-tab-' + index;
+    control.classList.add('min-h-11');
+    control.setAttribute('role', 'tab');
+    control.setAttribute('aria-controls', panel.id);
+    tabs.append(control);
+    return control;
+  });
+
+  function draw() {
+    panel.replaceChildren();
+    controls.forEach((control, index) => {
+      const active = index === selected;
+      control.setAttribute('aria-selected', String(active));
+      control.tabIndex = active ? 0 : -1;
+      control.classList.toggle('fp-primary', active);
+    });
+    panel.setAttribute('aria-labelledby', controls[selected].id);
+    if (hasRecords()) entries[selected][1]();
+  }
+
+  function select(index) {
+    selected = index;
+    clearStatus('');
+    draw();
+    controls[index].focus();
+  }
+
+  tabs.addEventListener('keydown', event => {
+    const index = controls.indexOf(event.target);
+    if (index < 0) return;
+    const next = new Map([
+      ['ArrowLeft', (index + controls.length - 1) % controls.length],
+      ['ArrowRight', (index + 1) % controls.length],
+      ['Home', 0],
+      ['End', controls.length - 1]
+    ]).get(event.key);
+    if (next === undefined) return;
+    event.preventDefault();
+    select(next);
+  });
+  return draw;
+}
+
 (function () {
   'use strict';
 
