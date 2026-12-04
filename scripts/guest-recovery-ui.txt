@@ -13,7 +13,7 @@
     view.id='view-'+page;
     view.className='app-view hidden space-y-4';
     view.innerHTML='<div class="rounded-2xl bg-white dark:bg-slate-800 shadow p-4 space-y-3">'+
-      '<h1 class="text-xl font-bold">Data Protection &amp; Recovery</h1><p>Backups and restore processing stay on this device. Clearing browser data can remove this workspace and its local snapshots.</p>'+
+      '<h1 id="guest-recovery-heading" tabindex="-1" class="text-xl font-bold">Data Protection &amp; Recovery</h1><p>Backups and restore processing stay on this device. Clearing browser data can remove this workspace and its local snapshots.</p>'+
       '<p data-status role="status"></p><h2 class="font-bold">Portable workspace backup</h2>'+
       '<label class="block">Optional backup password <input data-password type="password" autocomplete="new-password" maxlength="1024" class="block w-full max-w-md rounded bg-slate-100 dark:bg-slate-700 p-2"></label>'+
       '<p class="text-sm">Use at least 12 characters for encryption. Forgotten backup passwords cannot be recovered.</p>'+
@@ -205,7 +205,10 @@
       health();
       displaySnapshots();
     };
-    link.addEventListener('click',()=>switchPage(page));
+    link.addEventListener('click',()=>{
+      switchPage(page);
+      view.querySelector('#guest-recovery-heading').focus();
+    });
     window.addEventListener('storage',event=>{
       if(!guestRecovery.keys.some(k=>event.key==='flowpay_guest_v2:'+k))return;
       if(preview)setStatus('Workspace changed in another tab. Select the backup again before restoring.');
