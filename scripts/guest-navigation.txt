@@ -96,6 +96,24 @@ function guestOpenTransactions() {
       });
     }
 
+    const dismissWelcome = document.getElementById('guest-banner-dismiss');
+    const pageTitle = document.getElementById('header-page-title');
+    if (dismissWelcome && pageTitle) {
+      pageTitle.tabIndex = -1;
+      dismissWelcome.addEventListener('click', () => pageTitle.focus());
+      document.getElementById('guest-welcome-dashboard')?.addEventListener('click', () => {
+        switchPage('dashboard');
+        dismissWelcome.click();
+      });
+      document.getElementById('guest-welcome-setup')?.addEventListener('click', () => {
+        settingsButton?.focus();
+        settingsButton?.click();
+        const setup = document.getElementById('guest-budget-setup');
+        setup.open = true;
+        setup.querySelector('summary').focus();
+      });
+    }
+
     const nav = document.querySelector('#app-sidebar nav');
     if (!nav) return;
 

@@ -16,6 +16,8 @@ function guestCommitLinkedBudget(next,module,oldRaw,newRaw,related){
  state=next;
 }
 function guestReset(sample){
+ const replacement=sample?'the sample budget':'an empty budget';
+ if(!window.confirm('Replace your current budget with '+replacement+'?'))return;
  const next=sample?guestSample():guestEmpty();
  try{
   return guestRecovery.withWriter(localStorage,()=>{
@@ -146,9 +148,7 @@ function renderGuestActivity(){
 }
 document.addEventListener('DOMContentLoaded',()=>{
  const restore=document.createElement('button');restore.id='guest-restore';restore.type='button';restore.className='fp-ui-btn';restore.textContent='Undo budget reset';restore.hidden=!guestStorage.getItem('previous-budget');$('guest-clear').after(restore);
- $('guest-empty').addEventListener('click',()=>guestReset(false));
  $('guest-sample').addEventListener('click',()=>guestReset(true));
- $('guest-clear').textContent='Clear guest budget';
  $('guest-clear').addEventListener('click',()=>guestReset(false));
  restore.addEventListener('click',()=>{if(!window.confirm('Replace the current budget with the previous reset copy?'))return;try{guestRecovery.withWriter(localStorage,()=>{const prior=JSON.parse(guestStorage.getItem('previous-budget')||'null');if(!prior||typeof prior.balance!=='number'||!Number.isFinite(prior.balance))throw Error('Invalid backup');const records=guestRecovery.capture(localStorage);guestRecovery.guardBudgetOnly(records,{...records,budget:JSON.stringify(prior)});guestRecovery.checkpoint(localStorage,'Before legacy budget restore');guestStorage.setItem('budget',JSON.stringify(prior));state=prior;save();reorder();render();renderGuestActivity();toast('Previous guest budget restored.');});}catch(error){toast(error.message,true)}});
  $('guest-export').addEventListener('click',()=>{

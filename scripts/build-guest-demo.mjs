@@ -95,6 +95,14 @@ html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`
     <button type="button" id="guest-export" class="fp-ui-btn">Export budget only</button>
   </div>
 </section>
+<details id="guest-budget-setup" class="space-y-2">
+  <summary class="cursor-pointer font-semibold">Replace this budget</summary>
+  <p class="text-sm">These actions replace the current budget. Download a workspace backup first if you want to keep a separate copy.</p>
+  <div class="flex flex-wrap gap-2">
+    <button type="button" id="guest-clear" class="fp-ui-btn">Start with an empty budget</button>
+    <button type="button" id="guest-sample" class="fp-ui-btn">Load the sample budget</button>
+  </div>
+</details>
 <button type="button" class="close-modal-btn fp-ui-btn">Close</button>
 </div></div>
 `);
@@ -102,9 +110,9 @@ html=html.replace(/<button id="btn-logout"[\s\S]*?<\/button>/,'');
 html=html.replace('aria-label="Account Settings"','aria-label="Guest workspace settings"');
 html=replaceOnce(html,'<body', '<body'); // Explicit fail-fast check above remains effective.
 const banner=`<aside id="guest-banner" class="px-4 sm:px-8 py-3 bg-indigo-50 dark:bg-slate-800 border-b border-indigo-200 dark:border-slate-700 text-slate-900 dark:text-white">
-<div class="flex flex-wrap items-center gap-2"><strong>Guest workspace</strong><span class="text-xs">Try the full manual budgeting tools. No login or bank connection.</span></div>
-<p class="text-xs my-2">Sample data on first visit. Enter your own bills, income, balances, and expenses. Stored only in this browser; clearing browser data removes it. <span id="guest-save-status" role="status">No online sync</span></p>
-<div class="flex gap-2 flex-wrap"><button type="button" id="guest-empty" class="fp-ui-btn">Start with my own empty budget</button><button type="button" id="guest-sample" class="fp-ui-btn">Restore sample budget</button><button type="button" id="guest-clear" class="fp-ui-btn">Clear guest data</button></div>
+<div class="flex items-center justify-between gap-2"><strong>Guest workspace</strong></div>
+<p class="text-sm my-2">Your first visit starts with a sample balance, bills, and a paycheck. This browser stores your workspace. <span id="guest-save-status" role="status">No online sync</span></p>
+<div class="flex flex-wrap gap-2"><button type="button" id="guest-welcome-dashboard" class="fp-ui-btn fp-primary">View dashboard</button><button type="button" id="guest-welcome-setup" class="fp-ui-btn">Budget setup</button></div>
 </aside>`;
 html=html.replace(/(<body[^>]*>)/,'$1'+banner);
 html=html.replace('</head>',`<style>
