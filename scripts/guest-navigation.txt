@@ -104,23 +104,28 @@ function guestOpenTransactions() {
       group.setAttribute('role', 'group');
       group.setAttribute('aria-labelledby', heading.id);
       group.append(heading, ...items);
-      if (pages[0] === 'calendar') {
-        const income = () => guestOpenDashboardSection('guest-pay-schedule-heading',
-          () => document.getElementById('guest-pay-open')?.click());
-        const shortcuts = [
-          ['income', 'Income', 'fa-wallet', income],
+      const shortcuts = {
+        calendar: [
+          ['income', 'Income', 'fa-wallet', () => guestOpenDashboardSection('guest-pay-schedule-heading',
+            () => document.getElementById('guest-pay-open')?.click())],
           ['bills', 'Bills', 'fa-file-invoice-dollar', guestOpenBillSchedule]
-        ];
-        for (const [id, text, icon, action] of shortcuts) {
-          const button = items[0].cloneNode(true);
-          delete button.dataset.page;
-          button.classList.remove('nav-link');
-          button.id = 'guest-nav-' + id;
-          button.querySelector('span').textContent = text;
-          button.querySelector('i').classList.replace('fa-calendar-days', icon);
-          button.addEventListener('click', action);
-          group.insertBefore(button, items[0]);
-        }
+        ],
+        projection: [
+          ['savings', 'Savings goal', 'fa-bullseye', () => guestOpenDashboardSection('guest-savings-goal-heading', () => {
+            document.getElementById('open-savings-btn')?.click();
+            document.getElementById('savings-goal-input')?.focus();
+          })]
+        ]
+      };
+      for (const [id, text, icon, action] of shortcuts[pages[0]] ?? []) {
+        const button = items[0].cloneNode(true);
+        delete button.dataset.page;
+        button.classList.remove('nav-link');
+        button.id = 'guest-nav-' + id;
+        button.querySelector('span').textContent = text;
+        button.querySelector('i').className = 'fa-solid ' + icon + ' text-sm w-5 text-center text-indigo-500';
+        button.addEventListener('click', action);
+        group.insertBefore(button, id === 'savings' ? items[1] ?? null : items[0]);
       }
       nav.append(group);
     }
