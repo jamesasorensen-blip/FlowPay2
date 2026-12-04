@@ -1,13 +1,18 @@
-function guestOpenBillSchedule() {
+function guestOpenDashboardSection(headingId, openFallback) {
   switchPage('dashboard');
-  const heading = document.getElementById('guest-bill-schedule-heading');
+  const heading = document.getElementById(headingId);
   if (!heading?.getClientRects().length) {
-    openActiveMonthBillsModal();
+    openFallback();
     return;
   }
   heading.focus({preventScroll: true});
   heading.scrollIntoView({block: 'start'});
 }
+
+function guestOpenBillSchedule() {
+  guestOpenDashboardSection('guest-bill-schedule-heading', openActiveMonthBillsModal);
+}
+
 (function () {
   'use strict';
 
@@ -39,14 +44,22 @@ function guestOpenBillSchedule() {
       group.setAttribute('aria-labelledby', heading.id);
       group.append(heading, ...items);
       if (pages[0] === 'calendar') {
-        const bills = items[0].cloneNode(true);
-        delete bills.dataset.page;
-        bills.classList.remove('nav-link');
-        bills.id = 'guest-nav-bills';
-        bills.querySelector('span').textContent = 'Bills';
-        bills.querySelector('i').classList.replace('fa-calendar-days', 'fa-file-invoice-dollar');
-        bills.addEventListener('click', guestOpenBillSchedule);
-        heading.after(bills);
+        const income = () => guestOpenDashboardSection('guest-pay-schedule-heading',
+          () => document.getElementById('guest-pay-open')?.click());
+        const shortcuts = [
+          ['income', 'Income', 'fa-wallet', income],
+          ['bills', 'Bills', 'fa-file-invoice-dollar', guestOpenBillSchedule]
+        ];
+        for (const [id, text, icon, action] of shortcuts) {
+          const button = items[0].cloneNode(true);
+          delete button.dataset.page;
+          button.classList.remove('nav-link');
+          button.id = 'guest-nav-' + id;
+          button.querySelector('span').textContent = text;
+          button.querySelector('i').classList.replace('fa-calendar-days', icon);
+          button.addEventListener('click', action);
+          group.insertBefore(button, items[0]);
+        }
       }
       nav.append(group);
     }
