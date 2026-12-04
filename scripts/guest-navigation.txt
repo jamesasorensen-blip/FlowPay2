@@ -162,6 +162,48 @@ function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
       });
     }
 
+    const sidebar = document.getElementById('app-sidebar');
+    const menuButton = document.getElementById('hamburger-menu-btn');
+    const closeButton = document.getElementById('close-sidebar-btn');
+    if (sidebar && menuButton && closeButton) {
+      menuButton.setAttribute('aria-controls', sidebar.id);
+      sidebar.setAttribute('role', 'dialog');
+      sidebar.setAttribute('aria-modal', 'true');
+      sidebar.setAttribute('aria-label', 'Navigation menu');
+
+      function syncSidebar() {
+        const open = !sidebar.classList.contains('-translate-x-full');
+        const focusWasInside = sidebar.contains(document.activeElement);
+        menuButton.setAttribute('aria-expanded', String(open));
+        sidebar.inert = !open;
+        if (open && !focusWasInside) closeButton.focus();
+        if (!open && focusWasInside) menuButton.focus();
+      }
+
+      new MutationObserver(syncSidebar).observe(sidebar, {attributes: true, attributeFilter: ['class']});
+      syncSidebar();
+
+      sidebar.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeSidebar();
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        const controls = [...sidebar.querySelectorAll('button, a[href]')]
+          .filter(control => !control.disabled && control.getClientRects().length);
+        const first = controls[0], last = controls.at(-1);
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
+
     const nav = document.querySelector('#app-sidebar nav');
     if (!nav) return;
 
