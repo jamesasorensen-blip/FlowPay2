@@ -67,6 +67,35 @@ function guestOpenTransactions() {
       syncCalendarMonth();
     }
 
+    const settings = document.getElementById('modal-settings');
+    const themeButton = document.getElementById('guest-settings-theme');
+    const settingsButton = document.getElementById('btn-settings');
+    if (settings && themeButton && settingsButton) {
+      const updateThemeToggle = () => themeButton.setAttribute('aria-pressed',
+        String(document.documentElement.classList.contains('dark')));
+      settingsButton.addEventListener('click', updateThemeToggle);
+      themeButton.addEventListener('click', () => {
+        document.getElementById('theme-toggle-btn').click();
+        updateThemeToggle();
+      });
+      document.getElementById('guest-settings-recovery').addEventListener('click', () => {
+        closeModal('modal-settings');
+        document.querySelector('#app-sidebar [data-page="data-recovery"]')?.click();
+      });
+      settings.addEventListener('keydown', event => {
+        if (event.key !== 'Tab') return;
+        const buttons = settings.querySelectorAll('button');
+        const first = buttons[0], last = buttons[buttons.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
+
     const nav = document.querySelector('#app-sidebar nav');
     if (!nav) return;
 
@@ -116,6 +145,13 @@ function guestOpenTransactions() {
             document.getElementById('savings-goal-input')?.focus();
           })]
         ],
+        'data-recovery': [
+          ['preferences', 'Preferences', 'fa-gear', () => {
+            closeSidebar();
+            settingsButton?.focus();
+            settingsButton?.click();
+          }]
+        ],
         'credit-debt': [
           ['tax', 'Tax Center', 'fa-file-invoice', () => {
             closeSidebar();
@@ -132,7 +168,7 @@ function guestOpenTransactions() {
         button.querySelector('span').textContent = text;
         button.querySelector('i').className = 'fa-solid ' + icon + ' text-sm w-5 text-center text-indigo-500';
         button.addEventListener('click', action);
-        group.insertBefore(button, pages[0] === 'calendar' ? items[0] : items[1] ?? null);
+        group.insertBefore(button, pages.length === 1 ? items[0] : items[1] ?? null);
       }
       nav.append(group);
     }

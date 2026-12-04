@@ -81,10 +81,20 @@ html=html.slice(0,adapterStart)+html.slice(adapterStart,adapterEnd).replaceAll('
 html=replaceOnce(html,'<!-- AUTHENTICATION & REGISTRATION MODAL GATE -->','<!-- Guest workspace: no authentication controls -->');
 html=html.replace(/<div id="auth-modal"[\s\S]*?(?=    <!--)/,'');
 html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`<div id="modal-settings" class="fixed inset-0 bg-slate-950/80 z-[110] hidden items-center justify-center p-4">
-<div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4">
-<h2 class="font-bold text-lg">Guest workspace settings</h2>
-<p class="text-sm">Your entries stay in this browser. They are not encrypted, backed up online, or shared with the FlowPay owner. Anyone using this browser profile can view them. Bank linking and account security require a signed-in account.</p>
-<button type="button" id="guest-export" class="fp-ui-btn">Export my guest budget</button>
+<div role="dialog" aria-modal="true" aria-labelledby="guest-settings-heading" class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4">
+<h2 id="guest-settings-heading" class="font-bold text-lg">Guest workspace settings</h2>
+<section aria-labelledby="guest-settings-preferences" class="space-y-2">
+  <h3 id="guest-settings-preferences" class="font-semibold">Preferences</h3>
+  <button type="button" id="guest-settings-theme" class="fp-ui-btn" aria-pressed="false">Dark mode</button>
+</section>
+<section aria-labelledby="guest-settings-data" class="space-y-2">
+  <h3 id="guest-settings-data" class="font-semibold">Browser data and backups</h3>
+  <p class="text-sm">This browser profile stores your workspace locally. Anyone with access to this profile can view it. Download a workspace backup to keep a copy elsewhere.</p>
+  <div class="flex flex-wrap gap-2">
+    <button type="button" id="guest-settings-recovery" class="fp-ui-btn">Data Protection &amp; Recovery</button>
+    <button type="button" id="guest-export" class="fp-ui-btn">Export budget only</button>
+  </div>
+</section>
 <button type="button" class="close-modal-btn fp-ui-btn">Close</button>
 </div></div>
 `);
