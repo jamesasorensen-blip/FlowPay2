@@ -13,6 +13,11 @@ function guestOpenBillSchedule() {
   guestOpenDashboardSection('guest-bill-schedule-heading', openActiveMonthBillsModal);
 }
 
+function guestOpenTransactions() {
+  switchPage('guest-activity');
+  document.getElementById('guest-transaction-heading')?.focus();
+}
+
 (function () {
   'use strict';
 
@@ -22,12 +27,23 @@ function guestOpenBillSchedule() {
 
     const groups = [
       ['Overview', ['dashboard', 'financial-insights']],
-      ['Money management', ['calendar']],
+      ['Money management', ['calendar', 'guest-activity']],
       ['Planning', ['projection', 'purchase-planner']],
       ['Shopping', ['smart-shopping', 'returns-refunds']],
       ['Financial tools', ['credit-debt', 'calculator']],
       ['Settings', ['data-recovery']]
     ];
+    const calendar = nav.querySelector('button[data-page="calendar"]');
+    if (calendar && document.getElementById('view-guest-activity')) {
+      const transactions = calendar.cloneNode(true);
+      transactions.dataset.page = 'guest-activity';
+      transactions.id = 'guest-nav-transactions';
+      transactions.classList.remove('nav-link');
+      transactions.querySelector('span').textContent = 'Transactions';
+      transactions.querySelector('i').classList.replace('fa-calendar-days', 'fa-list');
+      transactions.addEventListener('click', guestOpenTransactions);
+      calendar.after(transactions);
+    }
     const links = [...nav.querySelectorAll('button[data-page]')];
     const byPage = new Map(links.map(link => [link.dataset.page, link]));
     nav.setAttribute('aria-label', 'Main navigation');
