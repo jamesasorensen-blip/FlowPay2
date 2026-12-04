@@ -108,8 +108,8 @@ body{padding-bottom:80px}
 #modal-settings>div{max-height:85vh;overflow:auto}
 @media(max-width:640px){#fp4-shortcuts{display:none}#header-page-title{font-size:16px}header:has(#header-page-title){padding:12px}#fp-toolbar .fp-label{display:inline}#fp-toolbar{gap:7px}#fp2-save-status{white-space:normal}#guest-banner{font-size:12px}}
 #app-sidebar{overflow-y:auto;overscroll-behavior:contain}
-#guest-bill-schedule-heading{scroll-margin-top:8rem}
-#guest-bill-schedule-heading:focus-visible{outline:2px solid #6366f1;outline-offset:4px}
+:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading){scroll-margin-top:8rem}
+:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading):focus-visible{outline:2px solid #6366f1;outline-offset:4px}
 #widget-safespend{background:#192752}
 #safe-to-spend-amount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #guest-safe-details summary:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}
