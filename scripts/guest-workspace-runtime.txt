@@ -158,7 +158,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  });
  const main=$('view-dashboard').parentElement;
  const view=document.createElement('section');view.id='view-guest-activity';view.className='app-view guest-tool hidden space-y-6';
- view.innerHTML=`<article class="guest-surface space-y-4"><h2 id="guest-transaction-heading" tabindex="-1" class="font-bold text-xl">Manual transactions & activity</h2><p class="text-sm text-slate-500 dark:text-slate-300">Expenses subtract from your current balance; deposits add to it. Use scheduled paychecks for future income. Enter only transactions that are not already included in your starting balance. Marking a bill paid updates its schedule; it does not change your balance.</p><form id="guest-transaction-form" class="grid sm:grid-cols-2 gap-3"><label class="text-sm">Description<input id="guest-tx-name" required maxlength="120" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Amount<input id="guest-tx-amount" type="number" min="0.01" step="0.01" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Date<input id="guest-tx-date" type="date" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Type<select id="guest-tx-type" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"><option value="expense">Expense</option><option value="income">Deposit received</option></select></label><button type="submit" class="fp-ui-btn fp-primary">Save manual transaction</button></form><div class="grid gap-3 sm:grid-cols-2"><label class="block text-sm font-semibold">Search descriptions<input id="guest-transaction-search" type="search" autocomplete="off" class="mt-1 block w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"></label><label class="block text-sm font-semibold">Transaction type<select id="guest-transaction-type-filter" class="mt-1 block w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"><option value="">All transactions</option><option value="expense">Expenses</option><option value="income">Deposits</option></select></label><label class="block text-sm font-semibold">From date<input type="date" id="guest-transaction-from" class="mt-1 block w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"></label><label class="block text-sm font-semibold">Through date<input type="date" id="guest-transaction-through" class="mt-1 block w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"></label></div><button type="button" id="guest-transaction-filter-clear" class="fp-ui-btn">Clear filters</button><p id="guest-transaction-search-status" role="status" class="text-sm text-slate-600 dark:text-slate-300 empty:hidden"></p><div id="guest-manual-list"></div><button id="guest-activity-more" type="button" class="fp-ui-btn" hidden>Show older transactions</button></article><article class="guest-surface"><h2 class="font-bold text-lg">Recent budget activity</h2><div id="guest-recent-activity"></div></article>`;
+ view.innerHTML=`<article class="guest-surface space-y-4"><h2 id="guest-transaction-heading" tabindex="-1" class="font-bold text-xl">Manual transactions & activity</h2><p class="text-sm text-slate-500 dark:text-slate-300">Expenses subtract from your current balance; deposits add to it. Use scheduled paychecks for future income. Enter only transactions that are not already included in your starting balance. Marking a bill paid updates its schedule; it does not change your balance.</p><form id="guest-transaction-form" class="grid sm:grid-cols-2 gap-3"><label class="text-sm">Description<input id="guest-tx-name" required maxlength="120" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Amount ($)<input id="guest-tx-amount" type="number" min="0.01" step="0.01" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Date<input id="guest-tx-date" type="date" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Type<select id="guest-tx-type" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"><option value="expense">Expense</option><option value="income">Deposit received</option></select></label><button type="submit" class="fp-ui-btn fp-primary">Save manual transaction</button></form><div class="space-y-1"><p id="guest-transaction-error" role="alert" class="text-sm font-medium text-rose-700 dark:text-rose-300"></p><p id="guest-transaction-saved" role="status" class="text-sm font-medium text-emerald-700 dark:text-emerald-300"></p></div><div class="grid gap-3 sm:grid-cols-2"><label class="block text-sm font-semibold">Search descriptions<input id="guest-transaction-search" type="search" autocomplete="off" class="mt-1 block w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"></label><label class="block text-sm font-semibold">Transaction type<select id="guest-transaction-type-filter" class="mt-1 block w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"><option value="">All transactions</option><option value="expense">Expenses</option><option value="income">Deposits</option></select></label><label class="block text-sm font-semibold">From date<input type="date" id="guest-transaction-from" class="mt-1 block w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"></label><label class="block text-sm font-semibold">Through date<input type="date" id="guest-transaction-through" class="mt-1 block w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"></label></div><button type="button" id="guest-transaction-filter-clear" class="fp-ui-btn">Clear filters</button><p id="guest-transaction-search-status" role="status" class="text-sm text-slate-600 dark:text-slate-300 empty:hidden"></p><div id="guest-manual-list"></div><button id="guest-activity-more" type="button" class="fp-ui-btn" hidden>Show older transactions</button></article><article class="guest-surface"><h2 class="font-bold text-lg">Recent budget activity</h2><div id="guest-recent-activity"></div></article>`;
  const editor=document.createElement('dialog');
  editor.id='guest-transaction-editor';
  editor.className='rounded-2xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white p-4';
@@ -191,21 +191,61 @@ document.addEventListener('DOMContentLoaded',()=>{
   renderGuestActivity();
   $('guest-manual-list').children[previous]?.focus();
  };
- $('guest-transaction-form').addEventListener('submit',e=>{
-  e.preventDefault();const amount=num($('guest-tx-amount').value),name=$('guest-tx-name').value.trim(),when=$('guest-tx-date').value,type=$('guest-tx-type').value;
-  if(!name||!Number.isFinite(amount)||amount<=0||!when||!['expense','income'].includes(type)){toast('Enter a description, positive amount, and date.',true);return}
-  if(when>day()){toast('Use the calendar or paycheck tools for future income and bills.',true);return}
-  const cents=Math.round(amount*100), balanceCents=Math.round(state.balance*100);
-  if(!Number.isSafeInteger(cents)||cents<=0||!Number.isSafeInteger(balanceCents+(type==='expense'?-cents:cents))){toast('Enter a valid currency amount.',true);return}
-  state.manualTransactions??=[];
-  if(type==='income'&&state.paychecks.some(p=>p.status==='received'&&!p.taxOnly&&guestSameIncome(p,name,amount,when))){
-   toast('A matching paycheck is already recorded. Review it before entering another deposit.',true);return;
+ const transactionForm=$('guest-transaction-form');
+ const description=$('guest-tx-name'), amountField=$('guest-tx-amount'), dateField=$('guest-tx-date'), typeField=$('guest-tx-type');
+ const transactionError=$('guest-transaction-error'), transactionSaved=$('guest-transaction-saved');
+ transactionForm.noValidate=true;
+ function clearTransactionFeedback(){
+  transactionError.textContent='';
+  transactionSaved.textContent='';
+  for(const field of transactionForm.querySelectorAll('[aria-invalid=true]')){
+   field.removeAttribute('aria-invalid');
+   field.removeAttribute('aria-describedby');
   }
-  const duplicate=state.manualTransactions.some(tx=>tx.type===type&&tx.date===when&&Math.round(tx.amount*100)===cents&&String(tx.name).trim().toLowerCase()===name.toLowerCase());
+ }
+ function showTransactionError(message,field){
+  transactionError.textContent=message;
+  if(field){
+   field.setAttribute('aria-invalid','true');
+   field.setAttribute('aria-describedby',transactionError.id);
+   field.focus();
+  }
+ }
+ transactionForm.addEventListener('input',clearTransactionFeedback);
+ transactionForm.addEventListener('submit',event=>{
+  event.preventDefault();
+  clearTransactionFeedback();
+  const name=description.value.trim(), amount=amountField.valueAsNumber, when=dateField.value, type=typeField.value;
+  if(!name||!description.validity.valid){showTransactionError('Enter a description for this transaction.',description);return}
+  if(!Number.isFinite(amount)||amount<=0||!amountField.validity.valid){showTransactionError('Enter a positive amount with up to two decimal places.',amountField);return}
+  if(!when||!dateField.validity.valid){showTransactionError('Enter the date the transaction happened.',dateField);return}
+  if(when>day()){showTransactionError('Choose today or an earlier date. Use Upcoming Paychecks or Bills to plan ahead.',dateField);return}
+  if(!['expense','income'].includes(type)){showTransactionError('Choose Expense or Deposit received.',typeField);return}
+  const cents=Math.round(amount*100), balanceCents=Math.round(state.balance*100);
+  if(!Number.isSafeInteger(cents)||cents<=0||!Number.isSafeInteger(balanceCents+(type==='expense'?-cents:cents))){
+   showTransactionError('Enter a valid currency amount.',amountField);return;
+  }
+  const transactions=state.manualTransactions||[];
+  if(type==='income'&&state.paychecks.some(p=>p.status==='received'&&!p.taxOnly&&guestSameIncome(p,name,amount,when))){
+   showTransactionError('A matching paycheck is already recorded. Review it before entering another deposit.');return;
+  }
+  const duplicate=transactions.some(tx=>tx.type===type&&tx.date===when&&Math.round(tx.amount*100)===cents&&String(tx.name).trim().toLowerCase()===name.toLowerCase());
   if(duplicate&&!window.confirm('An identical transaction already exists. Record another one?'))return;
   const before=structuredClone(state);
-  state.manualTransactions.push({id:uid(),name,amount:cents/100,date:when,type,affectsBalance:true});state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));try{guestStorage.setItem('budget',JSON.stringify(state));}catch{state=before;toast('Transaction not saved. Your previous budget is unchanged. Reload or export your budget before retrying.',true);return}
-  change();renderGuestActivity();e.target.reset();$('guest-tx-date').value=day();toast('Transaction saved in this browser.');
+  state.manualTransactions=[...transactions,{id:uid(),name,amount:cents/100,date:when,type,affectsBalance:true}];
+  state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;
+  log('Manual '+(type==='expense'?'expense':'deposit')+': '+name+' '+money(amount));
+  try{guestStorage.setItem('budget',JSON.stringify(state));}
+  catch{
+   state=before;
+   showTransactionError('Transaction could not be saved. Reload or export your budget before retrying.');return;
+  }
+  change();
+  renderGuestActivity();
+  transactionForm.reset();
+  dateField.value=day();
+  description.focus();
+  transactionSaved.textContent=(type==='expense'?'Expense':'Deposit')+' saved. Available funds: '+money(effectiveBalance())+'.';
  });
  const originalSwitch=switchPage;switchPage=function(page){originalSwitch(page);if(page==='guest-activity'){$('header-page-title').textContent='Manual Transactions & Activity';renderGuestActivity()}};
  // Optional costs and pending deductions can be edited in the guest's own settings.
