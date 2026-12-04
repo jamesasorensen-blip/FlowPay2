@@ -76,6 +76,51 @@ function initGuestPaychecks(){
   target?.focus();
  });
  form.addEventListener('input',clearPaycheckError);
+ const receiveForm=document.getElementById('form-mark-received');
+ if(receiveForm){
+  const receiveModal=document.getElementById('modal-mark-received');
+  const source=document.getElementById('receive-paycheck-name');
+  const amount=document.getElementById('receive-paycheck-amount');
+  const date=document.getElementById('receive-paycheck-date');
+  const confirmButton=receiveForm.querySelector('button[type=submit]');
+  const preview=document.createElement('p');
+  preview.id='guest-deposit-preview';
+  preview.className='rounded-xl bg-slate-100 dark:bg-slate-700 p-3 text-sm';
+  preview.setAttribute('role','status');
+  confirmButton.parentElement.before(preview);
+  confirmButton.setAttribute('aria-describedby',preview.id);
+  source.previousElementSibling.htmlFor=source.id;
+  const title=receiveModal.querySelector('span');
+  title.id='guest-receive-paycheck-heading';
+  receiveModal.setAttribute('role','dialog');
+  receiveModal.setAttribute('aria-modal','true');
+  receiveModal.setAttribute('aria-labelledby',title.id);
+  receiveModal.querySelector('.close-modal-btn').setAttribute('aria-label','Close deposit confirmation');
+
+  function updateDepositPreview(){
+   const id=document.getElementById('receive-paycheck-id').value;
+   const paycheck=state.paychecks.find(row=>String(row.id)===id);
+   const deposit=amount.valueAsNumber, depositDate=date.value;
+   date.max=day();
+   if(!paycheck||paycheck.status==='received'||!amount.validity.valid||!date.validity.valid){
+    confirmButton.textContent='Confirm receipt';
+    preview.textContent='Enter the take-home amount and date to see how this deposit will be recorded.';
+    return;
+   }
+   const posted=guestMatchingDeposit(state,paycheck.name,deposit,depositDate,paycheck.id);
+   if(posted){
+    confirmButton.textContent='Link existing deposit';
+    preview.textContent='Matching budget deposit: '+posted.name+' · '+money(posted.amount)+' on '+guestFormatDate(posted.date)+'. Linking keeps available funds at '+money(effectiveBalance())+'.';
+   }else{
+    confirmButton.textContent='Record received paycheck';
+    preview.textContent='This paycheck adds '+money(deposit)+' to available funds. Projected balance after recording: '+money((guestCents(effectiveBalance())+guestCents(deposit))/100)+'.';
+   }
+  }
+  receiveForm.addEventListener('input',updateDepositPreview);
+  new MutationObserver(()=>{
+   if(!receiveModal.classList.contains('hidden'))updateDepositPreview();
+  }).observe(receiveModal,{attributes:true,attributeFilter:['class']});
+ }
  function refresh(){
   const dashboard=document.getElementById('view-dashboard');if(!dashboard)return;
   if(!shell.isConnected){const savings=document.getElementById('metric-card-savings');if(savings?.parentElement)savings.parentElement.insertBefore(shell,savings);else dashboard.append(shell);}
