@@ -299,6 +299,21 @@ html=replaceOnce(html,
   match=>match.replace('<h2 ', '<h2 id="guest-bill-schedule-heading" tabindex="-1" '));
 html=replaceOnce(html,"if(page==='bills'){switchPage('dashboard');$id('widget-bills')?.scrollIntoView({behavior:'smooth',block:'start'});return}",
   "if(page==='bills'){guestOpenBillSchedule();return}");
+html=replaceOnce(html,"const pays=state.paychecks.filter(p=>payOnDate(p)===date&&p.status!=='received');",
+  "const pays=state.paychecks.filter(p=>payOnDate(p)===date&&!p.taxOnly&&(guestIncomeProjection(p)||p.status==='potential'&&guestCents(p.amount)>0));");
+html=replaceOnce(html,'const spent=bills.filter(o=>!isPaid(o)).reduce((a,o)=>a+num(o.bill.amount),0);',
+  'const allocations=guestBillAllocations();const spent=bills.filter(o=>!isPaid(o)).reduce((a,o)=>a+guestBillRemaining(o,allocations),0);');
+html=replaceOnce(html,'const income=pays.reduce((a,p)=>a+num(p.amount),0);',
+  "const income=pays.filter(guestIncomeProjection).reduce((a,p)=>a+guestCents(p.amount),0);const potential=pays.filter(p=>p.status==='potential').reduce((a,p)=>a+guestCents(p.amount),0);");
+html=replaceOnce(html,"[['Expected income',money(income)],['Unpaid bills',money(spent)],['Net change',money(income-spent)]]",
+  "[['Expected income',money(income/100)],['Potential income',money(potential/100)],['Bills still due',money(spent/100)],['Projected net change',money((income-spent)/100)]]");
+const calendarBillDetail=html.match(/for\(const o of bills\)\{const e=make\('div',[^\r\n]+details\.append\(e\)\}/)?.[0];
+const calendarPayDetail=html.match(/for\(const p of pays\)details\.append\(make\('div',[^\r\n]+/ )?.[0];
+if(!calendarBillDetail||!calendarPayDetail) throw new Error('Guest build source marker missing: Calendar day rows');
+html=replaceOnce(html,calendarBillDetail,
+  "for(const o of bills){const paid=isPaid(o);const remaining=guestBillRemaining(o,allocations);details.append(make('div',o.bill.name+' · '+(paid?'Paid ('+money(o.bill.amount)+')':money(remaining/100)+' still due')));}");
+html=replaceOnce(html,calendarPayDetail,
+  "for(const p of pays)details.append(make('div',p.name+' · '+money(p.amount)+' · '+(p.status==='potential'?'Potential':'Expected')));");
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
