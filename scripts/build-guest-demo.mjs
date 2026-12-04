@@ -108,6 +108,8 @@ body{padding-bottom:80px}
 #modal-settings>div{max-height:85vh;overflow:auto}
 @media(max-width:640px){#fp4-shortcuts{display:none}#header-page-title{font-size:16px}header:has(#header-page-title){padding:12px}#fp-toolbar .fp-label{display:inline}#fp-toolbar{gap:7px}#fp2-save-status{white-space:normal}#guest-banner{font-size:12px}}
 #app-sidebar{overflow-y:auto;overscroll-behavior:contain}
+#guest-bill-schedule-heading{scroll-margin-top:8rem}
+#guest-bill-schedule-heading:focus-visible{outline:2px solid #6366f1;outline-offset:4px}
 #widget-safespend{background:#192752}
 #safe-to-spend-amount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #guest-safe-details summary:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}
@@ -289,6 +291,11 @@ html=replaceOnce(html,
 const safeDetailsEnd=html.match(/<span class="text-sm font-bold text-emerald-300" id="sts-buffer">[^<]*<\/span><\/div>\s*<\/div>/)?.[0];
 if(!safeDetailsEnd) throw new Error('Guest build source marker missing: Safe to Spend details end');
 html=replaceOnce(html,safeDetailsEnd,safeDetailsEnd+'</details>');
+html=replaceOnce(html,
+  '<h2 class="font-bold text-slate-900 dark:text-white flex items-center gap-2">\n                                <i class="fa-solid fa-calendar-check text-indigo-500" aria-hidden="true"></i> Recurring Bills Schedule'.replace('\n',html.includes('\r\n')?'\r\n':'\n'),
+  match=>match.replace('<h2 ', '<h2 id="guest-bill-schedule-heading" tabindex="-1" '));
+html=replaceOnce(html,"if(page==='bills'){switchPage('dashboard');$id('widget-bills')?.scrollIntoView({behavior:'smooth',block:'start'});return}",
+  "if(page==='bills'){guestOpenBillSchedule();return}");
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
