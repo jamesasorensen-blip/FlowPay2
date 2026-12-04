@@ -22,7 +22,7 @@
       '<div class="rounded-2xl bg-white dark:bg-slate-800 shadow p-4 space-y-3"><h2 class="font-bold">Restore a downloaded backup</h2>'+
       '<label class="block">Backup file <input type="file" data-file accept=".json,application/json" class="block w-full max-w-md"></label>'+
       '<label class="block">Password for an encrypted file <input data-open type="password" autocomplete="off" maxlength="1024" class="block w-full max-w-md rounded bg-slate-100 dark:bg-slate-700 p-2"></label>'+
-      '<button type="button" data-review class="fp-ui-btn">Preview restore</button><div data-preview></div></div>'+
+      '<button type="button" data-review class="fp-ui-btn">Preview restore</button><div data-preview class="space-y-3"></div></div>'+
       '<div class="rounded-2xl bg-white dark:bg-slate-800 shadow p-4 space-y-3"><h2 class="font-bold">Local recovery snapshots</h2>'+
       '<p class="text-sm">This browser retains up to three recent workspace snapshots within a storage limit. Download a backup you can keep separately.</p>'+
       '<button type="button" data-snapshot class="fp-ui-btn">Create local snapshot</button><div data-snapshots></div></div>'+
@@ -120,11 +120,32 @@
       let existing;
       try{existing=guestRecovery.validate(base).counts;}catch{existing={};}
       preview={base,data};
-      const panel=el('preview');
-      panel.replaceChildren(text('h3','Restore preview','font-bold'),
-        text('p',data.created?'Backup created '+stamp(data.created):'Local budget copy · Date unrecorded'));
-      for(const key of guestRecovery.keys)panel.append(text('p',guestRecovery.modules[key]+' · '+
-        (existing[key]??'Unreadable')+' current → '+data.counts[key]+' backup · '+(base[key]===data.records[key]?'Unchanged':'Different')));
+      const panel=el('preview'), origin=document.activeElement;
+      const heading=text('h3','Restore preview','font-bold');
+      heading.tabIndex=-1;
+      panel.replaceChildren(heading,
+        text('p',data.created?'Backup created '+stamp(data.created):'Local budget copy · Date unrecorded'),
+        text('p','Review the differences before replacing saved workspace records.'));
+      const comparison=text('table','','w-full text-sm text-left');
+      const head=comparison.createTHead().insertRow();
+      for(const title of ['Category','Current','Backup','Status']){
+        const cell=text('th',title,'p-2');
+        cell.scope='col';
+        head.append(cell);
+      }
+      const rows=comparison.createTBody();
+      for(const key of guestRecovery.keys){
+        const row=rows.insertRow();
+        const label=text('th',guestRecovery.modules[key],'p-2 font-semibold');
+        label.scope='row';
+        row.append(label);
+        for(const value of [existing[key]??'Unreadable',data.counts[key],base[key]===data.records[key]?'Unchanged':'Different']){
+          row.append(text('td',String(value),'p-2'));
+        }
+      }
+      const comparisonRegion=text('div','','overflow-x-auto');
+      comparisonRegion.append(comparison);
+      panel.append(comparisonRegion);
       for(const warning of [...(data.issues||[]),...data.warnings])panel.append(text('p',warning,'text-amber-700 dark:text-amber-300'));
       const checks=[];
       if(selective){
@@ -156,7 +177,12 @@
         panel.append(text('p','Full replacement is blocked. Restore only independent categories, or correct the linked records in the source workspace and export a new backup.'));
       }else panel.append(action('Replace workspace',()=>apply(null)));
       if(selective)panel.append(action('Restore checked categories',()=>apply(checks.filter(c=>c.checked).map(c=>c.value))));
-      panel.append(action('Cancel restore preview',()=>{preview=null;panel.replaceChildren();}));
+      panel.append(action('Cancel restore preview',()=>{
+        preview=null;
+        panel.replaceChildren();
+        (origin instanceof HTMLElement&&origin.isConnected?origin:el('review')).focus();
+      }));
+      heading.focus();
     }
     el('export').onclick=()=>run(async()=>{
       const password=el('password').value;
