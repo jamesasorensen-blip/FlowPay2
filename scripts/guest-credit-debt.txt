@@ -13,7 +13,7 @@
     const view=document.createElement('section');
     view.id='view-'+page;
     view.className='app-view hidden';
-    view.innerHTML='<div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow space-y-3"><h1 id="guest-debt-heading" tabindex="-1" class="font-bold text-xl">Credit &amp; Debt</h1><div data-tabs class="flex flex-wrap gap-2"></div><p role="status"></p><div data-body class="space-y-3"></div></div>';
+    view.innerHTML='<div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow space-y-3"><h1 id="guest-debt-heading" tabindex="-1" class="font-bold text-xl">Credit &amp; Debt</h1><div data-tabs role="tablist" aria-label="Credit and debt tools" class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"></div><p role="status"></p><div data-body id="guest-debt-panel" role="tabpanel" tabindex="0" class="space-y-3"></div></div>';
     dashboard.after(view);
     const body=view.querySelector('[data-body]'), tabs=view.querySelector('[data-tabs]');
     const msg=value=>{ view.querySelector('[role=status]').textContent=value; };
@@ -22,7 +22,7 @@
     const date=value=>value?guestFormatDate(value):'';
     const number=['number',0,100000000,'0.01'], rate=['number',0,100,'0.01'];
     const fieldClass='block w-full rounded p-2 bg-slate-100 dark:bg-slate-700';
-    let raw, book, selected='Accounts', extra=0;
+    let raw, book, extra=0;
     function tag(kind,value,style) {
       const el=document.createElement(kind);
       el.textContent=value;
@@ -130,17 +130,7 @@
     /* debt-activity */
     /* debt-views */
     const views={Accounts:accounts,'Payoff simulator':simulator,'Credit scores':scores,'Net worth':netWorth};
-    function draw() {
-      body.replaceChildren();
-      tabs.replaceChildren();
-      for (const name of Object.keys(views)) {
-        const b=button(name,()=>{selected=name;msg('');draw();});
-        b.setAttribute('aria-pressed',String(name===selected));
-        if (name===selected) b.classList.add('fp-primary');
-        tabs.append(b);
-      }
-      if (book) views[selected]();
-    }
+    const draw=guestToolTabs({tabs,panel:body,views,button,clearStatus:msg,hasRecords:()=>!!book});
     function enter() {
       msg('');
       try {load();}

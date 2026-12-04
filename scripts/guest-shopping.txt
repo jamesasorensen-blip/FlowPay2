@@ -23,7 +23,7 @@
     const dollars=n=>n==null?'Unknown':money(n/100);
     const id=()=>crypto.randomUUID();
     const pdate=date=>guestFormatDate(date);
-    let raw, book, current='Products', search='', sort='name', filter='', basketId='', spendingMonth='';
+    let raw, book, search='', sort='name', filter='', basketId='', spendingMonth='';
     function node(tag,text,style) {
       const el=document.createElement(tag);
       el.textContent=text;
@@ -129,42 +129,7 @@
     /* shopping-planning */
     /* shopping-fuel */
     const views={Products:products,'Shopping lists':lists,'Budgets & alternatives':budgets,'Fuel prices':fuel};
-    const tabNames=Object.keys(views);
-    const tabButtons=tabNames.map((tab,index)=>{
-      const control=button(tab,()=>activateTab(index));
-      control.id='guest-shopping-tab-'+index;
-      control.classList.add('min-h-11');
-      control.setAttribute('role','tab');
-      control.setAttribute('aria-controls',body.id);
-      tabs.append(control);
-      return control;
-    });
-    function activateTab(index) {
-      current=tabNames[index];
-      status('');
-      draw();
-      tabButtons[index].focus();
-    }
-    tabs.addEventListener('keydown',event=>{
-      const index=tabButtons.indexOf(event.target);
-      if(index<0)return;
-      const last=tabButtons.length-1;
-      const next={ArrowLeft:index===0?last:index-1,ArrowRight:index===last?0:index+1,Home:0,End:last}[event.key];
-      if(next===undefined)return;
-      event.preventDefault();
-      activateTab(next);
-    });
-    function draw() {
-      body.replaceChildren();
-      tabButtons.forEach((control,index)=>{
-        const selected=tabNames[index]===current;
-        control.setAttribute('aria-selected',String(selected));
-        control.tabIndex=selected?0:-1;
-        control.classList.toggle('fp-primary',selected);
-        if(selected)body.setAttribute('aria-labelledby',control.id);
-      });
-      if(book)views[current]();
-    }
+    const draw=guestToolTabs({tabs,panel:body,views,button,clearStatus:status,hasRecords:()=>!!book});
     function enter() {
       status('');
       try{load();draw();}
