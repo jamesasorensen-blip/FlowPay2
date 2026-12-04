@@ -108,7 +108,7 @@
     menuAnchor.after(link);
     const view = document.createElement('section');
     view.id = 'view-financial-insights';
-    view.className = 'app-view hidden space-y-6';
+    view.className = 'app-view guest-tool hidden space-y-6';
     view.innerHTML = `
       <section class="insight-overview" aria-labelledby="insight-overview-title">
         <div class="insight-heading">

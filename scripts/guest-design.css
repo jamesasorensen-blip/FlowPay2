@@ -1,0 +1,77 @@
+/* Full Guest surfaces and controls. */
+:root {
+  --guest-surface: #ffffff;
+  --guest-subtle: #f1f5f9;
+  --guest-ink: #172033;
+  --guest-muted: #475569;
+  --guest-border: #cbd5e1;
+  --guest-focus: #4338ca;
+  --guest-positive: #166534;
+  --guest-negative: #9f1239;
+  --guest-potential: #6b21a8;
+  --guest-radius: 1rem;
+  --guest-space: clamp(0.875rem, 2vw, 1.25rem);
+}
+
+:root.dark {
+  --guest-surface: #1e293b;
+  --guest-subtle: #263449;
+  --guest-ink: #f1f5f9;
+  --guest-muted: #cbd5e1;
+  --guest-border: #56657a;
+  --guest-focus: #a5b4fc;
+  --guest-positive: #86efac;
+  --guest-negative: #fda4af;
+  --guest-potential: #d8b4fe;
+}
+
+.guest-tool,
+.guest-surface,
+.guest-dialog {
+  min-inline-size: 0;
+}
+
+.guest-surface,
+.guest-dialog {
+  border: 1px solid var(--guest-border);
+  border-radius: var(--guest-radius);
+  background: var(--guest-surface);
+  color: var(--guest-ink);
+  padding: var(--guest-space);
+}
+
+.guest-dialog::backdrop {
+  background: rgb(15 23 42 / 0.72);
+}
+
+.guest-tool :is(h1, h2, h3),
+.guest-dialog h2 {
+  overflow-wrap: anywhere;
+}
+
+.guest-tool .fp-ui-btn,
+.guest-dialog .fp-ui-btn {
+  min-block-size: 44px;
+}
+
+.guest-tool :focus-visible,
+.guest-dialog :focus-visible {
+  outline: 2px solid var(--guest-focus);
+  outline-offset: 3px;
+}
+
+.guest-tool :is(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea),
+.guest-dialog :is(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea) {
+  max-inline-size: 100%;
+  color-scheme: light;
+}
+
+.dark :is(.guest-tool, .guest-dialog) :is(input, select, textarea) {
+  color-scheme: dark;
+}
+
+@media (max-width: 640px) {
+  :is(.guest-tool, .guest-dialog) :is(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea) {
+    font-size: 1rem;
+  }
+}

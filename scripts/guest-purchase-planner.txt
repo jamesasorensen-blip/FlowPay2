@@ -96,9 +96,9 @@
     anchor.after(link);
     const view = document.createElement('section');
     view.id = 'view-purchase-planner';
-    view.className = 'app-view hidden space-y-6';
+    view.className = 'app-view guest-tool hidden space-y-6';
     view.innerHTML = `
-      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4">
+      <article class="guest-surface space-y-4">
         <div class="flex flex-wrap justify-between gap-3"><h2 id="guest-purchase-planner-heading" tabindex="-1" class="text-xl font-bold">Planned purchases</h2>
         <button type="button" class="fp-ui-btn fp-primary" data-add>Add purchase</button></div>
         <p data-storage role="status"></p>
@@ -113,7 +113,7 @@
           </table>
         </div>
       </article>
-      <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-3">
+      <article class="guest-surface space-y-3">
         <h2 class="text-lg font-bold">Completed purchases</h2>
         <div data-completed></div>
       </article>`;
@@ -131,7 +131,7 @@
       headers.append(heading);
     }
     const editor = document.createElement('dialog');
-    editor.className = 'rounded-2xl p-5 bg-white dark:bg-slate-800 text-slate-900 dark:text-white';
+    editor.className = 'guest-dialog';
     editor.style.cssText = 'width:min(720px,calc(100% - 24px));max-height:85vh;overflow:auto';
     editor.innerHTML = `
       <h2 class="font-bold text-lg">Purchase details</h2>
