@@ -162,6 +162,18 @@ function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
       });
     }
 
+    const main = document.getElementById('guest-main-content');
+    const skipLink = document.getElementById('guest-skip-link');
+    if (main && skipLink) {
+      skipLink.addEventListener('click', event => {
+        event.preventDefault();
+        const header = document.getElementById('header-page-title')?.closest('header');
+        main.style.scrollMarginTop = (header?.offsetHeight ?? 0) + 'px';
+        main.focus({preventScroll: true});
+        main.scrollIntoView({block: 'start'});
+      });
+    }
+
     const sidebar = document.getElementById('app-sidebar');
     const menuButton = document.getElementById('hamburger-menu-btn');
     const closeButton = document.getElementById('close-sidebar-btn');

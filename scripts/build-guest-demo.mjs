@@ -109,12 +109,15 @@ html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`
 html=html.replace(/<button id="btn-logout"[\s\S]*?<\/button>/,'');
 html=html.replace('aria-label="Account Settings"','aria-label="Guest workspace settings"');
 html=replaceOnce(html,'<body', '<body'); // Explicit fail-fast check above remains effective.
-const banner=`<aside id="guest-banner" class="px-4 sm:px-8 py-3 bg-indigo-50 dark:bg-slate-800 border-b border-indigo-200 dark:border-slate-700 text-slate-900 dark:text-white">
+const banner=`<a id="guest-skip-link" href="#guest-main-content">Skip to main content</a>
+<aside id="guest-banner" class="px-4 sm:px-8 py-3 bg-indigo-50 dark:bg-slate-800 border-b border-indigo-200 dark:border-slate-700 text-slate-900 dark:text-white">
 <div class="flex items-center justify-between gap-2"><strong>Guest workspace</strong></div>
 <p class="text-sm my-2">Your first visit starts with a sample balance, bills, and a paycheck. This browser stores your workspace. <span id="guest-save-status" role="status">No online sync</span></p>
 <div class="flex flex-wrap gap-2"><button type="button" id="guest-welcome-dashboard" class="fp-ui-btn fp-primary">View dashboard</button><button type="button" id="guest-welcome-setup" class="fp-ui-btn">Budget setup</button></div>
 </aside>`;
 html=html.replace(/(<body[^>]*>)/,'$1'+banner);
+html=replaceOnce(html,'<main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">',
+  '<main id="guest-main-content" tabindex="-1" class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">');
 html=html.replace('</head>',`<style>
 header:has(#header-page-title){display:grid!important;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
 header:has(#header-page-title)>div:first-child{min-width:0}
@@ -127,6 +130,9 @@ body{padding-bottom:80px}
 #modal-settings>div{max-height:85vh;overflow:auto}
 @media(max-width:640px){#fp4-shortcuts{display:none}#header-page-title{font-size:16px}header:has(#header-page-title){padding:12px}#fp-toolbar .fp-label{display:inline}#fp-toolbar{gap:7px}#fp2-save-status{white-space:normal}#guest-banner{font-size:12px}}
 #app-sidebar{overflow-y:auto;overscroll-behavior:contain}
+#guest-skip-link{position:fixed;top:12px;inset-inline-start:12px;z-index:150;padding:10px 14px;border-radius:8px;background:#fff;color:#172554;font-weight:700;transform:translateY(calc(-100% - 16px))}
+#guest-skip-link:focus{transform:none;outline:3px solid #4f46e5;outline-offset:2px}
+#guest-main-content{scroll-margin-top:8rem}
 #guest-nav-transactions[aria-current=page]{background:#4338ca;color:white}
 #guest-nav-transactions[aria-current=page] i{color:inherit}
 :is(#guest-bill-schedule-heading,#guest-pay-schedule-heading,#guest-savings-goal-heading){scroll-margin-top:8rem}
