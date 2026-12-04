@@ -115,15 +115,15 @@
     const view = document.createElement('section');
     view.id = 'view-' + page;
     view.className = 'app-view hidden space-y-4';
-    view.innerHTML = '<div class="space-y-3 rounded-2xl bg-white dark:bg-slate-800 p-4 shadow"><h1 class="text-xl font-bold">Returns &amp; Refunds</h1>' +
+    view.innerHTML = '<div class="space-y-3 rounded-2xl bg-white dark:bg-slate-800 p-4 shadow"><h1 id="guest-returns-heading" tabindex="-1" class="text-xl font-bold">Returns &amp; Refunds</h1>' +
       '<div class="flex flex-wrap gap-2"><button type="button" data-add class="fp-ui-btn fp-primary">Register purchase</button>' +
       '<button type="button" data-import class="fp-ui-btn">Import completed purchase</button></div>' +
-      '<div data-summary class="grid grid-cols-2 md:grid-cols-4 gap-2"></div>' +
+      '<div data-summary class="grid grid-cols-2 lg:grid-cols-5 gap-2"></div><p class="text-sm text-slate-600 dark:text-slate-300">Received refunds are tracked here. Record a refund in the budget or apply it to its credit card when applicable.</p>' +
       '<label>In-app warning lead time (days) <input data-days class="rounded bg-slate-100 dark:bg-slate-700 p-1 w-20" type="number" min="0" max="365" step="1"></label>' +
       '<div data-alerts aria-live="polite"></div><p role="status" data-message></p></div>' +
       '<div class="space-y-3 rounded-2xl bg-white dark:bg-slate-800 p-4 shadow"><h2 class="font-bold">Registered purchases</h2>' +
       '<div class="flex flex-wrap gap-2"><label>Search purchases <input type="search" data-search></label>' +
-      '<label>Filter <select data-filter><option value="">All purchases</option><option value="pending">Pending returns</option><option value="deadline">Approaching return deadlines</option><option value="warranty">Active warranties</option></select></label>' +
+      '<label>Filter <select data-filter><option value="">All purchases</option><option value="pending">Pending returns</option><option value="received">Refunds received</option><option value="deadline">Approaching return deadlines</option><option value="warranty">Active warranties</option></select></label>' +
       '<label>Sort <select data-sort><option value="date">Newest purchase</option><option value="deadline">Earliest return deadline</option><option value="name">Product name</option></select></label></div>' +
       '<div data-list class="space-y-3"></div></div>';
     dashboard.after(view);
@@ -407,9 +407,10 @@
       const receipts = returns.flatMap(item => item.receipts);
       const actual = method => receipts.filter(entry => entry.method === method).reduce((sum,entry) => sum + entry.amount,0);
       const tiles = [
-        ['Pending refunds',amount(knownPending) + (unknown ? ' + ' + unknown + ' unknown' : '')],
-        ['Received refunds',amount(actual(methods[0])) + ' cash · ' + amount(actual(methods[1])) + ' credit'],
-        ['Return deadlines',String(book.purchases.filter(due).length)],
+        ['Expected refunds still outstanding',amount(knownPending) + (unknown ? ' · ' + unknown + ' without an estimate' : '')],
+        ['Received to original payment method',amount(actual(methods[0]))],
+        ['Store credit received',amount(actual(methods[1]))],
+        ['Return deadlines to review',String(book.purchases.filter(due).length)],
         ['Active warranties',String(book.purchases.flatMap(p => p.warranties).filter(active).length)]
       ];
       for (const [label,value] of tiles) {
@@ -429,6 +430,7 @@
       const rows = book.purchases.filter(p => [p.name,p.retailer,p.seller,p.reference].some(value =>
         String(value ?? '').toLowerCase().includes(search)) &&
         (filter !== 'pending' || p.returns.some(item => pending.includes(item))) &&
+        (filter !== 'received' || p.returns.some(item => item.receipts.some(receipt => receipt.method !== 'Exchange'))) &&
         (filter !== 'deadline' || due(p)) && (filter !== 'warranty' || p.warranties.some(active)));
       rows.sort((a,b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'deadline' ?
         (deadline(a) || '9999').localeCompare(deadline(b) || '9999') : b.date.localeCompare(a.date));
@@ -503,7 +505,10 @@
       load();
       renderPage();
     };
-    link.addEventListener('click',() => switchPage(page));
+    link.addEventListener('click',() => {
+      switchPage(page);
+      view.querySelector('#guest-returns-heading').focus();
+    });
     window.addEventListener('storage',event => {
       if (event.key !== key || view.classList.contains('hidden')) return;
       if (dialog.open) message('Returns changed in another tab. Reopen the page before saving.');
