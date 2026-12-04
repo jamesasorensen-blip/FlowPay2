@@ -113,7 +113,15 @@ function guestRecentTransactions(records,limit=guestActivityLimit){
 }
 function renderGuestActivity(){
  const list=$('guest-manual-list');if(!list)return;list.replaceChildren();
- const transactions=state.manualTransactions||[];
+ const records=state.manualTransactions||[];
+ const query=$('guest-transaction-search').value.trim().toLowerCase();
+ const type=$('guest-transaction-type-filter').value;
+ const filtered=Boolean(query||type);
+ const transactions=filtered?records.filter(tx=>(!type||tx.type===type)&&
+  (!query||String(tx.name??'').toLowerCase().includes(query))):records;
+ $('guest-transaction-search-status').textContent=filtered
+  ? transactions.length+(transactions.length===1?' matching transaction':' matching transactions')
+  : '';
  const rows=document.createDocumentFragment();
  for(const tx of guestRecentTransactions(transactions)){
   const row=document.createElement('button');row.type='button';row.className='flex w-full text-left justify-between gap-3 p-3 border-b border-slate-200 dark:border-slate-700';
@@ -122,7 +130,9 @@ function renderGuestActivity(){
   row.dataset.txId=String(tx.id);row.setAttribute('aria-label','Edit or delete '+tx.name);row.onclick=()=>guestManageTransaction(tx);rows.append(row);
  }
  list.append(rows);
- if(!transactions.length)list.textContent='No manual transactions yet. Add an expense or deposit below.';
+ if(!transactions.length)list.textContent=filtered
+  ? 'No transactions match these filters.'
+  : 'No manual transactions yet. Add an expense or deposit above.';
  const more=$('guest-activity-more');
  more.hidden=transactions.length<=guestActivityLimit;
  more.textContent='Show older transactions ('+Math.min(guestActivityLimit,transactions.length)+' of '+transactions.length+' shown)';
@@ -143,7 +153,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  });
  const main=$('view-dashboard').parentElement;
  const view=document.createElement('section');view.id='view-guest-activity';view.className='app-view hidden space-y-6';
- view.innerHTML=`<article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4"><h2 id="guest-transaction-heading" tabindex="-1" class="font-bold text-xl">Manual transactions & activity</h2><p class="text-sm text-slate-500 dark:text-slate-300">Expenses subtract from your current balance; deposits add to it. Use scheduled paychecks for future income. Enter only transactions that are not already included in your starting balance. Marking a bill paid updates its schedule; it does not change your balance.</p><form id="guest-transaction-form" class="grid sm:grid-cols-2 gap-3"><label class="text-sm">Description<input id="guest-tx-name" required maxlength="120" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Amount<input id="guest-tx-amount" type="number" min="0.01" step="0.01" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Date<input id="guest-tx-date" type="date" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Type<select id="guest-tx-type" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"><option value="expense">Expense</option><option value="income">Deposit received</option></select></label><button type="submit" class="fp-ui-btn fp-primary">Save manual transaction</button></form><div id="guest-manual-list"></div><button id="guest-activity-more" type="button" class="fp-ui-btn" hidden>Show older transactions</button></article><article class="glass dark:bg-slate-800 rounded-2xl p-5"><h2 class="font-bold text-lg">Recent budget activity</h2><div id="guest-recent-activity"></div></article>`;
+ view.innerHTML=`<article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4"><h2 id="guest-transaction-heading" tabindex="-1" class="font-bold text-xl">Manual transactions & activity</h2><p class="text-sm text-slate-500 dark:text-slate-300">Expenses subtract from your current balance; deposits add to it. Use scheduled paychecks for future income. Enter only transactions that are not already included in your starting balance. Marking a bill paid updates its schedule; it does not change your balance.</p><form id="guest-transaction-form" class="grid sm:grid-cols-2 gap-3"><label class="text-sm">Description<input id="guest-tx-name" required maxlength="120" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Amount<input id="guest-tx-amount" type="number" min="0.01" step="0.01" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Date<input id="guest-tx-date" type="date" required class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"></label><label class="text-sm">Type<select id="guest-tx-type" class="block w-full rounded-xl p-2 text-slate-900 bg-slate-100"><option value="expense">Expense</option><option value="income">Deposit received</option></select></label><button type="submit" class="fp-ui-btn fp-primary">Save manual transaction</button></form><div class="grid gap-3 sm:grid-cols-2"><label class="block text-sm font-semibold">Search descriptions<input id="guest-transaction-search" type="search" autocomplete="off" class="mt-1 block w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"></label><label class="block text-sm font-semibold">Transaction type<select id="guest-transaction-type-filter" class="mt-1 block w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2"><option value="">All transactions</option><option value="expense">Expenses</option><option value="income">Deposits</option></select></label></div><p id="guest-transaction-search-status" role="status" class="text-sm text-slate-600 dark:text-slate-300 empty:hidden"></p><div id="guest-manual-list"></div><button id="guest-activity-more" type="button" class="fp-ui-btn" hidden>Show older transactions</button></article><article class="glass dark:bg-slate-800 rounded-2xl p-5"><h2 class="font-bold text-lg">Recent budget activity</h2><div id="guest-recent-activity"></div></article>`;
  const editor=document.createElement('dialog');
  editor.id='guest-transaction-editor';
  editor.className='rounded-2xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white p-4';
@@ -158,6 +168,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   '<button class="fp-ui-btn" type="button" data-delete>Delete transaction</button><div data-confirm hidden><p></p><button class="fp-ui-btn" type="button">Confirm deletion</button></div></form>';
  document.body.append(editor);
  main.append(view);$('guest-tx-date').value=day();
+ function updateTransactionFilters(){
+  guestActivityLimit=guestActivityBatch;
+  renderGuestActivity();
+ }
+ $('guest-transaction-search').addEventListener('input',updateTransactionFilters);
+ $('guest-transaction-type-filter').addEventListener('change',updateTransactionFilters);
  $('guest-activity-more').onclick=()=>{
   const previous=guestActivityLimit;
   guestActivityLimit+=guestActivityBatch;
