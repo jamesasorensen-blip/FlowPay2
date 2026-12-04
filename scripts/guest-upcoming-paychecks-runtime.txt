@@ -6,10 +6,27 @@ function initGuestPaychecks(){
  const shell=document.createElement('section');
  shell.id='guest-upcoming-paychecks';
  shell.className='rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 my-4';
- shell.innerHTML='<div class="flex items-center justify-between gap-3 mb-3"><h2 id="guest-pay-schedule-heading" tabindex="-1" class="font-bold text-lg">Upcoming Paychecks</h2><button type="button" id="guest-pay-open" class="fp-ui-btn">Manage paychecks</button></div><div id="guest-pay-list" class="space-y-2"></div><p id="guest-pay-projection" class="text-xs text-slate-500 dark:text-slate-300 mt-3"></p>';
- const modal=document.createElement('div');
- modal.id='guest-pay-modal';modal.className='fixed inset-0 z-[150] hidden items-center justify-center bg-slate-950/80 p-4';
- modal.innerHTML='<div role="dialog" aria-modal="true" aria-labelledby="guest-pay-title" class="bg-white dark:bg-slate-800 rounded-2xl p-5 w-full max-w-md text-slate-900 dark:text-white"><div class="flex justify-between items-center mb-4"><h2 id="guest-pay-title" class="font-bold text-lg">Upcoming Paycheck</h2><button type="button" id="guest-pay-close" aria-label="Close">✕</button></div><form id="guest-pay-form" class="space-y-3"><input type="hidden" id="guest-pay-id"><label class="block text-sm">Paycheck name<input id="guest-pay-name" required maxlength="120" class="block w-full p-2 rounded-lg border text-slate-900"></label><label class="block text-sm">Net amount ($)<input id="guest-pay-amount" type="number" required min="0.01" step="0.01" class="block w-full p-2 rounded-lg border text-slate-900"></label><label class="block text-sm">Payment date<input id="guest-pay-date" type="date" required class="block w-full p-2 rounded-lg border text-slate-900"></label><label class="block text-sm">Paycheck type<select id="guest-pay-type" class="block w-full p-2 rounded-lg border text-slate-900"><option value="actual">Actual (expected)</option><option value="potential">Potential (scenario)</option></select></label><div class="flex justify-between gap-2"><button type="button" id="guest-pay-delete" class="fp-ui-btn">Delete</button><button type="submit" class="fp-ui-btn fp-primary">Save paycheck</button></div></form></div>';
+ shell.innerHTML='<div class="flex items-center justify-between gap-3 mb-3"><h2 id="guest-pay-schedule-heading" tabindex="-1" class="font-bold text-lg">Upcoming Paychecks</h2><button type="button" id="guest-pay-open" class="fp-ui-btn">Manage paychecks</button></div><p id="guest-pay-saved" role="status" class="text-sm font-medium"></p><div id="guest-pay-list" class="space-y-2"></div><p id="guest-pay-projection" class="text-xs text-slate-500 dark:text-slate-300 mt-3"></p>';
+ const modal=document.createElement('dialog');
+ modal.id='guest-pay-modal';
+ modal.className='guest-dialog';
+ modal.style.cssText='width:min(448px,calc(100% - 24px));max-height:85dvh;overflow:auto';
+ modal.setAttribute('aria-labelledby','guest-pay-title');
+ modal.innerHTML=`
+  <div class="flex justify-between items-center mb-4 gap-3">
+   <h2 id="guest-pay-title" class="font-bold text-lg">Upcoming paycheck</h2>
+   <button type="button" id="guest-pay-close" class="fp-ui-btn" aria-label="Close paycheck editor">Close</button>
+  </div>
+  <form id="guest-pay-form" class="space-y-3" novalidate>
+   <input type="hidden" id="guest-pay-id">
+   <label class="block text-sm">Paycheck name<input id="guest-pay-name" required maxlength="120" autofocus class="block w-full rounded-lg border bg-slate-100 dark:bg-slate-700 p-2"></label>
+   <label class="block text-sm">Take-home amount ($)<input id="guest-pay-amount" type="number" inputmode="decimal" required min="0.01" step="0.01" class="block w-full rounded-lg border bg-slate-100 dark:bg-slate-700 p-2"></label>
+   <label class="block text-sm">Payment date<input id="guest-pay-date" type="date" required class="block w-full rounded-lg border bg-slate-100 dark:bg-slate-700 p-2"></label>
+   <label class="block text-sm">Paycheck type<select id="guest-pay-type" aria-describedby="guest-pay-type-help" class="block w-full rounded-lg border bg-slate-100 dark:bg-slate-700 p-2"><option value="actual">Expected</option><option value="potential">Potential</option></select></label>
+   <p id="guest-pay-type-help" class="text-sm">Expected pay is included in the forecast. Choose Potential for uncertain income shown separately.</p>
+   <p id="guest-pay-error" role="alert" class="text-sm font-medium text-rose-700 dark:text-rose-300"></p>
+   <div class="flex flex-wrap justify-between gap-2"><button type="button" id="guest-pay-delete" class="fp-ui-btn">Delete</button><button type="submit" class="fp-ui-btn fp-primary">Save paycheck</button></div>
+  </form>`;
  document.body.append(modal);
  // Mount the dashboard card before binding its buttons.
  const dashboardHost=document.getElementById('view-dashboard');
@@ -19,8 +36,46 @@ function initGuestPaychecks(){
  if(savingsCard?.parentElement){savingsCard.parentElement.insertBefore(shell,savingsCard);shell.classList.add('col-span-full');}
  else if(dashboardHost)dashboardHost.append(shell);
 
- function close(){modal.classList.add('hidden');modal.classList.remove('flex')}
- function open(p){document.getElementById('guest-pay-id').value=p?.id||'';document.getElementById('guest-pay-name').value=p?.name||'';document.getElementById('guest-pay-amount').value=p?.amount||'';document.getElementById('guest-pay-date').value=p?.date||day();document.getElementById('guest-pay-type').value=p?.status==='potential'?'potential':'actual';document.getElementById('guest-pay-delete').hidden=!p;modal.classList.remove('hidden');modal.classList.add('flex');document.getElementById('guest-pay-name').focus()}
+ const field=name=>document.getElementById('guest-pay-'+name);
+ const form=field('form');
+ let opener;
+ function clearPaycheckError(){
+  field('error').textContent='';
+  for(const input of form.querySelectorAll('[aria-invalid=true]')){
+   input.removeAttribute('aria-invalid');
+   if(input!==field('type'))input.removeAttribute('aria-describedby');
+   else input.setAttribute('aria-describedby','guest-pay-type-help');
+  }
+ }
+ function paycheckError(message,input){
+  field('error').textContent=message;
+  if(input){
+   input.setAttribute('aria-invalid','true');
+   input.setAttribute('aria-describedby',input===field('type')?'guest-pay-type-help guest-pay-error':'guest-pay-error');
+   input.focus();
+  }
+ }
+ function open(p){
+  opener=document.activeElement;
+  clearPaycheckError();
+  field('saved').textContent='';
+  field('title').textContent=p?'Edit paycheck':'Add paycheck';
+  field('id').value=p?.id||'';
+  field('name').value=p?.name||'';
+  field('amount').value=p?.amount||'';
+  field('date').value=p?.date||day();
+  field('type').value=p?.status==='potential'?'potential':'actual';
+  field('delete').hidden=!p;
+  if(!modal.open)modal.showModal();
+  field('name').focus();
+ }
+ modal.addEventListener('close',()=>{
+  const fallback=document.getElementById('guest-next-paycheck-manage');
+  const target=opener?.isConnected&&opener.getClientRects().length&&!opener.closest('[inert]')?opener:
+   field('open').getClientRects().length?field('open'):fallback;
+  target?.focus();
+ });
+ form.addEventListener('input',clearPaycheckError);
  function refresh(){
   const dashboard=document.getElementById('view-dashboard');if(!dashboard)return;
   if(!shell.isConnected){const savings=document.getElementById('metric-card-savings');if(savings?.parentElement)savings.parentElement.insertBefore(shell,savings);else dashboard.append(shell);}
@@ -41,7 +96,7 @@ function initGuestPaychecks(){
   projection.replaceChildren();
   const addText=text=>projection.append(document.createTextNode(text));
   const addAmount=(value,classes,prefix='')=>{const span=document.createElement('span');span.className=classes;span.textContent=prefix+money(value);projection.append(span)};
-  addText('Expected actual income: ');
+  addText('Expected income: ');
   addAmount(summary.expected,'italic font-semibold text-emerald-600 dark:text-emerald-400','+');
   addText(' · Potential income: ');
   addAmount(summary.potential,'italic font-semibold text-purple-600 dark:text-purple-400','+');
@@ -54,19 +109,34 @@ function initGuestPaychecks(){
  }
  document.getElementById('guest-pay-open').addEventListener('click',()=>open(null));
  document.getElementById('guest-next-paycheck-manage')?.addEventListener('click',()=>open(null));
- document.getElementById('guest-pay-close').addEventListener('click',close);
- modal.addEventListener('click',e=>{if(e.target===modal)close()});
- function persistPaychecks(next){try{guestStorage.setItem('budget',JSON.stringify(next));}catch{toast('Paycheck not saved. Reload before retrying.',true);return false;}state=next;render();return true;}
- document.getElementById('guest-pay-form').addEventListener('submit',e=>{
-  e.preventDefault();
-  const id=document.getElementById('guest-pay-id').value,name=document.getElementById('guest-pay-name').value.trim(),amount=Number(document.getElementById('guest-pay-amount').value),dateValue=document.getElementById('guest-pay-date').value,status=document.getElementById('guest-pay-type').value;
+ field('close').addEventListener('click',()=>modal.close());
+ modal.addEventListener('click',event=>{
+  if(event.target!==modal)return;
+  const rect=modal.getBoundingClientRect();
+  if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)modal.close();
+ });
+ function persistPaychecks(next){
+  try{guestStorage.setItem('budget',JSON.stringify(next));}
+  catch{paycheckError('Paycheck could not be saved. Reload before trying again.');return false;}
+  state=next;render();return true;
+ }
+ form.addEventListener('submit',event=>{
+  event.preventDefault();
+  clearPaycheckError();
+  const id=field('id').value,name=field('name').value.trim(),amount=field('amount').valueAsNumber,dateValue=field('date').value,status=field('type').value;
   const cents=Math.round(amount*100);
-  if(!name||name.length>120||!Number.isSafeInteger(cents)||cents<=0||!['actual','potential'].includes(status)||!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)||!Number.isFinite(Date.parse(dateValue))||new Date(dateValue).toISOString().slice(0,10)!==dateValue){toast('Enter valid paycheck details.',true);return;}
+  if(!name||!field('name').validity.valid){paycheckError('Enter a paycheck name.',field('name'));return}
+  if(!Number.isSafeInteger(cents)||cents<=0||!field('amount').validity.valid){paycheckError('Enter a positive take-home amount with up to two decimal places.',field('amount'));return}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)||!field('date').validity.valid){paycheckError('Enter a valid payment date.',field('date'));return}
+  if(!['actual','potential'].includes(status)){paycheckError('Choose Expected or Potential.',field('type'));return}
   const next=structuredClone(state),p=next.paychecks.find(p=>String(p.id)===id);
-  if(id&&(!p||p.status==='received')){toast('This paycheck is no longer editable here.',true);return;}
+  if(id&&(!p||p.status==='received')){paycheckError('This paycheck is no longer editable here.');return}
   if(next.paychecks.some(q=>String(q.id)!==id&&q.name===name&&Math.round(q.amount*100)===cents&&q.date===dateValue&&q.status===status)&&!window.confirm('A matching paycheck exists. Save another?'))return;
   if(p)Object.assign(p,{name,amount:cents/100,date:dateValue,status});else next.paychecks.push({id:uid(),name,amount:cents/100,date:dateValue,status});
-  if(persistPaychecks(next))close();
+  if(persistPaychecks(next)){
+   field('saved').textContent=(status==='actual'?'Expected':'Potential')+' paycheck saved for '+guestFormatDate(dateValue)+'.';
+   modal.close();
+  }
  });
  document.getElementById('guest-pay-delete').addEventListener('click',()=>{
   const id=document.getElementById('guest-pay-id').value;
@@ -74,7 +144,7 @@ function initGuestPaychecks(){
   const next=structuredClone(state),p=next.paychecks.find(p=>String(p.id)===id);
   if(!p||p.status==='received'){toast('This paycheck is no longer editable here.',true);return;}
   next.paychecks=next.paychecks.filter(p=>String(p.id)!==id);
-  if(persistPaychecks(next))close();
+  if(persistPaychecks(next))modal.close();
  });
  const originalRender=render;render=function(...args){const result=originalRender.apply(this,args);refresh();return result};
  try{refresh()}catch(error){const anchor=document.getElementById('guest-pay-visible-anchor');if(anchor)anchor.querySelector('p').textContent='Paycheck manager could not load: '+error.message;console.error(error)}
