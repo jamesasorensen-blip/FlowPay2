@@ -99,15 +99,15 @@
     view.className = 'app-view hidden space-y-6';
     view.innerHTML = `
       <article class="glass dark:bg-slate-800 rounded-2xl p-5 space-y-4">
-        <div class="flex flex-wrap justify-between gap-3"><h2 class="text-xl font-bold">Planned purchases</h2>
+        <div class="flex flex-wrap justify-between gap-3"><h2 id="guest-purchase-planner-heading" tabindex="-1" class="text-xl font-bold">Planned purchases</h2>
         <button type="button" class="fp-ui-btn fp-primary" data-add>Add purchase</button></div>
         <p data-storage role="status"></p>
-        <div data-summary class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <div data-summary class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div><p class="text-sm text-slate-600 dark:text-slate-300">This estimate uses the next occurrence of each selected purchase, including tax and shipping.</p>
         <p data-affordability role="status"></p>
         <label class="block"><input type="checkbox" data-recurring-toggle> Include all scheduled purchases through the projection horizon</label>
         <p data-recurring role="status"></p>
         <p data-horizon class="text-sm text-slate-500 dark:text-slate-300"></p>
-        <div class="overflow-x-auto" tabindex="0" aria-label="Purchase spreadsheet">
+        <button type="button" class="fp-ui-btn" data-column-toggle aria-expanded="false" aria-controls="guest-purchase-table">Show purchase details</button><div class="overflow-x-auto" tabindex="0" role="region" aria-label="Planned purchases table" id="guest-purchase-table">
           <table class="w-full text-sm text-left">
             <thead><tr></tr></thead><tbody data-rows></tbody>
           </table>
@@ -120,12 +120,14 @@
     dashboard.after(view);
     const columns = ['Select','Product','Unit price','Qty','Retailer','Product link','Product ID','Sales tax','Shipping',
       'Total','Priority','Next purchase','Repeats','Notes','Affordability','Actions'];
+    const detailColumns = new Set(['Unit price','Qty','Retailer','Product link','Product ID','Sales tax','Shipping','Priority','Repeats','Notes']);
     const headers = view.querySelector('thead tr');
     for (const label of columns) {
       const heading = document.createElement('th');
       heading.scope = 'col';
       heading.className = 'py-2 px-3 whitespace-nowrap';
       heading.textContent = label;
+      heading.hidden = detailColumns.has(label);
       headers.append(heading);
     }
     const editor = document.createElement('dialog');
@@ -188,6 +190,7 @@
     const el = key => view.querySelector('[data-' + key + ']');
     const warning = el('storage');
     let loaded, book, editing, observing;
+    let showDetails = false;
     const dollars = cents => money(cents / 100);
     const displayDate = value => value ? guestFormatDate(value) : '—';
     function reload() {
@@ -412,14 +415,15 @@
       const flow = funding();
       const selected = book.plans.filter(plan => plan.next && plan.selected);
       const cost = selected.reduce((sum,plan) => sum + purchaseTotal(plan),0);
-      el('summary').replaceChildren(tile('Current Safe to Spend',dollars(flow.now)),tile('Selected purchase costs',dollars(cost)),
-        tile('Remaining Safe to Spend',dollars(flow.now-cost)),tile('Additional funds needed',dollars(selected.length ? Math.max(0,cost-flow.now) : 0)));
+      el('summary').replaceChildren(tile('Current Safe to Spend',dollars(flow.now)),tile('Selected purchase estimate',dollars(cost)),
+        tile('Safe to Spend after purchases',dollars(flow.now-cost)),tile('Additional funds needed',dollars(selected.length ? Math.max(0,cost-flow.now) : 0)));
       el('affordability').textContent = selected.length ? status(cost,flow) : 'Select purchases to check affordability.';
       el('horizon').textContent = 'Through ' + displayDate(flow.end) +
-        '. Expected income uses scheduled paychecks. Potential pay is conditional. Recurring plans include their next purchase in the selected total.';
-      const cell = value => {
+        '. Expected income uses scheduled paychecks. Potential pay is conditional.';
+      const cell = (value, index) => {
         const td = document.createElement('td');
         td.className = 'p-3 align-top whitespace-nowrap';
+        td.hidden = !showDetails && detailColumns.has(columns[index]);
         if (value instanceof Node) td.append(value);
         else td.textContent = value;
         return td;
@@ -456,7 +460,7 @@
       }
       if (!book.plans.length) {
         const row = document.createElement('tr'), empty = cell('No purchases planned yet.');
-        empty.colSpan = columns.length; row.append(empty); el('rows').append(row);
+        empty.colSpan = showDetails ? columns.length : columns.length - detailColumns.size; row.append(empty); el('rows').append(row);
       }
       const running=el('recurring');
       running.textContent='';
@@ -486,6 +490,17 @@
       }
       if (!book.completed.length) el('completed').textContent = 'No completed purchases yet.';
     }
+    el('column-toggle').onclick = () => {
+      showDetails = !showDetails;
+      el('column-toggle').setAttribute('aria-expanded', String(showDetails));
+      el('column-toggle').textContent = showDetails ? 'Hide purchase details' : 'Show purchase details';
+      for (const row of view.querySelectorAll('table tr')) {
+        for (const [index, cell] of [...row.cells].entries()) {
+          if (cell.colSpan > 1) cell.colSpan = showDetails ? columns.length : columns.length - detailColumns.size;
+          else if (detailColumns.has(columns[index])) cell.hidden = !showDetails;
+        }
+      }
+    };
     el('recurring-toggle').onchange=renderPlanner;
     const originalSwitch = switchPage;
     switchPage = function(page) {
@@ -496,7 +511,10 @@
         renderPlanner();
       }
     };
-    link.addEventListener('click',() => switchPage('purchase-planner'));
+    link.addEventListener('click',() => {
+      switchPage('purchase-planner');
+      view.querySelector('#guest-purchase-planner-heading').focus();
+    });
     window.addEventListener('storage',event => {
       if (event.key === storageKey && !view.classList.contains('hidden')) {
         if (editor.open || prices.open || checkout.open) warning.textContent = 'Plans changed in another tab. Close this form and reopen the planner.';
