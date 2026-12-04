@@ -45,7 +45,7 @@ function guestInsightCSV(rows) {
 
 function guestMountInsightDetails(view) {
   const section = document.createElement('article');
-  section.className = 'glass dark:bg-slate-800 rounded-2xl p-5 space-y-4';
+  section.className = 'guest-surface space-y-4';
   section.innerHTML = `
     <h2 class="text-lg font-bold">Income and spending details</h2>
     <div class="grid sm:grid-cols-2 gap-4">
@@ -184,7 +184,7 @@ function guestMountInsightDetails(view) {
 
 function guestMountInsightWork(view) {
   const work = document.createElement('article');
-  work.className = 'glass dark:bg-slate-800 rounded-2xl p-5 space-y-4';
+  work.className = 'guest-surface space-y-4';
   work.innerHTML = `
     <h2 class="text-lg font-bold">Work shifts and hourly earnings</h2>
     <form class="grid sm:grid-cols-2 gap-3" data-shift>

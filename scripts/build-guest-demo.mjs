@@ -11,6 +11,7 @@ const recoveryRuntime=replaceOnce(recoverySource,'/* recovery-storage */',()=>re
 const dateRuntime=readFileSync(new URL('./guest-date-format.txt',import.meta.url),'utf8');
 const taxPlanningRuntime=readFileSync(new URL('./guest-tax-planning.txt',import.meta.url),'utf8');
 const insightsRuntime=readFileSync(new URL('./guest-financial-insights.txt',import.meta.url),'utf8');
+const guestDesign=readFileSync(new URL('./guest-design.css',import.meta.url),'utf8');
 const insightsTheme=readFileSync(new URL('./guest-insights-theme.css',import.meta.url),'utf8');
 const insightsDetailRuntime=readFileSync(new URL('./guest-insights-detail.txt',import.meta.url),'utf8');
 let debtRuntime=readFileSync(new URL('./guest-credit-debt.txt',import.meta.url),'utf8');
@@ -140,6 +141,7 @@ body{padding-bottom:80px}
 #widget-safespend{background:#192752}
 #safe-to-spend-amount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #guest-safe-details summary:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}
+${guestDesign}
 ${insightsTheme}
 </style></head>`);
 html=html.replace('</main>', '<section id="guest-pay-visible-anchor" class="rounded-2xl border border-indigo-300 bg-indigo-50 dark:bg-slate-800 p-4 my-4"><h2 class="font-bold text-lg">Upcoming Paychecks</h2><p class="text-sm">Loading paycheck manager…</p></section></main>');

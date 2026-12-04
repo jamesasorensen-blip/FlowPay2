@@ -13,8 +13,8 @@
     anchor.after(link);
     const view=document.createElement('section');
     view.id='view-'+page;
-    view.className='app-view hidden';
-    view.innerHTML='<div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow space-y-3"><h1 id="guest-shopping-heading" tabindex="-1" class="text-xl font-bold">Smart Shopping</h1><div data-tabs role="tablist" aria-label="Smart Shopping tools" class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"></div><p role="status"></p><div data-content id="guest-shopping-panel" role="tabpanel" tabindex="0" class="space-y-3"></div></div>';
+    view.className='app-view guest-tool hidden';
+    view.innerHTML='<div class="guest-surface space-y-3"><h1 id="guest-shopping-heading" tabindex="-1" class="text-xl font-bold">Smart Shopping</h1><div data-tabs role="tablist" aria-label="Smart Shopping tools" class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"></div><p role="status"></p><div data-content id="guest-shopping-panel" role="tabpanel" tabindex="0" class="space-y-3"></div></div>';
     dashboard.after(view);
     const tabs=view.querySelector('[data-tabs]'), body=view.querySelector('[data-content]');
     const status=message=>{view.querySelector('[role=status]').textContent=message;};
@@ -59,7 +59,7 @@
       return write({...book,[list]:[...book[list].filter(x=>x.id!==row.id),row]});
     }
     const modal=document.createElement('dialog');
-    modal.className='rounded-2xl bg-white dark:bg-slate-800 p-4 text-slate-900 dark:text-white';
+    modal.className='guest-dialog';
     modal.style.cssText='width:min(680px,calc(100% - 24px));max-height:85vh;overflow:auto';
     modal.setAttribute('aria-labelledby','shopping-editor-title');
     modal.innerHTML='<form class="space-y-3"><h2 id="shopping-editor-title" class="font-bold"></h2><div data-fields class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div><p role="alert" class="text-red-600"></p><button class="fp-ui-btn fp-primary">Save</button> <button type="button" class="fp-ui-btn" data-close>Cancel</button></form>';

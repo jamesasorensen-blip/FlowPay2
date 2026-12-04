@@ -57,23 +57,40 @@ function initGuestDashboardShortcuts(){
    #guest-activity-tab[data-collapsed="true"] span,#guest-activity-tab[data-collapsed="true"] i{display:none}
    #guest-activity-tab[data-collapsed="true"]::before{content:'‹'}
    #guest-activity-hide[hidden]{display:none}
+   #fp-toolbar #guest-activity-tab{position:static;transform:none;writing-mode:horizontal-tb;min-width:44px;width:auto;min-height:44px;padding:8px 12px;border-radius:11px;font-size:12px;box-shadow:none}
+   #fp-toolbar #guest-activity-tab::before{content:none}
+   #fp-toolbar #guest-activity-tab span{display:inline}
+   #fp-toolbar #guest-activity-tab i{display:none}
   `;document.head.append(extra);document.body.append(hide);
+  const narrow=matchMedia('(max-width: 640px)'), toolbar=document.getElementById('fp-toolbar');
+  const inToolbar=()=>tab.parentElement===toolbar;
   let collapsed=guestStorage.getItem('activity-tab-collapsed')==='true';
-  function setCollapsed(value){collapsed=value;tab.dataset.collapsed=String(value);hide.hidden=value;hide.textContent='›';hide.setAttribute('aria-label','Hide Recent Activity tab');tab.setAttribute('aria-label',value?'Restore Recent Activity button':'Open Recent Activity');try{guestStorage.setItem('activity-tab-collapsed',String(value))}catch{}}
+  function setCollapsed(value){collapsed=value;tab.dataset.collapsed=String(value);hide.hidden=value||inToolbar();hide.textContent='›';hide.setAttribute('aria-label','Hide Recent Activity tab');tab.setAttribute('aria-label',value&&!inToolbar()?'Restore Recent Activity button':'Open Recent Activity');try{guestStorage.setItem('activity-tab-collapsed',String(value))}catch{}}
   hide.addEventListener('click',()=>setCollapsed(true));
   let start=null,suppressUntil=0;
   for(const target of [tab,hide]){
-   target.addEventListener('pointerdown',e=>{start={x:e.clientX,y:e.clientY,id:e.pointerId};target.setPointerCapture?.(e.pointerId)});
+   target.addEventListener('pointerdown',e=>{if(inToolbar())return;start={x:e.clientX,y:e.clientY,id:e.pointerId};target.setPointerCapture?.(e.pointerId)});
    target.addEventListener('pointercancel',()=>{start=null});
    target.addEventListener('pointerup',e=>{if(!start||start.id!==e.pointerId)return;const dx=e.clientX-start.x,dy=e.clientY-start.y;start=null;if(Math.abs(dx)>35&&Math.abs(dx)>Math.abs(dy)*1.4){setCollapsed(dx>0);suppressUntil=Date.now()+400}});
   }
-  tab.addEventListener('click',e=>{if(Date.now()<suppressUntil||collapsed){e.stopImmediatePropagation();if(Date.now()>=suppressUntil)setCollapsed(false)}},true);
+  tab.addEventListener('click',e=>{if(Date.now()<suppressUntil||collapsed&&!inToolbar()){e.stopImmediatePropagation();if(Date.now()>=suppressUntil)setCollapsed(false)}},true);
   hide.addEventListener('click',e=>{if(Date.now()<suppressUntil)e.stopImmediatePropagation()},true);
   setCollapsed(collapsed);
-  function positionActivityHide(){if(collapsed)return;const rect=tab.getBoundingClientRect();hide.style.top=(rect.top-hide.getBoundingClientRect().height-6)+'px';hide.style.width=rect.width+'px'}
+  function positionActivityHide(){if(collapsed||inToolbar())return;const rect=tab.getBoundingClientRect();hide.style.top=(rect.top-hide.getBoundingClientRect().height-6)+'px';hide.style.width=rect.width+'px'}
   const activityResize=new ResizeObserver(positionActivityHide);activityResize.observe(tab);
   window.addEventListener('resize',positionActivityHide);
-  positionActivityHide();
+  function moveActivityShortcut(){
+   if(!toolbar)return;
+   const focused=document.activeElement===tab;
+   if(narrow.matches)toolbar.append(tab);
+   else panel.before(tab);
+   hide.hidden=collapsed||inToolbar();
+   tab.setAttribute('aria-label',collapsed&&!inToolbar()?'Restore Recent Activity button':'Open Recent Activity');
+   positionActivityHide();
+   if(focused)tab.focus();
+  }
+  narrow.addEventListener('change',moveActivityShortcut);
+  moveActivityShortcut();
 
 
   tab.addEventListener('click',()=>{renderActivity();panel.showModal();tab.setAttribute('aria-expanded','true')});
