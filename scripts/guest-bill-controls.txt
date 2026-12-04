@@ -8,19 +8,45 @@ function guestBillIcon(b){
  const rules=[['electric',/electric|power|energy/],['internet',/internet|broadband|wifi/],['phone',/phone|mobile|cellular/],['prescription',/prescription|pharmacy|medication/],['health',/health insurance/],['insurance',/insurance/],['home',/rent|mortgage|housing/],['car',/car payment|auto loan|vehicle/],['student',/student|tuition|education/],['medical',/medical|hospital|doctor/],['credit',/credit card/],['loan',/loan/],['gym',/gym|fitness/],['stream',/streaming|netflix|hulu|disney|subscription/],['water',/water|sewer/],['gas',/natural gas|gas bill/],['food',/grocery|groceries/],['pet',/pet|veterinary/]];
  const id=rules.find(x=>x[1].test(text))?.[0]||'bill';return guestBillIcons.find(x=>x[0]===id);
 }
-// A payment changes the obligation only; the confirmed bank balance is independent.
-function guestToggleBill(key){
- const next=structuredClone(state);
+function guestToggleBill(key,offerUndo=true){
+ const feedback=$('guest-bill-payment-feedback'), undo=$('guest-bill-payment-undo');
  const date=key.slice(-10);
  const occurrence=billsBetween(date,date).find(o=>o.key===key);
- if(occurrence&&guestCents(occurrence.bill.amount)>0&&guestBillRemaining(occurrence)===0){toast('Recorded debt payments already cover this bill.',true);return;}
- const matches=p=>occurrence?guestMatchesBillOccurrence(typeof p==='string'?p:p.key,occurrence):(typeof p==='string'?p:p.key)===key;
+ if(!occurrence){feedback.textContent='This bill is no longer on the schedule.';return}
+ if(guestCents(occurrence.bill.amount)>0&&guestBillRemaining(occurrence)===0){
+  feedback.textContent='Recorded debt payments already cover this bill.';return;
+ }
+ const restoreFocus=document.activeElement?.dataset.key===key;
+ const next=structuredClone(state);
+ const matches=entry=>guestMatchesBillOccurrence(typeof entry==='string'?entry:entry.key,occurrence);
  const paid=next.paidOccurrences.some(matches);
- if(paid)next.paidOccurrences=next.paidOccurrences.filter(p=>!matches(p));
+ if(paid)next.paidOccurrences=next.paidOccurrences.filter(entry=>!matches(entry));
  else next.paidOccurrences.push(key);
- next.activity.unshift({message:paid?'Bill payment reversed':'Bill marked paid',time:new Date().toISOString()});
- try{guestStorage.setItem('budget',JSON.stringify(next));}catch{toast('Bill status not saved. Your previous budget is unchanged.',true);return;}
- state=next;render();
+ const message=occurrence.bill.name+(paid?' marked unpaid.':' marked paid.');
+ next.activity.unshift({message,time:new Date().toISOString()});
+ try{guestStorage.setItem('budget',JSON.stringify(next));}
+ catch{feedback.textContent='Bill status could not be saved. Reload before trying again.';return}
+ state=next;
+ render();
+ feedback.textContent=message+' Available funds: '+money(effectiveBalance())+'.';
+ undo.hidden=!offerUndo;
+ if(offerUndo){
+  const revision=guestBudgetRaw;
+  undo.onclick=()=>{
+   if(revision!==guestBudgetRaw){
+    feedback.textContent='The budget changed. Use the bill row to change its current status.';
+    undo.hidden=true;
+    $('guest-bill-search').focus();
+    return;
+   }
+   guestToggleBill(key,false);
+  };
+ }
+ if(restoreFocus||!offerUndo){
+  const rowButton=[...$('bills-table-body').querySelectorAll('[data-bill-action="toggle"]')]
+   .find(button=>button.dataset.key===key&&button.getClientRects().length);
+  (rowButton||(!undo.hidden?undo:$('guest-bill-search'))).focus();
+ }
 }
 function initGuestBillControls(){
  toggleBill=guestToggleBill;
@@ -63,7 +89,7 @@ function initGuestBillControls(){
  const billTable=$('bills-table-body');
  const filters=document.createElement('div');
  filters.className='space-y-1';
- filters.innerHTML='<label for="guest-bill-search" class="block text-sm font-semibold">Find bills</label><input type="search" id="guest-bill-search" autocomplete="off" placeholder="Search by name or category" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm"><p id="guest-bill-search-count" role="status" class="text-sm text-slate-600 dark:text-slate-300"></p>';
+ filters.innerHTML='<label for="guest-bill-search" class="block text-sm font-semibold">Find bills</label><input type="search" id="guest-bill-search" autocomplete="off" placeholder="Search by name or category" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm"><p id="guest-bill-search-count" role="status" class="text-sm text-slate-600 dark:text-slate-300"></p><p id="guest-bill-payment-feedback" role="status" class="text-sm font-medium"></p><button type="button" id="guest-bill-payment-undo" class="fp-ui-btn" hidden>Undo bill status change</button>';
  billTable.closest('table').parentElement.before(filters);
  $('bills-month-select').setAttribute('aria-label','Bill schedule month');
  const search=$('guest-bill-search'), searchCount=$('guest-bill-search-count');
@@ -95,9 +121,9 @@ for(let i=0;i<5;i++){
 }
 const status=row.cells[5];status.className=paid?'guest-status-paid':'guest-status-pending';status.textContent=paid?'✓ Paid':'Pending';
 for(const button of actions.querySelectorAll('button')){
- button.type='button';const action=button.dataset.billAction;const label=button.textContent.trim();
+ button.type='button';const action=button.dataset.billAction;const label=action==='toggle'?(paid?'Mark unpaid':'Mark paid'):button.textContent.trim();
  const mark=document.createElement('span');mark.setAttribute('aria-hidden','true');mark.style.marginRight='6px';
- if(action==='toggle'){mark.textContent=paid?'↶':'✓';mark.style.color='#15803d'}
+ if(action==='toggle'){button.setAttribute('aria-label',label+': '+bill.name);mark.textContent=paid?'↶':'✓';mark.style.color='#15803d'}
  else if(action==='edit'){mark.innerHTML='<i class="fa-solid fa-pencil" aria-hidden="true"></i>'}
  else if(action==='delete'){mark.textContent='✕';mark.style.color='#dc2626'}
  button.replaceChildren(mark,document.createTextNode(label));
