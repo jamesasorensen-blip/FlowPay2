@@ -50,7 +50,7 @@ function guestMountInsightDetails(view) {
     <h2 class="text-lg font-bold">Income and spending details</h2>
     <div class="grid sm:grid-cols-2 gap-4">
       <div><h3 class="font-semibold">Received income by employer</h3><dl data-employers></dl></div>
-      <div><h3 class="font-semibold">Recorded expenses by category</h3><dl data-spending></dl></div>
+      <div><h3 class="font-semibold">Recorded expenses by category</h3><p class="insight-note">Linked refunds reduce the original category. A net credit means refunds exceeded expenses in this period.</p><dl data-spending class="space-y-2 mt-2"></dl></div>
     </div>
     <form data-classify class="flex flex-wrap gap-3 items-end">
       <label>Recorded expense <select data-expense class="block rounded p-2 bg-slate-100 dark:bg-slate-700" required></select></label>
@@ -68,14 +68,25 @@ function guestMountInsightDetails(view) {
   const annualLabels = [['Received income','income'], ['Recorded expenses','expense'], ['Remaining income','remaining']];
   const summaryLabels = annual => annual.refund === undefined ? annualLabels : [...annualLabels,['Unlinked refunds','refund']];
   const el = name => section.querySelector('[data-' + name + ']');
-  function list(node, entries, empty) {
+  function list(node, entries, empty, showBars = false) {
+    const max = showBars ? entries.reduce((largest, [, amount]) => Math.max(largest, Math.abs(amount)), 0) : 0;
     node.replaceChildren();
     for (const [name, amount] of entries) {
       const row = document.createElement('div'), term = document.createElement('dt'), value = document.createElement('dd');
-      row.className = 'flex justify-between gap-3 py-1 text-sm';
+      row.className = showBars ? 'insight-category-row' : 'flex justify-between gap-3 py-1 text-sm';
       term.textContent = name;
-      value.textContent = balance(amount);
+      value.textContent = showBars && amount < 0 ? balance(-amount) + ' net credit' : balance(amount);
       row.append(term, value);
+      if (max > 0) {
+        row.classList.add('insight-category-charted');
+        const track = document.createElement('div'), bar = document.createElement('span');
+        track.className = 'insight-category-track';
+        track.setAttribute('aria-hidden','true');
+        bar.className = amount < 0 ? 'insight-category-credit' : 'insight-category-expense';
+        bar.style.width = 100 * Math.abs(amount) / max + '%';
+        track.append(bar);
+        value.append(track);
+      }
       node.append(row);
     }
     if (!node.childElementCount) {
@@ -156,7 +167,7 @@ function guestMountInsightDetails(view) {
     summary = guestInsightGroups(categorized, currentYear, selectedMonth, today);
     const sorted = map => [...map].sort((a,b) => b[1]-a[1]);
     list(el('employers'), sorted(summary.employers), 'No received income recorded');
-    list(el('spending'), sorted(summary.spending), 'No expenses recorded');
+    list(el('spending'), sorted(summary.spending), 'No expenses recorded', true);
     el('annual-title').textContent = currentYear + ' financial summary';
     list(el('annual'), summaryLabels(summary.annual).map(([label,key]) => [label,summary.annual[key]]));
     const previous = category.value;
