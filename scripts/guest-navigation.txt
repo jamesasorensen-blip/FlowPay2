@@ -22,6 +22,51 @@ function guestOpenTransactions() {
   'use strict';
 
   document.addEventListener('DOMContentLoaded', () => {
+    const month = document.getElementById('calendar-month-select');
+    let syncCalendarMonth;
+    if (month) {
+      const controls = document.createElement('div');
+      controls.className = 'flex flex-wrap items-center gap-2';
+      controls.setAttribute('role', 'group');
+      controls.setAttribute('aria-label', 'Calendar month controls');
+      const previous = document.createElement('button');
+      const next = document.createElement('button');
+      const current = document.createElement('button');
+      for (const button of [previous, next, current]) {
+        button.type = 'button';
+        button.className = 'fp-ui-btn min-h-11 disabled:opacity-50';
+      }
+      previous.textContent = 'Previous';
+      previous.setAttribute('aria-label', 'Previous month');
+      next.textContent = 'Next';
+      next.setAttribute('aria-label', 'Next month');
+      current.textContent = 'This month';
+      month.setAttribute('aria-label', 'Calendar month');
+      month.classList.add('min-h-11');
+      month.before(controls);
+      controls.append(previous, month, next, current);
+
+      syncCalendarMonth = function () {
+        previous.disabled = month.selectedIndex <= 0;
+        next.disabled = month.selectedIndex < 0 || month.selectedIndex >= month.options.length - 1;
+      };
+
+      function selectMonth(index) {
+        if (index < 0 || index >= month.options.length || index === month.selectedIndex) return;
+        month.selectedIndex = index;
+        month.dispatchEvent(new Event('change', {bubbles: true}));
+        if (document.activeElement.disabled) month.focus();
+      }
+
+      previous.addEventListener('click', () => selectMonth(month.selectedIndex - 1));
+      next.addEventListener('click', () => selectMonth(month.selectedIndex + 1));
+      current.addEventListener('click', () => {
+        selectMonth([...month.options].findIndex(option => option.value === monthKey(day())));
+      });
+      month.addEventListener('change', syncCalendarMonth);
+      syncCalendarMonth();
+    }
+
     const nav = document.querySelector('#app-sidebar nav');
     if (!nav) return;
 
@@ -95,6 +140,7 @@ function guestOpenTransactions() {
     switchPage = function (page) {
       switchGuestPage(page);
       markCurrent(page);
+      if (page === 'calendar') syncCalendarMonth?.();
     };
     const currentView = document.querySelector('.app-view:not(.hidden)');
     if (currentView) markCurrent(currentView.id.slice('view-'.length));
