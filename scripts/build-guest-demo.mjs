@@ -344,6 +344,11 @@ if(!savingsAmounts)throw new Error('Guest build source marker missing: savings g
 html=replaceOnce(html,savingsAmounts,'<p id="display-savings-goal" class="mt-2 text-3xl font-extrabold tabular-nums text-slate-900 dark:text-white">$0.00/mo</p>');
 html=replaceOnce(html,",\'required-weekly-income\':state.savingsGoal","");
 html=replaceOnce(html,'>Monthly Goal ($)</label>', ' for="savings-goal-input">Monthly savings target ($)</label>');
+html=replaceOnce(html,"button.textContent='Tax Center';","button.id='guest-tax-center-open';button.textContent='Tax Center';");
+html=replaceOnce(html,`dialog.innerHTML='<h2 class="font-bold text-lg">Tax Center</h2><p class="text-sm my-2">Recorded received paychecks only. Not a tax refund estimate.</p><label>`,
+  `dialog.id='guest-tax-center';dialog.setAttribute('aria-labelledby','guest-tax-center-heading');dialog.innerHTML='<h2 id="guest-tax-center-heading" class="font-bold text-lg">Tax Center</h2><p class="text-sm my-2">Review take-home pay and withholding recorded for received paychecks. Open 2026 Refund Estimate from Upcoming Paychecks to model a separate estimate.</p><div class="flex flex-wrap gap-3"><label>`);
+html=replaceOnce(html,`<option value="">Entire year</option></select></label><div data-summary class="my-3 space-y-1"></div>`,
+  `<option value="">Entire year</option></select></label></div><h3 class="font-semibold mt-4">Recorded paycheck totals</h3><div data-summary class="my-3 space-y-1"></div><h3 class="font-semibold mb-2">Received paychecks</h3>`);
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
