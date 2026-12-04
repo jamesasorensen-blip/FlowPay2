@@ -358,36 +358,84 @@
       });
     }
 
-    async function record(purchase,item,receipt) {
+    const refundDialog = document.createElement('dialog');
+    refundDialog.id = 'guest-record-refund';
+    refundDialog.className = 'guest-dialog';
+    refundDialog.style.cssText = 'width:min(440px,calc(100% - 24px));max-height:85dvh;overflow:auto';
+    refundDialog.setAttribute('aria-labelledby','guest-record-refund-title');
+    refundDialog.innerHTML = `<div class="space-y-3">
+      <h2 id="guest-record-refund-title" class="font-bold text-lg">Record refund in budget</h2>
+      <p data-refund-summary></p>
+      <p data-refund-balance class="font-semibold"></p>
+      <p class="text-sm">Confirm once the refund has arrived in cash or in the account you use for this budget.</p>
+      <p role="alert" class="text-sm text-rose-700 dark:text-rose-300"></p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" data-refund-cancel class="fp-ui-btn" autofocus>Cancel</button>
+        <button type="button" data-refund-confirm class="fp-ui-btn fp-primary">Record refund</button>
+      </div>
+    </div>`;
+    document.body.append(refundDialog);
+    const cancelRefund = refundDialog.querySelector('[data-refund-cancel]');
+    const confirmRefund = refundDialog.querySelector('[data-refund-confirm]');
+    const refundError = refundDialog.querySelector('[role=alert]');
+    cancelRefund.onclick = () => refundDialog.close();
+    refundDialog.addEventListener('cancel',event => {
+      if (confirmRefund.disabled) event.preventDefault();
+    });
+
+    function record(purchase,item,receipt) {
       if (state.manualTransactions?.some(tx => tx.id === purchase.expenseId && tx.source === 'debt-card-purchase')) {
         message('Use Apply card refund in Credit & Debt for a refund credited to a card.');
         return;
       }
-      if (!window.confirm('Add ' + amount(receipt.amount) + ' received for ' + purchase.name + ' to your budget balance? Confirm only if the refund was received as cash or deposited to your budget account.')) return;
-      const commit = () => {
-        try {
-          if (localStorage.getItem(key) !== raw) throw Error('Returns changed. Reopen the page before retrying.');
-          const saved = JSON.parse(localStorage.getItem(budgetKey) || 'null');
-          const next = refundBudget(state,purchase,receipt);
-          if (!next || hasTransaction(saved,refundId(receipt))) {
-            message('This refund has already been recorded or cannot be added to your balance.');
-            return;
-          }
-          const updated = {...purchase,returns:purchase.returns.map(row => row.id === item.id ? {...row,
-            receipts:row.receipts.map(entry => entry.id === receipt.id ? {...entry,recorded:true} : entry)} : row)};
-          const nextBook = {...book,purchases:book.purchases.map(row => row.id === purchase.id ? updated : row)};
-          const serialized = JSON.stringify(nextBook);
-          guestCommitLinkedBudget(next,'returns-v1',raw,serialized);
-          raw = serialized;
-          book = nextBook;
-          renderPage();
-          render();
-          renderGuestActivity();
-        } catch (err) { message(err.message || 'The refund could not be recorded.'); }
-      };
+      let preview;
       try {
-        await guestRecovery.locked(()=>navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',commit):commit());
-      } catch { message('The refund could not be recorded. Reload before retrying.'); }
+        preview = refundBudget(state,purchase,receipt);
+        if (!preview) throw Error('This refund has already been recorded or cannot be added to your balance.');
+      } catch (err) {
+        message(err.message);
+        return;
+      }
+      const budgetAtPreview = localStorage.getItem(budgetKey), returnsAtPreview = raw;
+      refundDialog.querySelector('[data-refund-summary]').textContent =
+        amount(receipt.amount) + ' received for ' + purchase.name + ' on ' + guestFormatDate(receipt.date) + '.';
+      refundDialog.querySelector('[data-refund-balance]').textContent =
+        'Available funds after recording: ' + money(preview.balance) + '.';
+      refundError.textContent = '';
+      confirmRefund.onclick = async () => {
+        confirmRefund.disabled = cancelRefund.disabled = true;
+        try {
+          const commit = () => {
+            if (raw !== returnsAtPreview || localStorage.getItem(key) !== returnsAtPreview ||
+                localStorage.getItem(budgetKey) !== budgetAtPreview) {
+              throw Error('Saved data changed. Cancel and reopen this preview before recording the refund.');
+            }
+            const next = refundBudget(state,purchase,receipt);
+            if (!next || hasTransaction(JSON.parse(budgetAtPreview || 'null'),refundId(receipt))) {
+              throw Error('This refund has already been recorded or cannot be added to your balance.');
+            }
+            const updated = {...purchase,returns:purchase.returns.map(row => row.id === item.id ? {...row,
+              receipts:row.receipts.map(entry => entry.id === receipt.id ? {...entry,recorded:true} : entry)} : row)};
+            const nextBook = {...book,purchases:book.purchases.map(row => row.id === purchase.id ? updated : row)};
+            const serialized = JSON.stringify(nextBook);
+            guestCommitLinkedBudget(next,'returns-v1',raw,serialized);
+            raw = serialized;
+            book = nextBook;
+            renderPage();
+            render();
+            renderGuestActivity();
+          };
+          await guestRecovery.locked(()=>navigator.locks?navigator.locks.request('flowpay-guest-purchase-expense',commit):commit());
+          refundDialog.close();
+          view.querySelector('#guest-returns-heading').focus();
+          message('Refund recorded. Available funds: ' + money(state.balance) + '.');
+        } catch (err) {
+          refundError.textContent = err.message || 'The refund could not be recorded.';
+        } finally {
+          confirmRefund.disabled = cancelRefund.disabled = false;
+        }
+      };
+      refundDialog.showModal();
     }
 
     function renderPage() {
