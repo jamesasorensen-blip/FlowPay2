@@ -11,11 +11,13 @@
         return sum+Math.max(0,(a.payment??0)-offset);
       },0);
       const available=Math.max(0,safe-unlinked);
-      body.append(tag('h2','Debt payoff simulator','font-bold'),
-        tag('p','Safe to Spend '+dollars(safe)+' · Unlinked payments before payday '+dollars(unlinked)+
-          ' · Extra affordable today '+dollars(available)),
-        tag('p','Monthly estimates use entered rates and payments, including rate changes when promotions expire. Future cash flow, new charges and fees can change the outcome.','text-sm'));
-      const label=tag('label','Additional monthly payment ($)'), input=tag('input','',fieldClass);
+      const affordability=tag('div','','grid gap-3 sm:grid-cols-3');
+      affordability.append(box('Current Safe to Spend',dollars(safe)),
+        box('Payments to set aside before payday',dollars(unlinked)),
+        box('Available for an extra payment today',dollars(available)));
+      body.append(tag('h2','Debt payoff simulator','font-bold'),affordability,
+        tag('p','Monthly estimates use your entered rates and payments, including promotional rate changes. Future cash flow, new charges, and fees can change the outcome.','text-sm'));
+      const label=tag('label','Extra monthly payment to simulate ($)'), input=tag('input','',fieldClass);
       [input.type,input.min,input.max,input.step]=number;
       input.value=extra/100;
       label.append(input);
@@ -27,7 +29,7 @@
       }),results);
       function calculate() {
         results.replaceChildren();
-        if (extra>available) results.append(tag('p','Extra payment exceeds current affordability.','font-semibold text-amber-700 dark:text-amber-300'));
+        if (extra>available) results.append(tag('p','This simulated extra payment exceeds what is available today.','font-semibold text-amber-700 dark:text-amber-300'));
         if (!book.accounts.some(a=>a.balance>0)) {results.append(tag('p','No outstanding debts to simulate.'));return;}
         const base=simulate(book.accounts,day(),0,'snowball');
         if (!base) {results.append(tag('p','Enter APRs and scheduled payments for each outstanding debt.'));return;}

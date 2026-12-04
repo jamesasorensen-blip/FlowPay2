@@ -43,8 +43,11 @@
       });
     }
     function accounts() {
-      body.append(tag('h2','Debt accounts','font-bold'),tag('p','Outstanding debt '+dollars(book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),0))+
-        ' · Combined utilization '+percent(utilization(book.accounts))+' (cards with a recorded limit)'),
+      const total=book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),0);
+      const overview=tag('div','','grid gap-3 sm:grid-cols-2');
+      overview.append(box('Total owed',dollars(total)),
+        box('Credit card utilization',percent(utilization(book.accounts))+' · Cards with a recorded limit'));
+      body.append(tag('h2','Debt accounts','font-bold'),overview,
         button('Add credit card',()=>accountEditor(null,debtTypes[0])),button('Add loan',()=>accountEditor(null,debtTypes[1])));
       for (const a of book.accounts) {
         const item=box(a.name,[a.type,a.issuer,a.lastFour?'•••• '+a.lastFour:'',a.balance<0?dollars(-a.balance)+' card credit':dollars(a.balance)+' outstanding',
@@ -55,7 +58,7 @@
           'Original principal '+dollars(a.original)+' · Payoff progress '+percent(a.original?Math.max(0,1-a.balance/a.original):null)+
           (a.origination?' · Opened '+date(a.origination):'')+(a.maturity?' · Matures '+date(a.maturity):'')));
         const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
-        item.append(tag('p',dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
+        item.append(tag('p','Scheduled payment: '+dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
           (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold text-amber-700 dark:text-amber-300':''),
           button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),
           button('Record payment',()=>recordPayment(a)));
