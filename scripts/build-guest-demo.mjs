@@ -314,6 +314,28 @@ html=replaceOnce(html,calendarBillDetail,
   "for(const o of bills){const paid=isPaid(o);const remaining=guestBillRemaining(o,allocations);details.append(make('div',o.bill.name+' · '+(paid?'Paid ('+money(o.bill.amount)+')':money(remaining/100)+' still due')));}");
 html=replaceOnce(html,calendarPayDetail,
   "for(const p of pays)details.append(make('div',p.name+' · '+money(p.amount)+' · '+(p.status==='potential'?'Potential':'Expected')));");
+html=replaceOnce(html,'forecast.replaceChildren();',
+  "const wasExpanded=forecast.querySelector('details')?.open??false;forecast.replaceChildren();");
+html=replaceOnce(html,'const data=projected(day(),plusDays(day(),days)).series;',
+  'const start=day(),end=plusDays(start,days);const {series:data,ins}=projected(start,end);');
+html=replaceOnce(html,"forecast.append(heading);",`forecast.append(heading);
+   const overview=make('div');overview.className='fp3-stat-row';
+   for(const [label,value] of [
+    ['Starting balance',money(effectiveBalance())],
+    ['Expected income',money(ins)],
+    ['Potential income',money(potentialIncomeThrough(end))],
+    ['Projected ending balance',money(data.at(-1).balance)]
+   ]){
+    const item=make('span');item.append(document.createTextNode(label+' '),make('strong',value));overview.append(item);
+   }
+   forecast.append(overview,make('p','The projected balance includes expected income and remaining scheduled bills. Potential income is shown separately.'));
+  `);
+html=replaceOnce(html,"const details=make('details');details.style.marginTop='12px';",
+  "const details=make('details');details.open=wasExpanded;details.style.marginTop='12px';");
+html=replaceOnce(html,"['Date','Income','Bills','Balance']",
+  "['Date','Expected income','Bills due','Projected balance']");
+html=replaceOnce(html,'table.append(body);details.append(table);forecast.append(details);',
+  "table.append(body);const scroll=make('div');scroll.className='overflow-x-auto';scroll.append(table);details.append(scroll);forecast.append(details);");
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
