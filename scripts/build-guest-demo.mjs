@@ -11,6 +11,7 @@ const recoveryRuntime=replaceOnce(recoverySource,'/* recovery-storage */',()=>re
 const dateRuntime=readFileSync(new URL('./guest-date-format.txt',import.meta.url),'utf8');
 const taxPlanningRuntime=readFileSync(new URL('./guest-tax-planning.txt',import.meta.url),'utf8');
 const insightsRuntime=readFileSync(new URL('./guest-financial-insights.txt',import.meta.url),'utf8');
+const insightsTheme=readFileSync(new URL('./guest-insights-theme.css',import.meta.url),'utf8');
 const insightsDetailRuntime=readFileSync(new URL('./guest-insights-detail.txt',import.meta.url),'utf8');
 let debtRuntime=readFileSync(new URL('./guest-credit-debt.txt',import.meta.url),'utf8');
 for(const part of ['model','accounts','activity','views']) {
@@ -106,6 +107,11 @@ header:has(#header-page-title)>div:first-child>button,header:has(#header-page-ti
 body{padding-bottom:80px}
 #modal-settings>div{max-height:85vh;overflow:auto}
 @media(max-width:640px){#fp4-shortcuts{display:none}#header-page-title{font-size:16px}header:has(#header-page-title){padding:12px}#fp-toolbar .fp-label{display:inline}#fp-toolbar{gap:7px}#fp2-save-status{white-space:normal}#guest-banner{font-size:12px}}
+#app-sidebar{overflow-y:auto;overscroll-behavior:contain}
+#widget-safespend{background:#192752}
+#safe-to-spend-amount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#guest-safe-details summary:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}
+${insightsTheme}
 </style></head>`);
 html=html.replace('</main>', '<section id="guest-pay-visible-anchor" class="rounded-2xl border border-indigo-300 bg-indigo-50 dark:bg-slate-800 p-4 my-4"><h2 class="font-bold text-lg">Upcoming Paychecks</h2><p class="text-sm">Loading paycheck manager…</p></section></main>');
 
@@ -234,7 +240,7 @@ html=replaceOnce(html,"}else nextLabel.append(document.createTextNode('None'));"
 `);
 html=replaceOnce(html,"$('safe-to-spend-amount').textContent=money(s.safe);",`$('safe-to-spend-amount').textContent=money(s.safe);
    const safeParts=safeBreakdown(),safeBalance=effectiveBalance();
-   let equation=$('guest-safe-equation');if(!equation){equation=document.createElement('div');equation.id='guest-safe-equation';equation.className='text-xs opacity-80';const value=$('safe-to-spend-amount'),pill=value.previousElementSibling;const group=document.createElement('div');group.style.cssText='display:inline-flex;flex-direction:column;align-items:center;width:max-content;max-width:100%;vertical-align:top';if(pill&&pill.textContent.trim().toLowerCase()==='available to spend safely'){pill.before(group);group.append(pill,equation);}else value.before(equation);}
+   let equation=$('guest-safe-equation');if(!equation){equation=document.createElement('div');equation.id='guest-safe-equation';equation.className='text-xs opacity-80';$('guest-safe-details').append(equation);}
    const deductions=[safeParts.billTotal,safeParts.nextTotal,num(state.essentialSpending),selectedBankBalance()===null?num(state.pendingTransactions):0,num(state.emergencyBuffer)];
    equation.style.cssText='display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:4px;text-align:center;margin:4px 0';equation.replaceChildren();const term=(value,label,color)=>{const group=document.createElement('span');group.style.cssText='display:inline-flex;flex-direction:column;align-items:center;white-space:nowrap';const amount=document.createElement('span');amount.textContent=money(value);const caption=document.createElement('span');caption.textContent=label;caption.style.cssText='font-weight:600;color:'+color;group.append(amount,caption);return group;};equation.append(document.createTextNode('('),term(safeBalance,'Balance','#86efac'),document.createTextNode('−'),term(deductions[0]+deductions[1],'Bills','#fca5a5'));for(const [i,label] of ['Essentials','Pending','Buffer'].entries()){if(deductions[i+2]!==0)equation.append(document.createTextNode('−'),term(deductions[i+2],label,'inherit'));}equation.append(document.createTextNode(') ='));
 `);
@@ -257,6 +263,34 @@ for(const [oldValue,newValue] of [
 ]) html=replaceOnce(html,oldValue,newValue);
 html=html.replaceAll('localStorage.setItem(key,value);','guestRecovery.write(localStorage,key,value,false,raw);');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-data-recovery-script">\n'+recoveryUI+'\n</script>\n</body>');
+html=replaceOnce(html,'>Current Balance</span>','>Available funds</span>');
+html=replaceOnce(html,
+  '<span class="text-slate-500">Status:</span><span class="font-medium text-amber-600">Manual Entry</span>',
+  '<span class="text-slate-600 dark:text-slate-300">Balance before setting money aside for bills and everyday spending.</span>');
+html=replaceOnce(html,'>Next Upcoming Bill</span>','>Next bill due</span>');
+html=replaceOnce(html,
+  'text-slate-800 dark:text-slate-100 truncate" id="next-bill-name"',
+  'text-slate-800 dark:text-slate-100 min-w-0 break-words" id="next-bill-name"');
+html=replaceOnce(html,
+  'class="text-xl font-bold text-indigo-600" id="next-bill-amount">$0.00',
+  'class="shrink-0 text-xl font-bold tabular-nums text-indigo-700 dark:text-indigo-300" id="next-bill-amount">');
+html=replaceOnce(html,"$('next-bill-amount').textContent=money(upcoming?.bill.amount);",
+  "$('next-bill-amount').textContent=upcoming?money(upcoming.bill.amount):'';");
+html=replaceOnce(html,
+  '<span class="text-xs text-indigo-500 font-semibold">View <i class="fa-solid fa-chevron-right text-[10px]" aria-hidden="true"></i></span>',
+  '<button type="button" class="text-xs text-indigo-700 dark:text-indigo-300 font-semibold underline underline-offset-2" aria-label="View bills for this month">View bills</button>');
+html=replaceOnce(html,'Available to Spend Safely','Safe to Spend');
+html=replaceOnce(html,
+  'Calculated from available balance minus upcoming bills, essentials, and buffer.',
+  'An estimate of what you can spend from your current balance after setting money aside. Expected income is excluded.');
+html=replaceOnce(html,
+  '<div class="grid grid-cols-2 md:grid-cols-5 gap-4 mt-6 pt-6 border-t border-indigo-800/40 text-xs text-indigo-200">',
+  '<div class="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-indigo-100"><span id="guest-next-expected-paycheck">Next expected paycheck</span><button type="button" id="guest-next-paycheck-manage" class="font-semibold underline underline-offset-2">Manage paychecks</button></div><details id="guest-safe-details" class="mt-5 border-t border-indigo-400/30 pt-2 text-indigo-100"><summary class="font-semibold text-sm cursor-pointer py-3">How Safe to Spend is calculated</summary><div class="grid grid-cols-2 md:grid-cols-5 gap-4 py-3 text-xs text-indigo-200">');
+const safeDetailsEnd=html.match(/<span class="text-sm font-bold text-emerald-300" id="sts-buffer">[^<]*<\/span><\/div>\s*<\/div>/)?.[0];
+if(!safeDetailsEnd) throw new Error('Guest build source marker missing: Safe to Spend details end');
+html=replaceOnce(html,safeDetailsEnd,safeDetailsEnd+'</details>');
+const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 html=replaceOnce(html,'<html lang="en" class="h-full">',()=>'<html lang="en" class="h-full" data-guest-version='+JSON.stringify(version)+'>');
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
