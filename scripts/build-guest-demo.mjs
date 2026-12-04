@@ -64,7 +64,8 @@ html=replaceOnce(html,"function load(){try{const x=JSON.parse(localStorage.getIt
 html=replaceOnce(html,"function save(){try{if(window.flowpayActiveUserId)localStorage.setItem('flowpay_state_user_'+window.flowpayActiveUserId,JSON.stringify(state));window.flowpayCloudChanged?.()}catch{toast('Unable to save browser data. Check storage settings.',true)}}", "function save(){try{guestStorage.setItem('budget',JSON.stringify(state));$('guest-save-status').textContent='Saved in this browser only';}catch{ $('guest-save-status').textContent='Not saved — browser storage unavailable';if(guestBudgetView)state=structuredClone(guestBudgetView);toast('Budget change could not be saved. Saved values were restored.',true);return false}return true}");
 html=replaceOnce(html,"if(storageNotice)storageNotice.textContent='Data is account-scoped; see cloud sync status for details.';$('auth-subtitle').textContent='Local browser account; not cloud-secured.';updateBiometricUI();calcPreview();render()", "if(storageNotice)storageNotice.textContent='Guest workspace — saved only in this browser.';calcPreview();render()");
 html=html.replace(/\['↗ Bank transactions',\(\)=>view\('transactions'\)\]/g,"['↗ Manual activity',()=>view('transactions')]");
-html=replaceOnce(html,"if(btn)btn.click();else toast('Connect a Sandbox bank to view transactions.',true);","if(btn)btn.click();else {switchPage('guest-activity');renderGuestActivity();}");
+html=replaceOnce(html,"const btn=$id('flowpay-open-transactions');","");
+html=replaceOnce(html,"if(btn)btn.click();else toast('Connect a Sandbox bank to view transactions.',true);","guestOpenTransactions();");
 html=replaceOnce(html,"['Connect a bank (optional)',()=>{$id('app-sidebar')?.classList.remove('-translate-x-full');$id('sidebar-overlay')?.classList.remove('hidden')}]","['Enter your own starting balance',()=>$id('open-balance-btn')?.click()]");
 html=html.replaceAll("label.textContent='Cloud sync enabled'","label.textContent='Local guest workspace'");
 html=replaceOnce(html,'catch{state={...defaults}}','catch{state=guestEmpty()}finally{guestBudgetView=structuredClone(state)}');
@@ -108,6 +109,8 @@ body{padding-bottom:80px}
 #modal-settings>div{max-height:85vh;overflow:auto}
 @media(max-width:640px){#fp4-shortcuts{display:none}#header-page-title{font-size:16px}header:has(#header-page-title){padding:12px}#fp-toolbar .fp-label{display:inline}#fp-toolbar{gap:7px}#fp2-save-status{white-space:normal}#guest-banner{font-size:12px}}
 #app-sidebar{overflow-y:auto;overscroll-behavior:contain}
+#guest-nav-transactions[aria-current=page]{background:#4338ca;color:white}
+#guest-nav-transactions[aria-current=page] i{color:inherit}
 :is(#guest-bill-schedule-heading,#guest-pay-schedule-heading){scroll-margin-top:8rem}
 :is(#guest-bill-schedule-heading,#guest-pay-schedule-heading):focus-visible{outline:2px solid #6366f1;outline-offset:4px}
 #widget-safespend{background:#192752}
