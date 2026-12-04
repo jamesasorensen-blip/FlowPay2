@@ -25,6 +25,7 @@ function guestToggleBill(key){
 function initGuestBillControls(){
  toggleBill=guestToggleBill;
  const style=document.createElement('style');style.textContent=`
+ #bills-table-body tr[hidden]{display:none!important}
  #bills-table-body .guest-paid-detail{color:#94a3b8;text-decoration:line-through;text-decoration-thickness:2px;filter:grayscale(1)}
  #bills-table-body .guest-paid-detail .guest-bill-icon{position:relative;opacity:.55}
  #bills-table-body .guest-paid-detail .guest-bill-icon::after{content:'';position:absolute;left:0;right:0;top:50%;border-top:2px solid #94a3b8}
@@ -59,7 +60,32 @@ function initGuestBillControls(){
  select.addEventListener('change',preview);$('bill-name').addEventListener('input',preview);
  const oldEdit=editBill;editBill=function(id){oldEdit(id);hidden.value=state.bills.find(b=>String(b.id)===String(id))?.icon||'auto';preview()};
  $('open-add-bill-btn').addEventListener('click',()=>{hidden.value='auto';preview()});
- const oldRender=renderBills;renderBills=function(...args){const result=oldRender(...args);for(const row of $('bills-table-body').rows){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const icon=guestBillIcon(bill),badge=document.createElement('span');badge.className='guest-bill-icon';badge.textContent=icon[1];badge.setAttribute('role','img');badge.setAttribute('aria-label',icon[2]);row.cells[0].prepend(badge);const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
+ const billTable=$('bills-table-body');
+ const filters=document.createElement('div');
+ filters.className='space-y-1';
+ filters.innerHTML='<label for="guest-bill-search" class="block text-sm font-semibold">Find bills</label><input type="search" id="guest-bill-search" autocomplete="off" placeholder="Search by name or category" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm"><p id="guest-bill-search-count" role="status" class="text-sm text-slate-600 dark:text-slate-300"></p>';
+ billTable.closest('table').parentElement.before(filters);
+ $('bills-month-select').setAttribute('aria-label','Bill schedule month');
+ const search=$('guest-bill-search'), searchCount=$('guest-bill-search-count');
+ function filterBills(){
+  const query=search.value.trim().toLowerCase();
+  const rows=[...billTable.rows].filter(row=>row.dataset.billSearch!==undefined);
+  let matches=0;
+  for(const row of rows){
+   const match=row.dataset.billSearch.includes(query);
+   row.hidden=!match;
+   if(match)matches++;
+  }
+  if(query)for(const row of billTable.rows){
+   if(row.dataset.billSearch===undefined)row.hidden=true;
+  }
+  else for(const row of billTable.rows){
+   if(row.dataset.billSearch===undefined)row.hidden=false;
+  }
+  searchCount.textContent=query?(matches?matches+(matches===1?' matching bill':' matching bills'):'No matching bills in this view.'):'';
+ }
+ search.addEventListener('input',filterBills);
+ const oldRender=renderBills;renderBills=function(...args){const result=oldRender(...args);for(const row of $('bills-table-body').rows){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;row.dataset.billSearch=(bill.name+' '+bill.category).toLowerCase();['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const icon=guestBillIcon(bill),badge=document.createElement('span');badge.className='guest-bill-icon';badge.textContent=icon[1];badge.setAttribute('role','img');badge.setAttribute('aria-label',icon[2]);row.cells[0].prepend(badge);const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
 const toggle=actions.querySelector('[data-bill-action="toggle"]');
 const paid=toggle?.textContent.trim()==='Undo';
 for(let i=0;i<5;i++){
@@ -76,7 +102,7 @@ for(const button of actions.querySelectorAll('button')){
  else if(action==='delete'){mark.textContent='✕';mark.style.color='#dc2626'}
  button.replaceChildren(mark,document.createTextNode(label));
 }
-}return result};
+}filterBills();return result};
  preview();renderBills();
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initGuestBillControls,{once:true});else initGuestBillControls();
