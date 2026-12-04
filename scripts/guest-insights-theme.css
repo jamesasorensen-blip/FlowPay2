@@ -46,3 +46,27 @@
 .insight-bar-expense { background: var(--guest-negative); }
 .insight-period > div { min-width: 0; }
 .insight-period select { max-inline-size: 100%; }
+
+.insight-category-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.insight-category-row dd {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.insight-category-charted { position: relative; padding-bottom: .75rem; }
+.insight-category-track {
+  position: absolute;
+  inset: auto 0 0;
+  height: .375rem;
+  border-radius: 1rem;
+  background: var(--guest-subtle);
+  overflow: hidden;
+}
+.insight-category-track span { display: block; height: 100%; border-radius: inherit; }
+.insight-category-expense { background: var(--guest-focus); }
+.insight-category-credit { background: var(--guest-positive); }
