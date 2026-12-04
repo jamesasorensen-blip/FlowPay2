@@ -30,6 +30,25 @@ function initGuestDashboardShortcuts(){
  $('guest-calculator-close').addEventListener('click',()=>drawer.close());
  $('form-paycheck-calc').addEventListener('submit',()=>{const count=state.paychecks.length;queueMicrotask(()=>{if(drawer.open&&state.paychecks.length>count)drawer.close()})},true);
 
+ const outlook=document.createElement('div');
+ outlook.className='guest-tool mt-4 grid gap-3 lg:grid-cols-2';
+ outlook.innerHTML='<section class="guest-surface space-y-2" aria-labelledby="guest-outlook-heading">'+
+  '<h2 id="guest-outlook-heading" class="text-lg font-semibold">30-day outlook</h2>'+
+  '<p id="guest-outlook-status" class="font-semibold"></p>'+
+  '<p id="guest-outlook-balance" class="text-sm"></p>'+
+  '<button type="button" id="guest-outlook-open" class="fp-ui-btn">View forecast</button></section>'+
+  '<section class="guest-surface space-y-2" aria-labelledby="guest-outlook-activity-heading">'+
+  '<h2 id="guest-outlook-activity-heading" class="text-lg font-semibold">Recent activity</h2>'+
+  '<p id="guest-outlook-activity-empty" class="text-sm">New budget activity will appear here.</p>'+
+  '<ul id="guest-outlook-activity" class="space-y-2 text-sm break-words"></ul>'+
+  '<button type="button" id="guest-outlook-activity-open" class="fp-ui-btn" hidden>View recent activity</button></section>';
+ $('metrics-grid')?.after(outlook);
+ $('guest-outlook-open')?.addEventListener('click',()=>{
+  document.querySelector('#app-sidebar [data-page="projection"]')?.click();
+  const heading=document.querySelector('#view-projection h2');
+  if(heading){heading.tabIndex=-1;heading.focus();}
+ });
+
  const activityCard=$('activity-log')?.closest('.glass');
  if(activityCard){
   const activityStyle=document.createElement('style');activityStyle.textContent=`
@@ -93,11 +112,43 @@ function initGuestDashboardShortcuts(){
   moveActivityShortcut();
 
 
-  tab.addEventListener('click',()=>{renderActivity();panel.showModal();tab.setAttribute('aria-expanded','true')});
+  const activityOpen=$('guest-outlook-activity-open');
+  let activityOpener=tab;
+  function openActivity(event){
+   activityOpener=event.currentTarget;
+   renderActivity();
+   panel.showModal();
+   tab.setAttribute('aria-expanded','true');
+  }
+  tab.addEventListener('click',openActivity);
+  if(activityOpen){
+   activityOpen.hidden=false;
+   activityOpen.setAttribute('aria-haspopup','dialog');
+   activityOpen.setAttribute('aria-controls',panel.id);
+   activityOpen.addEventListener('click',openActivity);
+  }
   $('guest-activity-close').addEventListener('click',()=>panel.close());
-  panel.addEventListener('close',()=>{tab.setAttribute('aria-expanded','false');tab.focus()});
+  panel.addEventListener('close',()=>{tab.setAttribute('aria-expanded','false');activityOpener.focus()});
  }
  function update(){
+  const outlookStatus=$('guest-outlook-status');
+  if(outlookStatus){
+   const start=day(), end=plusDays(start,29);
+   const {series}=projected(start,end);
+   const shortfall=series.find(row=>row.balance<0);
+   outlookStatus.textContent=shortfall
+    ? 'Projected shortfall of '+money(-shortfall.balance)+' on '+guestFormatDate(shortfall.date)
+    : 'Projected balance stays at or above $0';
+   outlookStatus.style.color=shortfall?'var(--guest-negative)':'var(--guest-positive)';
+   $('guest-outlook-balance').textContent='Projected balance on '+guestFormatDate(end)+': '+money(series.at(-1).balance)+'. Based on expected income and scheduled bills.';
+   const recent=state.activity.slice(0,3);
+   $('guest-outlook-activity-empty').hidden=recent.length>0;
+   $('guest-outlook-activity').replaceChildren(...recent.map(entry=>{
+    const item=document.createElement('li');
+    item.textContent=entry.message;
+    return item;
+   }));
+  }
   const netValue=$('net-surplus-amount');
   if(netValue){
    const remainingBills=unpaidMonth(monthKey(day())).reduce((sum,o)=>sum+num(o.bill.amount),0);
