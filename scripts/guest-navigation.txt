@@ -1,3 +1,13 @@
+function guestOpenBillSchedule() {
+  switchPage('dashboard');
+  const heading = document.getElementById('guest-bill-schedule-heading');
+  if (!heading?.getClientRects().length) {
+    openActiveMonthBillsModal();
+    return;
+  }
+  heading.focus({preventScroll: true});
+  heading.scrollIntoView({block: 'start'});
+}
 (function () {
   'use strict';
 
@@ -28,6 +38,16 @@
       group.setAttribute('role', 'group');
       group.setAttribute('aria-labelledby', heading.id);
       group.append(heading, ...items);
+      if (pages[0] === 'calendar') {
+        const bills = items[0].cloneNode(true);
+        delete bills.dataset.page;
+        bills.classList.remove('nav-link');
+        bills.id = 'guest-nav-bills';
+        bills.querySelector('span').textContent = 'Bills';
+        bills.querySelector('i').classList.replace('fa-calendar-days', 'fa-file-invoice-dollar');
+        bills.addEventListener('click', guestOpenBillSchedule);
+        heading.after(bills);
+      }
       nav.append(group);
     }
 
