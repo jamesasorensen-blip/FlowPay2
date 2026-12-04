@@ -352,7 +352,9 @@ html=replaceOnce(html,"forecast.append(heading);",`forecast.append(heading);
    ]){
     const item=make('span');item.append(document.createTextNode(label+' '),make('strong',value));overview.append(item);
    }
-   forecast.append(overview,make('p','The projected balance includes expected income and remaining scheduled bills. Potential income is shown separately.'));
+   const description=make('p','The projected balance includes expected income and remaining scheduled bills. Potential income is shown separately. Open daily forecast details for exact values.');
+   description.id='guest-forecast-description';
+   forecast.append(overview,description);
   `);
 html=replaceOnce(html,"const details=make('details');details.style.marginTop='12px';",
   "const details=make('details');details.open=wasExpanded;details.style.marginTop='12px';");
@@ -373,6 +375,13 @@ html=replaceOnce(html,`dialog.innerHTML='<h2 class="font-bold text-lg">Tax Cente
   `dialog.id='guest-tax-center';dialog.setAttribute('aria-labelledby','guest-tax-center-heading');dialog.innerHTML='<h2 id="guest-tax-center-heading" class="font-bold text-lg">Tax Center</h2><p class="text-sm my-2">Review take-home pay and withholding recorded for received paychecks. Open 2026 Refund Estimate from Upcoming Paychecks to model a separate estimate.</p><div class="flex flex-wrap gap-3"><label>`);
 html=replaceOnce(html,`<option value="">Entire year</option></select></label><div data-summary class="my-3 space-y-1"></div>`,
   `<option value="">Entire year</option></select></label></div><h3 class="font-semibold mt-4">Recorded paycheck totals</h3><div data-summary class="my-3 space-y-1"></div><h3 class="font-semibold mb-2">Received paychecks</h3>`);
+const duplicateForecast=html.match(/<div class="grid grid-cols-3 gap-2 text-center pt-3 border-t border-slate-200\/60 dark:border-slate-700\/60 mt-2">\s*<div>[^\r\n]*id="chart-start-bal"[^\r\n]*\s*<div>[^\r\n]*id="chart-total-in"[^\r\n]*\s*<div>[^\r\n]*id="chart-lowest-bal"[^\r\n]*\s*<\/div>/)?.[0];
+if(!duplicateForecast)throw new Error('Guest build source marker missing: duplicate forecast metrics');
+html=replaceOnce(html,duplicateForecast,'');
+html=replaceOnce(html,"$('chart-start-bal').textContent=money(effectiveBalance());$('chart-total-in').textContent=money(p.ins);$('chart-lowest-bal').textContent=money(Math.min(effectiveBalance(),...p.series.map(x=>x.balance)))",'');
+html=replaceOnce(html,'chart.parentElement.parentElement.append(forecast);','chart.parentElement.before(forecast);');
+html=replaceOnce(html,'<canvas id="cashFlowChart"></canvas>',
+  '<canvas id="cashFlowChart" role="img" aria-label="Projected cash flow chart" aria-describedby="guest-forecast-description"></canvas>');
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
