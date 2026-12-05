@@ -119,7 +119,7 @@
       '<div class="flex flex-wrap gap-2"><button type="button" data-add class="fp-ui-btn fp-primary">Register purchase</button>' +
       '<button type="button" data-import class="fp-ui-btn">Import completed purchase</button></div>' +
       '<div data-summary class="grid grid-cols-2 lg:grid-cols-5 gap-2"></div><p class="text-sm text-slate-600 dark:text-slate-300">Received refunds are tracked here. Record a refund in the budget or apply it to its credit card when applicable.</p>' +
-      '<label>In-app warning lead time (days) <input data-days class="rounded bg-slate-100 dark:bg-slate-700 p-1 w-20" type="number" min="0" max="365" step="1"></label>' +
+      '<label>In-app warning lead time (days) <input data-days class="rounded bg-slate-100 dark:bg-slate-700 p-1 w-20" type="number" inputmode="numeric" min="0" max="365" step="1"></label>' +
       '<div data-alerts aria-live="polite"></div><p role="status" data-message></p></div>' +
       '<div class="space-y-3 guest-surface"><h2 class="font-bold">Registered purchases</h2>' +
       '<div class="flex flex-wrap gap-2"><label>Search purchases <input type="search" data-search></label>' +

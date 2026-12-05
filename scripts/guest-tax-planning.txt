@@ -71,8 +71,8 @@ planning.innerHTML='<h2 class="font-bold text-lg">2026 tax planning</h2>'+
  '<p>Tax estimates use the enabled 2026 configuration. Other years require verified rules.</p>'+
  '<label>Projection method <select data-method class="rounded p-2 bg-slate-100 dark:bg-slate-700">'+
  '<option value="pace">Year-to-date pace</option><option value="recorded">Recorded only</option><option value="scenario">Enter remaining-year income</option></select></label>'+
- '<div data-scenario hidden><label>Additional paycheck take-home ($) <input data-remaining-net type="number" min="0" max="10000000" step=".01"></label> '+
- '<label>Additional freelance gross ($) <input data-remaining-gross type="number" min="0" max="10000000" step=".01"></label> '+
+ '<div data-scenario hidden><label>Additional paycheck take-home ($) <input data-remaining-net type="number" inputmode="decimal" min="0" max="10000000" step=".01"></label> '+
+ '<label>Additional freelance gross ($) <input data-remaining-gross type="number" inputmode="decimal" min="0" max="10000000" step=".01"></label> '+
  '<label>Additional freelance net profit or loss ($) <input data-remaining-profit type="number" min="-10000000" max="10000000" step=".01"></label></div><p data-projection></p>'+
  '<h3 class="font-semibold">Federal and state refund estimate</h3>'+
  '<p class="text-sm">Use expected full-year amounts. Estimate North Carolina liability or enter it from your state worksheet. Federal amounts cover ordinary income and self-employment tax for one self-employed taxpayer. Include any Additional Medicare withholding in federal withholding. Credits and other special taxes are excluded.</p>'+
@@ -108,6 +108,7 @@ for(const [key,label] of planFields){
  wrapper.textContent=label;
  const input=document.createElement('input');
  input.type='number';
+ if(key!=='profit')input.inputMode='decimal';
  input.className='block w-full rounded bg-slate-100 dark:bg-slate-700 p-2';
  input.min=key==='profit'?'-10000000':'0';
  input.max='10000000';
@@ -129,6 +130,7 @@ for(const [i,due] of guestTaxPlans[2026].deadlines.entries()){
   label.textContent=jurisdiction==='federal'?'Federal paid ($) ':'State paid ($) ';
   const amount=document.createElement('input');
   amount.type='number';
+  amount.inputMode='decimal';
   amount.className='rounded bg-slate-100 dark:bg-slate-700 p-2 w-28';
   amount.min='0';amount.max='10000000';amount.step='.01';amount.required=true;
   label.append(amount);row.append(label);inputs[jurisdiction]=amount;
