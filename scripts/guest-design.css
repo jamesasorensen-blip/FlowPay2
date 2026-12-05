@@ -75,3 +75,41 @@
     font-size: 1rem;
   }
 }
+
+@media (max-width: 420px) {
+  #guest-main-content {
+    padding-inline: 12px;
+  }
+
+  #view-dashboard {
+    overflow-wrap: anywhere;
+  }
+
+  #view-dashboard :is(#widget-safespend, [data-metric-id], #widget-bills > .glass) {
+    min-inline-size: 0;
+    padding-inline: 14px;
+  }
+
+  #view-dashboard :is(#display-balance, #display-bills-total, #display-savings-goal) {
+    font-size: clamp(1.25rem, 8vw, 2rem);
+    font-variant-numeric: tabular-nums;
+  }
+
+  #widget-safespend :is(#open-buffer-btn, #open-safe-spend-modal-btn) {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+    min-block-size: 44px;
+    text-align: start;
+  }
+
+  #view-dashboard [data-metric-id] > :first-child,
+  #guest-upcoming-paychecks > :first-child {
+    flex-wrap: wrap;
+    gap: .5rem;
+    padding-inline-end: 0;
+  }
+
+  #next-bill-amount {
+    max-inline-size: 60%;
+  }
+}

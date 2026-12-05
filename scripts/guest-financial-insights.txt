@@ -186,7 +186,7 @@
         for (const [kind, label, color] of [['income', 'Income', 'insight-bar-income'], ['expense', 'Expenses', 'insight-bar-expense']]) {
           const item = document.createElement('div'), text = document.createElement('span');
           item.className = 'flex items-center gap-2 text-xs';
-          text.className = 'shrink-0 min-w-32';
+          text.className = 'insight-history-label';
           text.textContent = (kind === 'expense' && values[i][kind] < 0 ? 'Net expense credit' : label) + ': ' + format(values[i][kind]);
           item.append(text);
           if (values[i][kind] !== null) {
