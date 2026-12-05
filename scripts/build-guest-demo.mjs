@@ -399,6 +399,20 @@ html=replaceOnce(html,'options:{responsive:true,maintainAspectRatio:false,',
   "options:{responsive:true,maintainAspectRatio:false,animation:window.matchMedia('(prefers-reduced-motion: reduce)').matches?false:undefined,");
 html=replaceOnce(html,"window.scrollTo({top:0,behavior:'smooth'});",
   "window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});");
+const taxDialogHeadings = [
+  ['editor', 'paycheck-tax-breakdown', 'Paycheck tax breakdown'],
+  ['history', 'historical-paycheck', 'Historical paycheck (tax only)'],
+  ['bulk', 'bulk-historical-paychecks', 'Bulk historical paychecks'],
+  ['freelance', 'self-employment-income', 'Self-employment income'],
+  ['expenseDialog', 'business-expenses', 'Business expenses'],
+  ['seDialog', 'self-employment-tax', '2026 self-employment tax estimate'],
+  ['d', 'refund-estimate', '2026 refund estimate (filing in 2027)']
+];
+for(const [dialog, key, title] of taxDialogHeadings){
+  const headingId='guest-'+key+'-title';
+  html=replaceOnce(html,`${dialog}.innerHTML='<h2 class="font-bold text-lg">${title}</h2>`,
+    `${dialog}.setAttribute('aria-labelledby','${headingId}');${dialog}.innerHTML='<h2 id="${headingId}" class="font-bold text-lg">${title}</h2>`);
+}
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
