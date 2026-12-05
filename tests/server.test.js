@@ -20,6 +20,10 @@ test('frontend server smoke and security checks', async (t) => {
     new Promise((_, reject) => setTimeout(() => reject(new Error('Server startup timed out')), 10000))
   ]);
   const get = (path) => fetch('http://127.0.0.1:' + port + path, { redirect: 'manual' });
+  const health = await get('/healthz');
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await health.json(), { status: 'ok' });
   const home = await get('/');
   assert.equal(home.status, 200);
   assert.match(await home.text(), /<html/i);
