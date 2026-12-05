@@ -64,9 +64,10 @@ planningButton.className='fp-ui-btn';
 planningButton.textContent='2026 tax planning';
 seButton.after(planningButton);
 const planning=document.createElement('dialog');
+planning.setAttribute('aria-labelledby','guest-tax-planning-title');
 planning.className=dialog.className;
 planning.style.cssText=dialog.style.cssText;
-planning.innerHTML='<h2 class="font-bold text-lg">2026 tax planning</h2>'+
+planning.innerHTML='<h2 id="guest-tax-planning-title" class="font-bold text-lg">2026 tax planning</h2>'+
  '<h3 class="font-semibold">Annual income projection</h3>'+
  '<p>Tax estimates use the enabled 2026 configuration. Other years require verified rules.</p>'+
  '<label>Projection method <select data-method class="rounded p-2 bg-slate-100 dark:bg-slate-700">'+

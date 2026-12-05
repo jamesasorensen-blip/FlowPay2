@@ -131,10 +131,11 @@
       headers.append(heading);
     }
     const editor = document.createElement('dialog');
+    editor.setAttribute('aria-labelledby','guest-purchase-editor-title');
     editor.className = 'guest-dialog';
     editor.style.cssText = 'width:min(720px,calc(100% - 24px));max-height:85vh;overflow:auto';
     editor.innerHTML = `
-      <h2 class="font-bold text-lg">Purchase details</h2>
+      <h2 id="guest-purchase-editor-title" class="font-bold text-lg">Purchase details</h2>
       <form class="space-y-4">
         <div class="grid sm:grid-cols-2 gap-3" data-fields></div>
         <p class="text-sm">Estimated tax applies to the item subtotal. Shipping is charged once per purchase.</p>
@@ -159,10 +160,11 @@
       return wrapper;
     }
     const prices = document.createElement('dialog');
+    prices.setAttribute('aria-labelledby','guest-purchase-prices-title');
     prices.className = editor.className;
     prices.style.cssText = editor.style.cssText;
     prices.innerHTML = `
-      <h2 class="font-bold text-lg">Manual price history</h2>
+      <h2 id="guest-purchase-prices-title" class="font-bold text-lg">Manual price history</h2>
       <p data-price-product></p><div data-price-list></div>
       <form class="space-y-3"><div data-fields class="grid sm:grid-cols-2 gap-3"></div>
         <p role="alert"></p><button type="submit" class="fp-ui-btn fp-primary">Save observed price</button>
