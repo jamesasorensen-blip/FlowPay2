@@ -2045,6 +2045,18 @@ window.addEventListener('DOMContentLoaded',init);
         ? 'Plaid accepted the NEW_ACCOUNTS_AVAILABLE test. Check Cloudflare staging logs to confirm delivery.'
         : 'Plaid did not confirm the checklist test request.');
     });
+    action('Simulate reconnect notice', true, async () => {
+      const result = await api('/diagnostics/fire-webhook', 'POST', {connection_id:id,webhook_code:'PENDING_DISCONNECT'});
+      if (gen !== generation) return;
+      if (result.webhook_code !== 'PENDING_DISCONNECT') {
+        throw new Error('The staging Worker did not confirm the reconnect event type.');
+      }
+      if (result.accepted_by_plaid) await refreshJob();
+      if (gen !== generation) return;
+      setStatus(result.accepted_by_plaid
+        ? 'Plaid accepted the reconnect test. If Reconnect bank is still hidden, use Refresh after the notice arrives.'
+        : 'Plaid did not confirm the reconnect test request.');
+    });
     action('Disconnect bank', false, async () => {
       if (!window.confirm('Disconnect '+name+'? This removes its Sandbox connection and stored accounts and transactions.')) return;
       await api('/bank-connections/'+encodeURIComponent(id),'DELETE');
