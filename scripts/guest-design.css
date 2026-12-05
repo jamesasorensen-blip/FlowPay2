@@ -113,3 +113,22 @@
     max-inline-size: 60%;
   }
 }
+
+#view-dashboard [data-metric-id] {
+  background: var(--guest-surface);
+  border-color: var(--guest-border);
+  color: var(--guest-ink);
+}
+
+#view-dashboard [data-metric-id] :is(.text-slate-400, .text-slate-500, #flowpay-balance-source) {
+  color: var(--guest-muted);
+}
+
+#view-dashboard :is(#open-balance-btn, #open-savings-btn, #metric-card-activebills button, #next-bill-amount, #next-bill-days),
+#metric-card-nextbill .tracking-wider {
+  color: var(--guest-focus);
+}
+
+#next-bill-days {
+  background: var(--guest-subtle);
+}
