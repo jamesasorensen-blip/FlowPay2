@@ -126,6 +126,16 @@ class ManagementTests(unittest.TestCase):
             manager.manage(api, "upload", OLD, commit=SHA, source=b"code")
         self.assertTrue(all(method == "GET" for _, method, _ in api.calls))
 
+    def test_upload_requires_the_exact_reviewed_pending_version(self):
+        api = FakeAPI()
+        api.latest = NEW
+        with self.assertRaises(CheckFailed):
+            manager.manage(api, "upload", OLD, commit=SHA, source=b"code", expected_pending=OLD)
+        self.assertTrue(all(method == "GET" for _, method, _ in api.calls))
+        result = manager.manage(api, "upload", OLD, commit=SHA, source=b"code", expected_pending=NEW)
+        self.assertFalse(result["deployed"])
+        self.assertEqual(api.current, OLD)
+
     def test_uploaded_wrong_database_stays_undeployed(self):
         api = FakeAPI()
         api.changed_after_upload = True
