@@ -149,6 +149,25 @@ function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
     if (dismissWelcome && pageTitle) {
       pageTitle.tabIndex = -1;
       dismissWelcome.addEventListener('click', () => pageTitle.focus());
+      const welcome = document.getElementById('guest-banner');
+      const guide = document.getElementById('guest-workspace-guide');
+      document.getElementById('guest-settings-guide')?.addEventListener('click', () => {
+        closeModal('modal-settings');
+        welcome.hidden = false;
+        try { sessionStorage.removeItem('flowpay_guest_banner_dismissed'); } catch {}
+        guide.open = true;
+        guide.querySelector('summary').focus();
+      });
+      for (const button of guide.querySelectorAll('[data-guest-guide-page]')) {
+        button.addEventListener('click', () => {
+          const page = button.dataset.guestGuidePage;
+          const destination = document.querySelector('button#guest-nav-' + page) ||
+            document.querySelector('#app-sidebar [data-page="' + page + '"]');
+          if (!destination) return;
+          dismissWelcome.click();
+          destination.click();
+        });
+      }
       document.getElementById('guest-welcome-dashboard')?.addEventListener('click', () => {
         switchPage('dashboard');
         dismissWelcome.click();
