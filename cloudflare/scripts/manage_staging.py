@@ -16,7 +16,8 @@ import uuid
 from check_staging import ACCOUNT, WORKER, CheckFailed, NoRedirect, summarize
 
 BASE = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/workers/scripts/{WORKER}"
-SOURCE = Path(__file__).parents[1] / "staging-worker.mjs"
+SOURCE_PATH = "cloudflare/candidates/staging-worker-consent-expiry.mjs"
+SOURCE = Path(__file__).parents[2] / SOURCE_PATH
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -27,11 +28,11 @@ def reviewed_source_matches(candidate_commit, commit, source):
         return False
     if not source:
         return False
-    root = SOURCE.parents[1]
+    root = Path(__file__).parents[2]
     try:
         subprocess.run(["git", "merge-base", "--is-ancestor", candidate_commit, commit],
                        cwd=root, check=True, capture_output=True, timeout=15)
-        previous = subprocess.run(["git", "show", candidate_commit + ":cloudflare/staging-worker.mjs"],
+        previous = subprocess.run(["git", "show", candidate_commit + ":" + SOURCE_PATH],
                                   cwd=root, check=True, capture_output=True, timeout=15).stdout
     except (subprocess.SubprocessError, OSError):
         return False
@@ -129,7 +130,14 @@ def multipart(metadata, source):
     return b"".join(chunks), "multipart/form-data; boundary=" + boundary
 
 
-def manage(api, operation, expected_active, candidate="", commit="", source=b""):
+def latest_uploaded(api):
+    items = api.call("/versions").get("items", [])
+    if not items:
+        raise CheckFailed("No uploaded versions found.")
+    return version_id(max(items, key=lambda item: item.get("number", -1)).get("id"))
+
+
+def manage(api, operation, expected_active, candidate="", commit="", source=b"", expected_pending=""):
     if operation not in {"inspect", "upload", "promote"}:
         raise CheckFailed("Unsupported operation.")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -137,17 +145,15 @@ def manage(api, operation, expected_active, candidate="", commit="", source=b"")
     if operation == "inspect":
         current = active(api)
         settings = configuration(api.call("/versions/" + current))
-        return {**summarize(settings), "active_version": current, "changed": False}
+        return {**summarize(settings), "active_version": current,
+                "latest_uploaded_version": latest_uploaded(api), "changed": False}
     expected_active = version_id(expected_active)
     if active(api) != expected_active:
         raise CheckFailed("Active staging version changed; review again.")
     original = configuration(api.call("/versions/" + expected_active))
     if operation == "upload":
-        items = api.call("/versions").get("items", [])
-        if not items:
-            raise CheckFailed("No uploaded versions found.")
-        latest = max(items, key=lambda item: item.get("number", -1))
-        if latest.get("id") != expected_active:
+        latest = latest_uploaded(api)
+        if latest != (version_id(expected_pending) if expected_pending else expected_active):
             raise CheckFailed("An undeployed version exists. Review it before uploading code.")
         if not source:
             raise CheckFailed("Worker source is empty.")
@@ -171,6 +177,8 @@ def manage(api, operation, expected_active, candidate="", commit="", source=b"")
             metadata["usage_model"] = original["usage_model"]
         if active(api) != expected_active:
             raise CheckFailed("Staging changed before upload; stopped.")
+        if latest_uploaded(api) != latest:
+            raise CheckFailed("Latest uploaded version changed before upload; stopped.")
         body, content_type = multipart(metadata, source)
         uploaded = api.call("/versions", "POST", body, content_type)
         candidate = version_id(uploaded.get("id"))
@@ -212,7 +220,8 @@ if __name__ == "__main__":
         result = manage(API(os.environ.get("CLOUDFLARE_API_TOKEN", "")),
                         os.environ.get("OPERATION", ""),
                         os.environ.get("EXPECTED_ACTIVE_VERSION", ""),
-                        os.environ.get("CANDIDATE_VERSION", ""), commit, SOURCE.read_bytes())
+                        os.environ.get("CANDIDATE_VERSION", ""), commit, SOURCE.read_bytes(),
+                        expected_pending=os.environ.get("EXPECTED_PENDING_VERSION", ""))
         print(json.dumps(result, indent=2))
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:

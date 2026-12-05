@@ -21,6 +21,10 @@ on:
         description: Full uploaded version UUID (required for promote only)
         type: string
         required: false
+      expected_pending_version:
+        description: Exact latest undeployed version UUID, only for reviewed uploads that preserve it
+        type: string
+        required: false
       confirmation:
         description: Type flowpay-plaid-api-staging
         type: string
@@ -43,7 +47,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - run: node --check cloudflare/staging-worker.mjs
+      - run: node --check cloudflare/candidates/staging-worker-consent-expiry.mjs
+      - run: node --test cloudflare/tests/staging-consent-expiry.test.mjs
       - run: python3 -m unittest discover -s cloudflare/tests -v
       - name: Verify explicitly approved commit
         env:
@@ -71,4 +80,5 @@ jobs:
           OPERATION: ${{ inputs.operation }}
           EXPECTED_ACTIVE_VERSION: ${{ inputs.expected_active_version }}
           CANDIDATE_VERSION: ${{ inputs.candidate_version }}
+          EXPECTED_PENDING_VERSION: ${{ inputs.expected_pending_version }}
         run: python3 cloudflare/scripts/manage_staging.py
