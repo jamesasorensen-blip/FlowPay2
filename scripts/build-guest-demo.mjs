@@ -395,6 +395,10 @@ html=replaceOnce(html,'chart.parentElement.parentElement.append(forecast);','cha
 html=replaceOnce(html,'<canvas id="cashFlowChart"></canvas>',
   '<canvas id="cashFlowChart" role="img" aria-label="Projected cash flow chart" aria-describedby="guest-forecast-description"></canvas>');
 html=replaceOnce(html,'window.flowpayStage2UndoBill?.(b.dataset.key);','');
+html=replaceOnce(html,'options:{responsive:true,maintainAspectRatio:false,',
+  "options:{responsive:true,maintainAspectRatio:false,animation:window.matchMedia('(prefers-reduced-motion: reduce)').matches?false:undefined,");
+html=replaceOnce(html,"window.scrollTo({top:0,behavior:'smooth'});",
+  "window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});");
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
