@@ -154,7 +154,7 @@ function initGuestDashboardShortcuts(){
    const remainingBills=unpaidMonth(monthKey(day())).reduce((sum,o)=>sum+num(o.bill.amount),0);
    const net=effectiveBalance()-remainingBills;
    const deficit=net<0;
-   const color=deficit?'#dc2626':'#15803d';
+   const color=deficit?'var(--guest-negative)':'var(--guest-positive)';
    const netLabel=netValue.previousElementSibling;
    if(netLabel){
     const word=document.createElement('span');word.style.color=color;word.style.fontWeight='700';
@@ -190,9 +190,9 @@ function initGuestDashboardShortcuts(){
    const balance=Number(effectiveBalance())||0;
    const deficit=next?Math.max(0,amount-balance):0;
    const track=progress.parentElement;
-   track.style.backgroundColor=deficit>0?'#dc2626':'';
+   track.style.backgroundColor=deficit>0?'var(--guest-negative)':'';
    let note=$('next-bill-deficit');
-   if(!note){note=document.createElement('div');note.id='next-bill-deficit';note.style.cssText='color:#dc2626;font-size:13px;font-weight:700;text-align:right;margin-top:4px';note.setAttribute('aria-live','polite');track.after(note)}
+   if(!note){note=document.createElement('div');note.id='next-bill-deficit';note.style.cssText='color:var(--guest-negative);font-size:13px;font-weight:700;text-align:right;margin-top:4px';note.setAttribute('aria-live','polite');track.after(note)}
    note.hidden=deficit<=0;
    note.textContent=deficit>0?'-'+money(deficit):'';
    note.setAttribute('aria-label',deficit>0?'Balance shortfall: '+money(deficit):'');
@@ -208,7 +208,7 @@ function initGuestDashboardShortcuts(){
     const value=document.createElement('strong');
     const after=balance-amount;
     value.textContent=money(after);
-    value.style.color=after<0?'#dc2626':'#15803d';
+    value.style.color=after<0?'var(--guest-negative)':'var(--guest-positive)';
     remaining.append(document.createTextNode('Remaining Balance After Bill is Paid: '),value);
    }
 
