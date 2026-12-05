@@ -1767,6 +1767,25 @@ window.addEventListener('DOMContentLoaded',init);
         if (gen === generation) setStatus('Test webhook request failed. '+e.message);
       } finally {if (gen === generation) setBusy(false);}
     });
+    const checklist = label(actions,'button','Send Plaid checklist webhook',buttonStyle);
+    checklist.type='button';
+    checklist.setAttribute('aria-label','Send Plaid checklist webhook for '+connectionLabel);
+    checklist.addEventListener('click',async () => {
+      if (busy || gen !== generation) return;
+      setBusy(true);
+      setStatus('Requesting the Plaid Launch Center test webhook…');
+      try {
+        const result = await api('/diagnostics/fire-webhook','POST',{connection_id:id,test:'launch-center'});
+        if (result.webhook_code !== 'NEW_ACCOUNTS_AVAILABLE') {
+          throw new Error('The staging Worker did not confirm the checklist event type.');
+        }
+        if (gen === generation) setStatus(result.accepted_by_plaid
+          ? 'Plaid accepted the NEW_ACCOUNTS_AVAILABLE test. Check Cloudflare staging logs to confirm delivery.'
+          : 'Plaid did not confirm the checklist test request.');
+      } catch(e) {
+        if (gen === generation) setStatus('Checklist webhook request failed. '+e.message);
+      } finally {if (gen === generation) setBusy(false);}
+    });
     accountsEl.appendChild(section);
     updateBankActionButtons();
     await refreshSyncStatus();

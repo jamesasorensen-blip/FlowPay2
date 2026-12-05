@@ -18,3 +18,14 @@ test('Staging test button reports acknowledgement separately from delivery',()=>
  assert.match(html,/api\('\/diagnostics\/fire-webhook','POST',\{connection_id:id\}\)/);
  assert.match(html,/Check Cloudflare staging logs/);
 });
+test('Launch Center test selects only the supported Item event and reports Plaid acknowledgement',()=>{
+ const start=worker.indexOf('if (url.pathname === "/diagnostics/fire-webhook"');
+ const section=worker.slice(start,worker.indexOf('// BANK ACCOUNTS',start));
+ assert.match(section,/body\?\.test === "launch-center"/);
+ assert.match(section,/Unsupported webhook test" \}, 400/);
+ assert.match(section,/webhook_type: checklistTest \? "ITEM" : "TRANSACTIONS"/);
+ assert.match(section,/const webhookCode = checklistTest \? "NEW_ACCOUNTS_AVAILABLE" : "SYNC_UPDATES_AVAILABLE"/);
+ assert.match(section,/accepted_by_plaid: result\?\.webhook_fired === true/);
+ assert.match(html,/connection_id:id,test:'launch-center'/);
+ assert.match(html,/result\.webhook_code !== 'NEW_ACCOUNTS_AVAILABLE'/);
+});
