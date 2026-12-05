@@ -2057,6 +2057,16 @@ window.addEventListener('DOMContentLoaded',init);
         ? 'Plaid accepted the reconnect test. If Reconnect bank is still hidden, use Refresh after the notice arrives.'
         : 'Plaid did not confirm the reconnect test request.');
     });
+    action('Simulate Sandbox login required', true, async () => {
+      if (!window.confirm('Require sign-in again for '+name+' in Plaid Sandbox? Reconnect this test bank afterward.')) return;
+      const result = await api('/diagnostics/fire-webhook', 'POST', {connection_id:id,test:'reset-login'});
+      if (gen !== generation) return;
+      if (result.reset_login === true) await refreshJob();
+      if (gen !== generation) return;
+      setStatus(result.reset_login === true
+        ? 'Plaid reset this test bank login. If Reconnect bank is still hidden, wait briefly and use Refresh.'
+        : 'Plaid did not confirm the Sandbox login reset.');
+    });
     action('Disconnect bank', false, async () => {
       if (!window.confirm('Disconnect '+name+'? This removes its Sandbox connection and stored accounts and transactions.')) return;
       await api('/bank-connections/'+encodeURIComponent(id),'DELETE');
