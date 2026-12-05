@@ -2028,6 +2028,23 @@ window.addEventListener('DOMContentLoaded',init);
       await openLink(gen, id);
     });
     reconnect.hidden = true;
+    action('Check webhook configuration', true, async () => {
+      const result = await api('/diagnostics/item-webhook', 'POST', {connection_id:id});
+      if (gen !== generation) return;
+      setStatus(result.webhook_matches_staging
+        ? 'Webhook configured correctly for this test bank.'
+        : 'This test bank does not point to the staging webhook receiver.');
+    });
+    action('Send Plaid checklist webhook', true, async () => {
+      const result = await api('/diagnostics/fire-webhook', 'POST', {connection_id:id,test:'launch-center'});
+      if (gen !== generation) return;
+      if (result.webhook_code !== 'NEW_ACCOUNTS_AVAILABLE') {
+        throw new Error('The staging Worker did not confirm the checklist event type.');
+      }
+      setStatus(result.accepted_by_plaid
+        ? 'Plaid accepted the NEW_ACCOUNTS_AVAILABLE test. Check Cloudflare staging logs to confirm delivery.'
+        : 'Plaid did not confirm the checklist test request.');
+    });
     action('Disconnect bank', false, async () => {
       if (!window.confirm('Disconnect '+name+'? This removes its Sandbox connection and stored accounts and transactions.')) return;
       await api('/bank-connections/'+encodeURIComponent(id),'DELETE');
