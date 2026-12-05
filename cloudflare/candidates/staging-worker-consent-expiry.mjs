@@ -1375,8 +1375,9 @@ export default {
       if (url.pathname === "/diagnostics/fire-webhook" && request.method === "POST") {
         if (!allowed) return send({ error: "Origin not allowed" }, 403);
         const body = await readJson(request);
+        const resetLogin = body?.test === "reset-login";
         if (body?.test !== undefined &&
-            (body.test !== "launch-center" || body.webhook_code !== undefined)) {
+            ((!resetLogin && body.test !== "launch-center") || body.webhook_code !== undefined)) {
           return send({error: "Unsupported webhook test"}, 400);
         }
         const webhookCode = body?.test === "launch-center"
@@ -1402,6 +1403,10 @@ export default {
         const item = await plaid(env, "/item/get", { access_token: accessToken });
         if (item?.item?.webhook !== expected) {
           return send({ error: "Staging webhook does not match this connection" }, 409);
+        }
+        if (resetLogin) {
+          const reset = await plaid(env, "/sandbox/item/reset_login", {access_token: accessToken});
+          return send({success: true, reset_login: reset?.reset_login === true});
         }
         const result = await plaid(env, "/sandbox/item/fire_webhook", {
           access_token: accessToken,
