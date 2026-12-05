@@ -87,6 +87,7 @@ html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`
 <section aria-labelledby="guest-settings-preferences" class="space-y-2">
   <h3 id="guest-settings-preferences" class="font-semibold">Preferences</h3>
   <button type="button" id="guest-settings-theme" class="fp-ui-btn" aria-pressed="false">Dark mode</button>
+  <button type="button" id="guest-settings-guide" class="fp-ui-btn">Open workspace guide</button>
 </section>
 <section aria-labelledby="guest-settings-data" class="space-y-2">
   <h3 id="guest-settings-data" class="font-semibold">Browser data and backups</h3>
@@ -115,6 +116,15 @@ const banner=`<a id="guest-skip-link" href="#guest-main-content">Skip to main co
 <div class="flex items-center justify-between gap-2"><strong>Guest workspace</strong></div>
 <p class="text-sm my-2">Your first visit starts with a sample balance, bills, and a paycheck. This browser stores your workspace. <span id="guest-save-status" role="status">No online sync</span></p>
 <div class="flex flex-wrap gap-2"><button type="button" id="guest-welcome-dashboard" class="fp-ui-btn fp-primary">View dashboard</button><button type="button" id="guest-welcome-setup" class="fp-ui-btn">Budget setup</button></div>
+<details id="guest-workspace-guide" class="mt-3 space-y-2">
+  <summary class="cursor-pointer font-semibold">Explore budgeting tools</summary>
+  <ul class="flex flex-wrap gap-2">
+    <li><button type="button" class="fp-ui-btn" data-guest-guide-page="income">Schedule a paycheck</button></li>
+    <li><button type="button" class="fp-ui-btn" data-guest-guide-page="bills">Review upcoming bills</button></li>
+    <li><button type="button" class="fp-ui-btn" data-guest-guide-page="guest-activity">Record a transaction</button></li>
+    <li><button type="button" class="fp-ui-btn" data-guest-guide-page="data-recovery">Back up your workspace</button></li>
+  </ul>
+</details>
 </aside>`;
 html=html.replace(/(<body[^>]*>)/,'$1'+banner);
 html=replaceOnce(html,'<main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">',
