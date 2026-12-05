@@ -403,6 +403,16 @@ const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.met
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 html=replaceOnce(html,'<html lang="en" class="h-full">',()=>'<html lang="en" class="h-full" data-guest-version='+JSON.stringify(version)+'>');
+// Keep native number validation while requesting a decimal keyboard for core money entry.
+const decimalEntryFields = [
+  'modal-paycheck-amount', 'receive-paycheck-amount', 'edit-paycheck-amount',
+  'calc-hourly-rate', 'calc-standard-hours', 'calc-overtime-hours', 'calc-flat-amount',
+  'bill-amount', 'guest-tx-amount', 'balance-input', 'buffer-input', 'savings-goal-input',
+  'guest-essentials', 'guest-pending'
+];
+for(const id of decimalEntryFields){
+  html=replaceOnce(html,`id="${id}"`,`id="${id}" inputmode="decimal"`);
+}
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 console.log('Built isolated guest workspace from original FlowPay layout.');
 
