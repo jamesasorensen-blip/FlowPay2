@@ -70,6 +70,12 @@ function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
   'use strict';
 
   document.addEventListener('DOMContentLoaded', () => {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotion.addEventListener('change', () => {
+      const projection = document.getElementById('view-projection');
+      if (projection && !projection.classList.contains('hidden')) renderChart();
+    });
+
     const month = document.getElementById('calendar-month-select');
     let syncCalendarMonth;
     if (month) {
