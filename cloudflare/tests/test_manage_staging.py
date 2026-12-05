@@ -90,8 +90,9 @@ class ManagementTests(unittest.TestCase):
         self.assertFalse(any(path == "/deployments" and method == "POST"
                              for path, method, data in api.calls))
         body = next(data for path, method, data in api.calls if path == "/versions" and method == "POST")
-        self.assertIn(b'"keep_bindings": ["plain_text", "secret_text", "d1"]', body)
-        self.assertNotIn(b"private-user", body)
+        self.assertIn(b'"keep_bindings": ["secret_text", "d1"]', body)
+        self.assertIn(b'{"name": "STAGING_TEST_USER_ID", "type": "plain_text", "text": "private-user"}', body)
+        self.assertNotIn("private-user", str(result))
 
     def test_promote_exact_candidate(self):
         api = FakeAPI()

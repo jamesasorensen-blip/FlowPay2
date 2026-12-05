@@ -167,7 +167,10 @@ def manage(api, operation, expected_active, candidate="", commit="", source=b"",
             raise CheckFailed("Missing runtime compatibility date.")
         metadata = {
             "main_module": "worker.mjs",
-            "keep_bindings": ["plain_text", "secret_text", "d1"],
+            # Cloudflare inherits from the latest upload, which may be undeployed.
+            "bindings": [{"name": binding["name"], "type": "plain_text", "text": binding["text"]}
+                         for binding in original["bindings"] if binding["type"] == "plain_text"],
+            "keep_bindings": ["secret_text", "d1"],
             "compatibility_date": date,
             "compatibility_flags": original.get("compatibility_flags", []),
             "annotations": {"workers/message": "FlowPay staging code " + commit,
