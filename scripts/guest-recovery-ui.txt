@@ -18,7 +18,7 @@
       '<label class="block">Optional backup password <input data-password type="password" autocomplete="new-password" maxlength="1024" class="block w-full max-w-md rounded bg-slate-100 dark:bg-slate-700 p-2"></label>'+
       '<p class="text-sm">Use at least 12 characters for encryption. Forgotten backup passwords cannot be recovered.</p>'+
       '<button type="button" data-export class="fp-ui-btn fp-primary">Download workspace backup</button>'+
-      '<p data-last></p><label class="block">Remind me in this app every <input type="number" data-days min="0" max="365" step="1" class="w-20 rounded p-1 bg-slate-100 dark:bg-slate-700"> days (0 turns reminders off)</label></div>'+
+      '<p data-last></p><label class="block">Remind me in this app every <input type="number" inputmode="numeric" data-days min="0" max="365" step="1" class="w-20 rounded p-1 bg-slate-100 dark:bg-slate-700"> days (0 turns reminders off)</label></div>'+
       '<div class="guest-surface space-y-3"><h2 class="font-bold">Restore a downloaded backup</h2>'+
       '<label class="block">Backup file <input type="file" data-file accept=".json,application/json" class="block w-full max-w-md"></label>'+
       '<label class="block">Password for an encrypted file <input data-open type="password" autocomplete="off" maxlength="1024" class="block w-full max-w-md rounded bg-slate-100 dark:bg-slate-700 p-2"></label>'+

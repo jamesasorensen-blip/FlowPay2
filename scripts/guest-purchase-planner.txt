@@ -170,13 +170,13 @@
       </form>`;
     document.body.append(prices);
     const priceForm = prices.querySelector('form');
-    const moneyField = {type:'number', min:'0', max:'1000000', step:'0.01', required:true};
+    const moneyField = {type:'number', inputMode:'decimal', min:'0', max:'1000000', step:'0.01', required:true};
     const fields = [
       ['name','Product name',{maxLength:120,required:true}], ['price','Unit price ($)',moneyField],
-      ['quantity','Quantity',{type:'number',min:'1',max:'10000',step:'1',required:true}],
+      ['quantity','Quantity',{type:'number',inputMode:'numeric',min:'1',max:'10000',step:'1',required:true}],
       ['retailer','Retailer',{maxLength:120}], ['url','Product URL',{type:'url',maxLength:2000}],
       ['productId','Product identifier',{maxLength:120}],
-      ['tax','Estimated sales tax (%)',{type:'number',min:'0',max:'100',step:'0.01',required:true}],
+      ['tax','Estimated sales tax (%)',{type:'number',inputMode:'decimal',min:'0',max:'100',step:'0.01',required:true}],
       ['shipping','Shipping ($)',moneyField],
       ['priority','Priority',{options:[['normal','Normal'],['high','High'],['low','Low']]}],
       ['desired','Desired purchase date',{type:'date',required:true}],
@@ -334,7 +334,7 @@
     checkout.setAttribute('aria-labelledby','purchase-checkout-title');
     checkout.innerHTML='<form class="space-y-3"><h2 id="purchase-checkout-title" class="font-bold text-lg">Confirm checkout</h2>'+
       '<p data-estimate></p><label class="block">Actual purchase date<input class="block w-full border rounded p-2 dark:bg-slate-700" name="date" type="date" required></label>'+
-      '<label class="block">Actual checkout total ($)<input class="block w-full border rounded p-2 dark:bg-slate-700" name="cost" type="number" min="0" max="100000000" step="0.01" required></label>'+
+      '<label class="block">Actual checkout total ($)<input class="block w-full border rounded p-2 dark:bg-slate-700" name="cost" type="number" inputmode="decimal" min="0" max="100000000" step="0.01" required></label>'+
       '<p role="alert"></p><button class="fp-ui-btn fp-primary">Confirm actual checkout</button> <button type="button" class="fp-ui-btn" data-cancel>Cancel</button></form>';
     document.body.append(checkout);
     const receiptForm=checkout.querySelector('form');

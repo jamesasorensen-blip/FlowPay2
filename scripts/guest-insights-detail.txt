@@ -203,7 +203,7 @@ function guestMountInsightWork(view) {
       <label>Shift date <input name="date" type="date" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
       <label>Start time <input name="start" type="time" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
       <label>End time <input name="end" type="time" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
-      <label>Unpaid break (minutes) <input name="pause" type="number" min="0" max="1439" step="1" required value="0" class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <label>Unpaid break (minutes) <input name="pause" type="number" inputmode="numeric" min="0" max="1439" step="1" required value="0" class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
       <button type="submit" class="fp-ui-btn">Save shift</button>
     </form>
     <p data-work-status role="status"></p>
@@ -212,7 +212,7 @@ function guestMountInsightWork(view) {
     <h3 class="font-semibold">Paycheck verification</h3>
     <form data-verify class="flex flex-wrap items-end gap-3">
       <label>Received paycheck <select data-paycheck required class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></select></label>
-      <label>Expected take-home <input data-expected type="number" required min="0" step="0.01" class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
+      <label>Expected take-home <input data-expected type="number" inputmode="decimal" required min="0" step="0.01" class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
       <button type="submit" class="fp-ui-btn">Compare paycheck</button>
     </form>
     <p data-verify-result role="status"></p>`;
