@@ -70,3 +70,5 @@
 .insight-category-track span { display: block; height: 100%; border-radius: inherit; }
 .insight-category-expense { background: var(--guest-focus); }
 .insight-category-credit { background: var(--guest-positive); }
+
+.insight-history-label { flex: 0 0 min(8rem, 65%); min-inline-size: 0; overflow-wrap: anywhere; }
