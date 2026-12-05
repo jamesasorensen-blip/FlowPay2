@@ -1218,6 +1218,10 @@ export default {
       if (url.pathname === "/diagnostics/fire-webhook" && request.method === "POST") {
         if (!allowed) return send({ error: "Origin not allowed" }, 403);
         const body = await readJson(request);
+        const checklistTest = body?.test === "launch-center";
+        if (body?.test !== undefined && !checklistTest) {
+          return send({ error: "Unsupported webhook test" }, 400);
+        }
         if (typeof body?.connection_id !== "string" ||
             !/^[0-9a-f-]{36}$/i.test(body.connection_id)) {
           return send({ error: "Invalid connection_id" }, 400);
@@ -1236,12 +1240,13 @@ export default {
         if (item?.item?.webhook !== expected) {
           return send({ error: "Staging webhook does not match this connection" }, 409);
         }
-        await plaid(env, "/sandbox/item/fire_webhook", {
+        const webhookCode = checklistTest ? "NEW_ACCOUNTS_AVAILABLE" : "SYNC_UPDATES_AVAILABLE";
+        const result = await plaid(env, "/sandbox/item/fire_webhook", {
           access_token: accessToken,
-          webhook_type: "TRANSACTIONS",
-          webhook_code: "SYNC_UPDATES_AVAILABLE"
+          webhook_type: checklistTest ? "ITEM" : "TRANSACTIONS",
+          webhook_code: webhookCode
         });
-        return send({ success: true, accepted_by_plaid: true, delivery_verified: false });
+        return send({ success: true, webhook_code: webhookCode, accepted_by_plaid: result?.webhook_fired === true, delivery_verified: false });
       }
       // BANK ACCOUNTS
       if (url.pathname === "/bank-accounts" && request.method === "GET") {
