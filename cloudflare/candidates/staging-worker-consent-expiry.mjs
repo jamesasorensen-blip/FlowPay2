@@ -343,6 +343,11 @@ export async function recordWebhookReceipt(env, event, verificationToken) {
          WHERE id = ? AND user_id = ? AND changes() = 1`
       ).bind(receiptId, connection.id, connection.user_id));
     }
+  } else if (event.webhook_type === "ITEM" && event.webhook_code === "NEW_ACCOUNTS_AVAILABLE") {
+    statements.push(env.DB.prepare(
+      `UPDATE bank_connections SET new_accounts_receipt = ?
+       WHERE id = ? AND user_id = ? AND changes() = 1`
+    ).bind(receiptId, connection.id, connection.user_id));
   } else if (event.webhook_type === "ITEM" && event.webhook_code === "ERROR" &&
              event.error?.error_code === "ITEM_LOGIN_REQUIRED") {
     statements.push(env.DB.prepare(
@@ -410,7 +415,7 @@ async function readConnectionItem(env, connection, accessToken) {
   if (item?.item_id !== connection.item_id) throw Error("Unable to verify Plaid Item");
   return item;
 }
-async function saveAccounts(env, connectionId, accounts) {
+export async function saveAccounts(env, connectionId, accounts, {replaceSelection = false} = {}) {
   if (!Array.isArray(accounts)) throw Error("Invalid Plaid accounts response");
   const ids = new Set();
   for (const account of accounts) {
@@ -424,12 +429,18 @@ async function saveAccounts(env, connectionId, accounts) {
       throw Error("Plaid account ownership conflict");
     }
   }
+  const statements = [];
+  if (replaceSelection) {
+    statements.push(env.DB.prepare(
+      "UPDATE bank_accounts SET is_shared = 0 WHERE connection_id = ?"
+    ).bind(connectionId));
+  }
   for (const a of accounts) {
-    await env.DB.prepare(
+    statements.push(env.DB.prepare(
       `INSERT INTO bank_accounts
        (id, connection_id, name, mask, type, subtype,
-        current_balance, available_balance, balance_updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        current_balance, available_balance, balance_updated_at, is_shared)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          mask = excluded.mask,
@@ -437,7 +448,8 @@ async function saveAccounts(env, connectionId, accounts) {
          subtype = excluded.subtype,
          current_balance = excluded.current_balance,
          available_balance = excluded.available_balance,
-         balance_updated_at = CURRENT_TIMESTAMP
+         balance_updated_at = CURRENT_TIMESTAMP,
+         is_shared = 1
        WHERE bank_accounts.connection_id = excluded.connection_id`
     ).bind(
       a.account_id,
@@ -448,8 +460,9 @@ async function saveAccounts(env, connectionId, accounts) {
       a.subtype || null,
       a.balances?.current ?? null,
       a.balances?.available ?? null
-    ).run();
+    ));
   }
+  if (statements.length) await env.DB.batch(statements);
 }
 function validPlaidDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -1213,6 +1226,10 @@ export default {
         if (!(await hasBankConsent(env, user.id, connection?.id))) {
           return send({ error: "Bank connection consent required" }, 403);
         }
+        const reviewNewAccounts = body.review_new_accounts === true;
+        if (reviewNewAccounts && !connection?.new_accounts_receipt) {
+          return send({error: "No new account notice for this connection"}, 409);
+        }
         const redirectUri = configuredPlaidUrl(env.PLAID_OAUTH_REDIRECT_URI, STAGING_FLOWPAY_ORIGIN, "/");
         const webhookUri = configuredPlaidUrl(env.PLAID_WEBHOOK_URL, new URL(request.url).origin, "/plaid-webhook");
         const result = await plaid(env, "/link/token/create", {
@@ -1220,6 +1237,7 @@ export default {
           language: "en",
           country_codes: ["US"],
           ...(connection ? {access_token: await decryptToken(connection, env)} : {products: ["transactions"]}),
+          ...(reviewNewAccounts ? {update: {account_selection_enabled: true}} : {}),
           user: { client_user_id: user.id },
           ...(redirectUri ? { redirect_uri: redirectUri } : {}),
           ...(webhookUri ? { webhook: webhookUri } : {})
@@ -1227,7 +1245,8 @@ export default {
         return send({
           success: true,
           link_token: result.link_token,
-          expiration: result.expiration
+          expiration: result.expiration,
+          ...(reviewNewAccounts ? {new_accounts_receipt: connection.new_accounts_receipt} : {})
         });
       }
       // Link update mode keeps the existing Item and access token. Verify the
@@ -1243,12 +1262,28 @@ export default {
         if (!(await hasBankConsent(env, user.id, connection.id))) {
           return send({error: "Bank connection consent required"}, 403);
         }
-        const item = await readConnectionItem(env, connection, await decryptToken(connection, env));
+        const accessToken = await decryptToken(connection, env);
+        const item = await readConnectionItem(env, connection, accessToken);
         if (!Object.hasOwn(item, "error")) {
           return send({error: "Unable to verify bank connection"}, 502);
         }
         if (item.error !== null || itemConsentStatus(item) === "expired") {
           return send({error: "Bank connection still needs attention"}, 409);
+        }
+        if (body.new_accounts_receipt !== undefined) {
+          if (typeof body.new_accounts_receipt !== "string" || !/^[a-f0-9]{64}$/.test(body.new_accounts_receipt)) {
+            return send({error: "Invalid new account notice"}, 400);
+          }
+          const result = await plaid(env, "/accounts/get", {access_token: accessToken});
+          if (!(await hasBankConsent(env, user.id, connection.id))) {
+            return send({error: "Bank connection consent required"}, 403);
+          }
+          await saveAccounts(env, connection.id, result.accounts, {replaceSelection: true});
+          await env.DB.prepare(
+            `UPDATE bank_connections SET new_accounts_receipt = NULL
+             WHERE id = ? AND user_id = ? AND new_accounts_receipt = ?`
+          ).bind(connection.id, user.id, body.new_accounts_receipt).run();
+          return send({success: true});
         }
         const saved = await env.DB.batch([
           env.DB.prepare(
@@ -1447,7 +1482,7 @@ export default {
                   c.id AS connection_id, c.institution_name
            FROM bank_accounts a
            JOIN bank_connections c ON c.id = a.connection_id
-           WHERE c.user_id = ?
+           WHERE c.user_id = ? AND a.is_shared = 1
            ORDER BY c.created_at DESC, a.name`
         ).bind(user.id).all();
         return send({
@@ -1472,6 +1507,7 @@ export default {
             consentStatus === "expired" || consentStatus === "expiring" || pendingDisconnect,
           consent_status: consentStatus,
           pending_disconnect: pendingDisconnect,
+          new_accounts_available: consentStatus !== null && !!connection.new_accounts_receipt,
           sync_blocked: job?.last_error_code === "ITEM_LOGIN_REQUIRED" || consentStatus === "expired",
           running: !!job && job.lease_until > Math.floor(Date.now() / 1000),
           attempts: job?.attempts || 0,

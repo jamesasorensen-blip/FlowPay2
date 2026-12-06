@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { itemConsentStatus, recordWebhookReceipt } from "../candidates/staging-worker-consent-expiry.mjs";
+import { itemConsentStatus, recordWebhookReceipt, saveAccounts } from "../candidates/staging-worker-consent-expiry.mjs";
 
 test("uses the Plaid expiry timestamp and allows sync until the expiry boundary", () => {
   const expiration = "2026-12-06T12:00:00Z";
@@ -25,6 +25,9 @@ test("verified expiry notices enqueue only the eligible owner's Item and dedupli
   try {
     sql.exec(`
       CREATE TABLE bank_connections(id TEXT, user_id TEXT, item_id TEXT);
+      CREATE TABLE bank_accounts(id TEXT PRIMARY KEY, connection_id TEXT, name TEXT, mask TEXT,
+        type TEXT, subtype TEXT, current_balance REAL, available_balance REAL, balance_updated_at TEXT);
+      CREATE TABLE bank_transactions(id TEXT PRIMARY KEY, account_id TEXT REFERENCES bank_accounts(id));
       CREATE TABLE user_consents(id TEXT, user_id TEXT, consent_type TEXT, withdrawn_at TEXT, connection_id TEXT, granted_at TEXT);
       CREATE TABLE plaid_webhook_receipts(id TEXT PRIMARY KEY, webhook_type TEXT, webhook_code TEXT, received_at TEXT DEFAULT CURRENT_TIMESTAMP);
       CREATE TABLE plaid_sync_jobs(connection_id TEXT PRIMARY KEY, generation INTEGER);
@@ -32,6 +35,7 @@ test("verified expiry notices enqueue only the eligible owner's Item and dedupli
       INSERT INTO user_consents VALUES ('consent', 'tester', 'bank_connection', NULL, 'owned', CURRENT_TIMESTAMP);
     `);
     sql.exec(readFileSync(new URL("../staging-migrations/001-pending-disconnect.sql", import.meta.url), "utf8"));
+    sql.exec(readFileSync(new URL("../staging-migrations/002-new-accounts-notice.sql", import.meta.url), "utf8"));
     const db = {
       prepare(query) {
         const statement = sql.prepare(query);
@@ -63,6 +67,21 @@ test("verified expiry notices enqueue only the eligible owner's Item and dedupli
     await recordWebhookReceipt(env, notice, "fixture-delivery");
     assert.equal(readMarker("owned"), null);
     await recordWebhookReceipt(env, {...notice, webhook_code: "NEW_ACCOUNTS_AVAILABLE"}, "launch-center-delivery");
+    const newAccountsMarker = id => sql.prepare("SELECT new_accounts_receipt AS marker FROM bank_connections WHERE id=?").get(id).marker;
+    assert.match(newAccountsMarker("owned"), /^[a-f0-9]{64}$/);
+    await recordWebhookReceipt(env, {...notice, webhook_code: "NEW_ACCOUNTS_AVAILABLE", item_id: "item-foreign"}, "foreign-new-accounts");
+    assert.equal(newAccountsMarker("foreign"), null);
+    await saveAccounts(env, "owned", [{account_id: "old-account"}, {account_id: "retained-account"}]);
+    await saveAccounts(env, "foreign", [{account_id: "foreign-account"}]);
+    sql.exec("INSERT INTO bank_transactions VALUES ('historical', 'old-account')");
+    await saveAccounts(env, "owned", [{account_id: "new-account"}, {account_id: "retained-account"}],
+      {replaceSelection: true});
+    assert.deepEqual(
+      sql.prepare("SELECT id FROM bank_accounts WHERE connection_id='owned' AND is_shared=1 ORDER BY id").all().map(row => row.id),
+      ["new-account", "retained-account"]
+    );
+    assert.equal(sql.prepare("SELECT is_shared FROM bank_accounts WHERE id='foreign-account'").get().is_shared, 1);
+    assert.equal(sql.prepare("SELECT account_id FROM bank_transactions WHERE id='historical'").get().account_id, "old-account");
     assert.equal(sql.prepare("SELECT count(*) AS count FROM plaid_webhook_receipts WHERE webhook_code='NEW_ACCOUNTS_AVAILABLE'").get().count, 1);
     assert.equal(sql.prepare("SELECT generation FROM plaid_sync_jobs WHERE connection_id='owned'").get().generation, 1);
     assert.equal(readMarker("owned"), null);
