@@ -1755,6 +1755,17 @@ window.addEventListener('DOMContentLoaded',init);
   <section id="flowpay-consent-panel" aria-label="Test bank data consent" style="margin-top:10px;padding:10px;border:1px solid #64748b;border-radius:8px;font-size:12px">
   <strong>Test bank data permission</strong>
   <p style="margin:7px 0">FlowPay uses Plaid Sandbox to access your selected test bank's account names, balances, and transactions to show cash flow and suggest bill or income matches. FlowPay stores account information, transactions, and an encrypted access token. This is test data only, not a real bank connection.</p>
+  <details style="margin:8px 0 12px">
+   <summary style="cursor:pointer;color:#bfdbfe;text-decoration:underline">FlowPay privacy policy and bank connection notice (staging preview)</summary>
+   <div style="margin:8px 0;color:#e2e8f0">
+    <p><strong>Staging preview.</strong> The wording below is proposed for real bank connections. This page connects Sandbox test banks only.</p>
+    <p><strong>Connect a bank account.</strong> FlowPay would use Plaid to access details, balances, and transactions from the accounts you choose to share, so you can track spending and cash flow. FlowPay would store connection details and an encrypted access token for syncing.</p>
+    <p><strong>Your choices.</strong> In Bank Connections, withdraw permission to stop future access and syncing. Disconnect a bank to remove its connection and imported data. You can also request deletion by email.</p>
+    <p><strong>Retention.</strong> FlowPay’s proposed policy is to keep imported bank data while the bank is connected and you need it for budgeting. The production database has a seven-day recovery window. Render and Cloudflare logs have seven-day retention under the current plans.</p>
+    <p><strong>Privacy contact.</strong> FlowPay is operated by James Sorensen. For privacy or deletion requests, email <a style="color:#bfdbfe;overflow-wrap:anywhere" href="mailto:james.a.sorensen@gmail.com">james.a.sorensen@gmail.com</a>.</p>
+    <p><a style="color:#bfdbfe" href="https://plaid.com/legal/#consumers" target="_blank" rel="noopener noreferrer">Read Plaid’s End User Privacy Policy</a>.</p>
+   </div>
+  </details>
   <label style="display:flex;gap:7px;align-items:flex-start"><input id="flowpay-consent-check" type="checkbox" style="margin-top:3px"><span>I understand and agree to this test bank data access.</span></label>
   <button id="flowpay-consent-withdraw" type="button" style="margin-top:8px;padding:7px;background:#475569;color:white;border:0;border-radius:6px">Withdraw permission</button>
   <button id="flowpay-consent-restore" type="button" hidden style="margin-top:8px;padding:7px;background:#475569;color:white;border:0;border-radius:6px">Restore permission</button>
