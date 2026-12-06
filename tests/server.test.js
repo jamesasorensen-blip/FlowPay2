@@ -22,7 +22,12 @@ test('frontend server smoke and security checks', async (t) => {
   const get = (path) => fetch('http://127.0.0.1:' + port + path, { redirect: 'manual' });
   const home = await get('/');
   assert.equal(home.status, 200);
-  assert.match(await home.text(), /<html/i);
+  const homeHtml = await home.text();
+  assert.match(homeHtml, /<html/i);
+  assert.match(homeHtml, /href="\/privacy\.html"/);
+  const privacy = await get('/privacy.html');
+  assert.equal(privacy.status, 200);
+  assert.match(await privacy.text(), /FlowPay Privacy Policy/);
   assert.equal(home.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(home.headers.get('x-frame-options'), 'DENY');
   assert.equal(home.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
