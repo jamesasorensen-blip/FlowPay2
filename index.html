@@ -2028,6 +2028,10 @@ window.addEventListener('DOMContentLoaded',init);
       await openLink(gen, id);
     });
     reconnect.hidden = true;
+    const reviewAccounts = action('Review new accounts', true, async () => {
+      await openLink(gen, id, true);
+    });
+    reviewAccounts.hidden = true;
     action('Check webhook configuration', true, async () => {
       const result = await api('/diagnostics/item-webhook', 'POST', {connection_id:id});
       if (gen !== generation) return;
@@ -2081,10 +2085,12 @@ window.addEventListener('DOMContentLoaded',init);
         if (gen !== generation) return;
         sync.dataset.syncBlocked = String(job.running || (job.sync_blocked ?? job.requires_reconnect));
         reconnect.hidden = !job.requires_reconnect;
+        reviewAccounts.hidden = !job.new_accounts_available || job.requires_reconnect;
         jobStatus.textContent = job.consent_status === 'expired' ? 'Bank consent expired. Reconnect this bank to resume sync.'
           : job.requires_reconnect && (job.sync_blocked ?? true) ? 'Bank sign-in required. Reconnect this bank to resume sync.'
           : job.pending_disconnect ? 'Bank access is ending soon. Reconnect this bank to keep syncing.'
           : job.consent_status === 'expiring' ? 'Bank consent expires soon. Reconnect this bank to renew it.'
+          : job.new_accounts_available ? 'Your bank has new accounts available to share.'
           : job.running ? 'Sync in progress.'
           : job.pending ? 'Sync pending. The automatic retry will run when due.'
           : job.last_synced_at ? 'Last synced '+job.last_synced_at+' UTC.' : 'No completed sync yet.';
@@ -2336,7 +2342,10 @@ window.addEventListener('DOMContentLoaded',init);
         setStatus(saved.connectionId ? 'Checking bank sign-in...' : 'Saving test bank connection...');
         try {
           if (saved.connectionId) {
-            await api('/reconnect-complete','POST',{connection_id:saved.connectionId});
+            await api('/reconnect-complete','POST',{
+              connection_id:saved.connectionId,
+              ...(saved.newAccountsReceipt ? {new_accounts_receipt:saved.newAccountsReceipt} : {})
+            });
           } else {
             await api('/exchange-token','POST',{
               public_token:publicToken,
@@ -2345,7 +2354,7 @@ window.addEventListener('DOMContentLoaded',init);
           }
           if (gen !== generation) return;
           await refreshBanking();
-          if (gen === generation) setStatus(saved.connectionId
+          if (gen === generation) setStatus(saved.newAccountsReceipt ? 'Bank accounts refreshed.' : saved.connectionId
             ? 'Bank reconnected. Automatic sync can resume.'
             : 'Test bank connected. Select Sync transactions to import activity.');
         } catch (error) {
@@ -2374,12 +2383,14 @@ window.addEventListener('DOMContentLoaded',init);
     }
   }
 
-  async function openLink(gen, connectionId) {
-    const {link_token: token, expiration} = await api('/link-token','POST',connectionId ? {connection_id:connectionId} : {});
+  async function openLink(gen, connectionId, reviewNewAccounts = false) {
+    const {link_token: token, expiration, new_accounts_receipt: newAccountsReceipt} = await api('/link-token','POST',
+      connectionId ? {connection_id:connectionId,...(reviewNewAccounts ? {review_new_accounts:true} : {})} : {});
     if (gen !== generation) return;
     const expiresAt = Date.parse(expiration);
     if (!token || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new Error('Plaid Link session unavailable.');
-    const saved = {token, expiresAt, connectionId};
+    if (reviewNewAccounts && !/^[a-f0-9]{64}$/.test(newAccountsReceipt || '')) throw new Error('New account review is unavailable.');
+    const saved = {token, expiresAt, connectionId, newAccountsReceipt};
     if (!window.Plaid) throw new Error('Plaid Link library did not load.');
     sessionStorage.setItem(oauthKey(currentUser), JSON.stringify(saved));
     openPlaid(saved, gen);
