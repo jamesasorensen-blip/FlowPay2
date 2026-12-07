@@ -12,3 +12,4 @@ coverage/
 
 # Guest workspace is generated from the canonical app during build.
 guest-demo.html
+guest-preview/

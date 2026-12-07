@@ -1,10 +1,11 @@
-import {readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, copyFileSync, writeFileSync} from 'node:fs';
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 function replaceOnce(text, from, to) {
   if (!text.includes(from)) throw new Error('Guest build source marker missing: '+from.slice(0,80));
   return text.replace(from,to);
 }
 const recoverySource=readFileSync(new URL('./guest-recovery-core.txt',import.meta.url),'utf8');
+const fuelTravelModel=readFileSync(new URL('./guest-fuel-travel-model.txt',import.meta.url),'utf8');
 const recoveryStorage=readFileSync(new URL('./guest-recovery-storage.txt',import.meta.url),'utf8');
 const recoveryUI=readFileSync(new URL('./guest-recovery-ui.txt',import.meta.url),'utf8');
 const recoveryRuntime=replaceOnce(recoverySource,'/* recovery-storage */',()=>recoveryStorage);
@@ -21,8 +22,9 @@ for(const part of ['model','accounts','activity','views']) {
 }
 const returnsRuntime=readFileSync(new URL('./guest-returns.txt',import.meta.url),'utf8');
 let shoppingRuntime=readFileSync(new URL('./guest-shopping.txt',import.meta.url),'utf8');
-for(const part of ['model','products','planning','fuel']) {
-  const source=readFileSync(new URL('./guest-shopping-'+part+'.txt',import.meta.url),'utf8');
+for(const part of ['model','products','planning','fuel','fuel-travel']) {
+  const path=part==='fuel-travel'?'./guest-fuel-travel.txt':'./guest-shopping-'+part+'.txt';
+  const source=readFileSync(new URL(path,import.meta.url),'utf8');
   shoppingRuntime=shoppingRuntime.replace('/* shopping-'+part+' */',()=>source);
 }
 const purchaseRuntime=readFileSync(new URL('./guest-purchase-planner.txt',import.meta.url),'utf8');
@@ -37,8 +39,9 @@ html=html.replace(/<link rel="manifest"[^>]*>/g,'');
 html=html.replace(/<script src="https:\/\/unpkg.com\/lucide@latest"><\/script>/g,'');
 html=replaceOnce(html,'<head>',`<head>
 <meta name="robots" content="noindex,nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; manifest-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com; img-src data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; manifest-src 'none'">
 <script>
+${fuelTravelModel}
 ${recoveryRuntime}
 let guestBudgetRead=false, guestBudgetRaw=null, guestBudgetBlocked=false, guestBudgetView=null;
 const guestStorage={
@@ -441,5 +444,7 @@ for(const id of decimalEntryFields){
   html=replaceOnce(html,`id="${id}"`,`id="${id}" inputmode="decimal"`);
 }
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
+mkdirSync(new URL('../guest-preview/',import.meta.url),{recursive:true});
+copyFileSync(new URL('../guest-fuel-averages.html',import.meta.url),new URL('../guest-preview/guest-fuel-averages.html',import.meta.url));
 console.log('Built isolated guest workspace from original FlowPay layout.');
 

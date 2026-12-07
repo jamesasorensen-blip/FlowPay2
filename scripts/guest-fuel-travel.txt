@@ -1,0 +1,235 @@
+    const ft = guestFuelTravel;
+    const states = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
+    const decimalField = ['number','0.001','9999.999','0.001'];
+    const localTime = () => {
+      const now = new Date();
+      return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+    };
+    const reportGrade = 'Custom grade';
+    let fuelSearch = '', fuelGrade = 'Regular', fuelCategory = 'Unspecified', fuelSort = 'Name', fuelState = 'All states';
+    const fuelData = () => book.fuelTravel ?? ft.empty();
+    function fuelWrite(next) {
+      if (!ft.validate(next)) throw Error('Check the fuel record details.');
+      return write({...book, fuelTravel:next});
+    }
+    const priceText = value => '$' + (value / 1000).toFixed(3);
+    const timeText = value => new Date(value).toLocaleString();
+    const chooseGrade = data => {
+      const grade = data.grade === reportGrade ? data.custom : data.grade;
+      if (!grade) throw Error('Enter a custom fuel grade.');
+      return grade;
+    };
+    function addReports(data, station, entries, category, time) {
+      const reports = entries.filter(([,price]) => price !== '').map(([grade,price]) => ({
+        id:id(), station:station.id, grade, price:ft.decimal(price), category, time
+      }));
+      for (const [index, report] of reports.entries()) {
+        if (reports.slice(0,index).some(row => ft.same(row,report))) throw Error('Enter each fuel grade only once.');
+      }
+      return {...data, reports:[...data.reports, ...reports]};
+    }
+    function stationEditor(existing) {
+      const fields = [
+        ['name','Gas station name','text',true], ['state','State',states,true],
+        ['city','City','text',true], ['address','Street address','text',true], ['zip','ZIP code (optional)']
+      ];
+      if (!existing) fields.push(['category','Pricing category',ft.categories,true],
+        ...ft.grades.map((grade,index) => ['price'+index,grade+' price per gallon',decimalField]),
+        ['custom','Custom fuel grade'], ['customPrice','Custom price per gallon',decimalField]);
+      edit(existing ? 'Edit gas station' : 'Add gas station',fields,
+        existing ?? {state:'',category:'Unspecified'}, values => {
+          const data = fuelData();
+          const {name,state,city,address,zip} = values;
+          const station = {id:existing?.id ?? id(), name,state,city,address,zip,
+            favorite:existing?.favorite ?? false, archived:false};
+          if (data.stations.some(row => ft.duplicateStation(row,station)) &&
+              !confirm('A station already uses this address. Save this station anyway?')) return false;
+          let next = {...data, stations:[...data.stations.filter(row => row.id !== station.id),station]};
+          if (!existing) {
+            if (!!values.custom !== !!values.customPrice) throw Error('Enter both the custom grade and its price.');
+            const prices = ft.grades.map((grade,index) => [grade,values['price'+index]]);
+            if (values.custom) prices.push([values.custom,values.customPrice]);
+            next = addReports(next,station,prices,values.category,new Date().toISOString());
+          }
+          return fuelWrite(next);
+        }, {protect:true});
+    }
+    function recordFuel(station, purchase) {
+      const fields = [
+        ['grade','Fuel grade',[...ft.grades,reportGrade],true], ['custom','Custom fuel grade'],
+        ['category','Pricing category',ft.categories,true], ['price','Price per gallon',decimalField,true],
+        ['time',purchase ? 'Visit date and time' : 'Reported date and time','datetime-local',true]
+      ];
+      if (purchase) fields.push(['gallons','Gallons purchased',decimalField,true], ['vehicle','Vehicle (optional)']);
+      edit(purchase ? 'Log fuel purchase' : 'Report station price', fields,
+        {grade:ft.grades.includes(fuelGrade)?fuelGrade:reportGrade,custom:ft.grades.includes(fuelGrade)?'':fuelGrade,category:fuelCategory,time:localTime()}, values => {
+          const data = fuelData(), grade = chooseGrade(values), timestamp = new Date(values.time);
+          if (!Number.isFinite(timestamp.getTime()) || timestamp.getTime() > Date.now()) throw Error('Enter a valid date and time up to now.');
+          const time = timestamp.toISOString();
+          if (!purchase) return fuelWrite(addReports(data, station, [[grade,values.price]], values.category,time));
+          const item = {id:id(),station:station.id,grade,category:values.category,price:ft.decimal(values.price),
+            time,date:values.time.slice(0,10),gallons:ft.decimal(values.gallons),vehicle:values.vehicle};
+          if (data.purchases.some(row => ft.same(row,item) && row.time === time && row.price === item.price && row.gallons === item.gallons)) {
+            throw Error('This fuel purchase is already logged.');
+          }
+          if (!ft.cost(item.price,item.gallons)) throw Error('The purchase total must be at least one cent.');
+          return fuelWrite({...data,purchases:[...data.purchases,item]});
+        }, {protect:true});
+    }
+    function comparisonText(data, row, purchase) {
+      const comparison = ft.compare(data,row,purchase);
+      if (!comparison) return node('p','No previous price available.');
+      const {previous,delta,percent,source} = comparison;
+      const direction = delta < 0 ? '↓ Decrease' : delta > 0 ? '↑ Increase' : '— Unchanged';
+      const color = delta < 0 ? 'text-emerald-700 dark:text-emerald-300' :
+        delta > 0 ? 'text-red-700 dark:text-red-300' : 'text-slate-600 dark:text-slate-300';
+      const value = node('p',direction+' · '+source+' '+priceText(previous.price)+' → '+priceText(row.price)+
+        ' · '+(delta<0?'−':delta>0?'+':'')+priceText(Math.abs(delta))+'/gal ('+percent.toFixed(2)+'%) · '+timeText(previous.time), color);
+      return value;
+    }
+    function historyChart(rows) {
+      const history = node('details','');
+      history.append(node('summary','Price history ('+rows.length+')'));
+      const plot = node('canvas','');
+      plot.width=720;
+      plot.height=180;
+      plot.style.cssText='max-width:100%;height:auto;background:#0f172a;border-radius:8px';
+      plot.setAttribute('aria-label','Fuel price history chart. Exact values follow.');
+      plot.setAttribute('role','img');
+      const ctx=plot.getContext('2d');
+      if (ctx) {
+        const minimum=Math.min(...rows.map(row=>row.price)), maximum=Math.max(...rows.map(row=>row.price));
+        const start=Date.parse(rows.at(-1).time), end=Date.parse(rows[0].time);
+        ctx.strokeStyle='#6ee7b7';
+        ctx.fillStyle='#6ee7b7';
+        ctx.lineWidth=3;
+        const points=[...rows].reverse().map(row=>[
+          24+(Date.parse(row.time)-start)/Math.max(1,end-start)*672,
+          maximum===minimum?90:156-(row.price-minimum)/(maximum-minimum)*132
+        ]);
+        ctx.beginPath();
+        points.forEach(([x,y],i)=>i===0?ctx.moveTo(x,y):ctx.lineTo(x,y));
+        ctx.stroke();
+        for (const [x,y] of points) { ctx.beginPath(); ctx.arc(x,y,4,0,2*Math.PI);ctx.fill(); }
+      }
+      history.append(plot,...rows.map(row=>node('p',timeText(row.time)+' · '+priceText(row.price)+'/gal')));
+      return history;
+    }
+    function fuelTravel() {
+      const data = fuelData();
+      const overview=node('section','','guest-surface space-y-2');
+      overview.append(node('h2','U.S. national fuel averages','font-bold'),
+        node('p','Weekly EIA gasoline and diesel prices. Saved station reports below are private manual entries.'));
+      const frame=node('iframe','');
+      frame.title='OilPriceAPI national gasoline and diesel averages';
+      frame.src='/guest-fuel-averages.html';
+      frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
+      frame.referrerPolicy='no-referrer';
+      frame.style.cssText='display:block;width:100%;height:170px;border:0';
+      overview.append(frame,button('Add gas station',()=>stationEditor()));
+      body.append(overview);
+
+      const controls=node('div','','grid grid-cols-1 gap-2 sm:grid-cols-2');
+      const options=(label,values,current,update)=>{
+        const wrapper=node('label',label);
+        const select=node('select','',inputClass);
+        select.setAttribute('aria-label',label);
+        for(const value of values) select.add(new Option(value,value));
+        select.value=current;
+        select.onchange=()=>{update(select.value);renderResults();};
+        wrapper.append(select);controls.append(wrapper);
+      };
+      const searchLabel=node('label','Search stations');
+      const search=node('input','',inputClass);
+      search.type='search';search.value=fuelSearch;
+      search.oninput=()=>{fuelSearch=search.value;renderResults();};
+      searchLabel.append(search);controls.append(searchLabel);
+      options('State',['All states',...states],fuelState,value=>fuelState=value);
+      options('Fuel grade',[...new Set([...ft.grades,...data.reports.map(row=>row.grade),...data.purchases.map(row=>row.grade)])],fuelGrade,value=>fuelGrade=value);
+      options('Pricing category',ft.categories,fuelCategory,value=>fuelCategory=value);
+      options('Sort or filter stations',['Name','Price','Newest report','Favorites only','Deleted stations'],fuelSort,value=>fuelSort=value);
+      const results=node('div','','space-y-3');
+      body.append(controls,results);
+      function renderResults() {
+        results.replaceChildren();
+        const now=Date.now();
+        const stations=data.stations.filter(station=>station.archived===(fuelSort==='Deleted stations') &&
+          (fuelState==='All states'||station.state===fuelState) && (fuelSort!=='Favorites only'||station.favorite) &&
+          [station.name,station.city,station.address,station.zip].join(' ').toLowerCase().includes(fuelSearch.trim().toLowerCase()));
+        const rows=stations.map(station=>({station,history:ft.ordered(data.reports.filter(row=>ft.same(row,{
+          station:station.id,grade:fuelGrade,category:fuelCategory
+        })))}));
+        const cheapest=rows.reduce((minimum,{history})=>history[0]&&ft.freshness(history[0].time,now)==='Recently reported'
+          ?Math.min(minimum,history[0].price):minimum,Infinity);
+        rows.sort((a,b)=>{
+          if(fuelSort==='Price')return (a.history[0]?.price??Infinity)-(b.history[0]?.price??Infinity);
+          if(fuelSort==='Newest report')return (Date.parse(b.history[0]?.time)||0)-(Date.parse(a.history[0]?.time)||0);
+          return a.station.name.localeCompare(b.station.name);
+        });
+        for(const {station,history} of rows) {
+          const item=card(station.name,station.address+', '+station.city+', '+station.state+(station.zip?' '+station.zip:''));
+          const latest=history[0];
+          if (latest) {
+            const freshness=ft.freshness(latest.time,now);
+            const best=latest.price===cheapest&&freshness==='Recently reported';
+            item.append(node('p',fuelGrade+' · '+fuelCategory+' · '+priceText(latest.price)+'/gal'+(best?' · Lowest recent price':''),best?'font-bold text-emerald-700 dark:text-emerald-300':'font-bold'),
+              node('p',freshness+' · '+timeText(latest.time)),comparisonText(data,latest,false),historyChart(history));
+          } else item.append(node('p','No reported price for this grade and pricing category.'));
+          const otherGrades=new Map();
+          for(const row of ft.ordered(data.reports.filter(row=>row.station===station.id&&row.category===fuelCategory))){
+            const grade=row.grade.toLowerCase();
+            if(grade!==fuelGrade.toLowerCase()&&!otherGrades.has(grade))otherGrades.set(grade,row);
+          }
+          if(otherGrades.size){
+            const details=node('details','');
+            details.append(node('summary','Other reported fuel grades'));
+            for(const row of otherGrades.values()) details.append(node('p',row.grade+' · '+priceText(row.price)+'/gal · '+
+              ft.freshness(row.time,now)+' · '+timeText(row.time),'font-bold'),comparisonText(data,row,false));
+            item.append(details);
+          }
+          const actions=node('div','','flex flex-wrap gap-2');
+          if(station.archived){
+            actions.append(button('Restore station',()=>fuelWrite({...data,stations:data.stations.map(row=>row.id===station.id?{...row,archived:false}:row)})));
+            item.append(actions);results.append(item);
+            continue;
+          }
+          actions.append(button('Report price',()=>recordFuel(station,false)),button('Log purchase',()=>recordFuel(station,true)),
+            button('Edit station',()=>stationEditor(station)),
+            button(station.favorite?'Remove favorite':'Favorite station',()=>fuelWrite({...data,stations:data.stations.map(row=>row.id===station.id?{...row,favorite:!row.favorite}:row)})),
+            button('Delete station',()=>{
+              if(confirm('Remove this station from your list? Its price and purchase history will be kept.'))
+                fuelWrite({...data,stations:data.stations.map(row=>row.id===station.id?{...row,archived:true}:row)});
+            }));
+          item.append(actions);results.append(item);
+        }
+        if(!rows.length)results.append(node('p','No saved stations match these filters.'));
+      }
+      renderResults();
+
+      const purchases=node('section','','space-y-2');
+      purchases.append(node('h2','Fuel purchases','font-bold'));
+      for (const item of ft.ordered(data.purchases)) {
+        const station=data.stations.find(row=>row.id===item.station);
+        const total=ft.cost(item.price,item.gallons);
+        const previous=ft.compare(data,item,true);
+        const difference=previous ? total-ft.cost(previous.previous.price,item.gallons) : null;
+        const entry=card(station.name,timeText(item.time)+' · '+item.grade+' · '+item.category+
+          ' · '+(item.gallons/1000)+' gal × '+priceText(item.price)+' · '+dollars(total)+(item.vehicle?' · '+item.vehicle:''));
+        entry.append(comparisonText(data,item,true));
+        if (difference!==null) entry.append(node('p',difference===0?'Same cost at the previous price.':
+          dollars(Math.abs(difference))+(difference<0?' saved':' extra')+' at this volume.'));
+        if (state.manualTransactions?.some(row=>String(row.id)==='fuel-purchase:'+item.id)) entry.append(node('p','Recorded in Transactions.'));
+        else entry.append(button('Record as expense',()=>{
+          if (!confirm('Record '+dollars(total)+' in Transactions and subtract it from your budget balance?')) return;
+          const next=ft.post(state,item,station);
+          guestStorage.setItem('budget',JSON.stringify(next));
+          state=next;
+          render();
+          draw();
+          status('Fuel expense recorded in Transactions.');
+        }));
+        purchases.append(entry);
+      }
+      if (!data.purchases.length) purchases.append(node('p','No fuel purchases yet.'));
+      body.append(purchases);
+    }
