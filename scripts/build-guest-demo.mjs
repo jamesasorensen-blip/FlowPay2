@@ -413,6 +413,19 @@ for(const [dialog, key, title] of taxDialogHeadings){
   html=replaceOnce(html,`${dialog}.innerHTML='<h2 class="font-bold text-lg">${title}</h2>`,
     `${dialog}.setAttribute('aria-labelledby','${headingId}');${dialog}.innerHTML='<h2 id="${headingId}" class="font-bold text-lg">${title}</h2>`);
 }
+// Only these guest bill dialogs support backdrop dismissal. Reuse the normal close path.
+html=replaceOnce(html,"bind('hamburger-menu-btn','click',",`for(const id of ['modal-safe-spend','modal-bill']){
+ const overlay=$(id);
+ let startedOnBackdrop=false;
+ overlay.addEventListener('pointerdown',e=>{startedOnBackdrop=e.target===overlay&&e.button===0;});
+ overlay.addEventListener('pointercancel',()=>{startedOnBackdrop=false;});
+ overlay.addEventListener('click',e=>{
+  const dismiss=startedOnBackdrop&&e.target===overlay;
+  startedOnBackdrop=false;
+  if(dismiss){e.preventDefault();e.stopPropagation();closeModal(id);}
+ });
+}
+bind('hamburger-menu-btn','click',`);
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
