@@ -1,4 +1,4 @@
-import {mkdirSync, readFileSync, copyFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, readdirSync, copyFileSync, writeFileSync} from 'node:fs';
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 function replaceOnce(text, from, to) {
   if (!text.includes(from)) throw new Error('Guest build source marker missing: '+from.slice(0,80));
@@ -6,6 +6,10 @@ function replaceOnce(text, from, to) {
 }
 const recoverySource=readFileSync(new URL('./guest-recovery-core.txt',import.meta.url),'utf8');
 const fuelTravelModel=readFileSync(new URL('./guest-fuel-travel-model.txt',import.meta.url),'utf8');
+const stationLogoDirectory=new URL('./station-logos/',import.meta.url);
+const stationLogos=Object.fromEntries(readdirSync(stationLogoDirectory).filter(name=>name.endsWith('.svg')).map(name=>[
+  name.slice(0,-4),'data:image/svg+xml;base64,'+readFileSync(new URL(name,stationLogoDirectory)).toString('base64')
+]));
 const recoveryStorage=readFileSync(new URL('./guest-recovery-storage.txt',import.meta.url),'utf8');
 const recoveryUI=readFileSync(new URL('./guest-recovery-ui.txt',import.meta.url),'utf8');
 const recoveryRuntime=replaceOnce(recoverySource,'/* recovery-storage */',()=>recoveryStorage);
@@ -42,6 +46,7 @@ html=replaceOnce(html,'<head>',`<head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com; img-src data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; manifest-src 'none'">
 <script>
 ${fuelTravelModel}
+const guestStationLogos=${JSON.stringify(stationLogos)};
 ${recoveryRuntime}
 let guestBudgetRead=false, guestBudgetRaw=null, guestBudgetBlocked=false, guestBudgetView=null;
 const guestStorage={

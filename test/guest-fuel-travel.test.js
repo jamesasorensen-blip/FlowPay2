@@ -18,6 +18,21 @@ const report = (id,time,price,grade='Regular',category='Cash') => ({
 });
 const purchase = {...report('purchase',3,3000),date:'2026-12-03',gallons:12345,vehicle:'Test car'};
 
+test('recognizes only supported station brand prefixes and bundles each logo',()=>{
+  const brands = {
+    ' bp ':'bp','B.P. #123':'bp','SHELL - Main Street':'shell','Chevron Food Mart':'chevron',
+    'Exxon #4':'exxon','Mobil Travel Center':'mobil','Sunoco':'sunoco','ARCO':'arco',
+    'Texaco Station':'texaco','CITGO Express':'citgo','7-Eleven':'7-eleven'
+  };
+  for (const [name,brand] of Object.entries(brands)) {
+    assert.equal(ft.stationBrand(name),brand);
+    assert.match(read('station-logos/'+brand+'.svg'),/<svg\b/);
+  }
+  for (const name of ['Community BP','Shellfish Market','Mobile Fuel','BPS Fuel','Independent Gas']) {
+    assert.equal(ft.stationBrand(name),null);
+  }
+});
+
 test('compares earlier purchases or reports only for the same station, grade and category',()=>{
   const old=report('older',1,2500);
   const data={stations:[station],reports:[old],purchases:[purchase]};

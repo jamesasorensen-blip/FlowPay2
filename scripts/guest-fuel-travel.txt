@@ -168,6 +168,18 @@
         });
         for(const {station,history} of rows) {
           const item=card(station.name,station.address+', '+station.city+', '+station.state+(station.zip?' '+station.zip:''));
+          const logoSource=guestStationLogos[ft.stationBrand(station.name)];
+          if(logoSource){
+            const heading=item.querySelector('h3');
+            const logo=node('img','','w-9 h-9 shrink-0 object-contain rounded-md bg-white p-1');
+            logo.alt='';
+            logo.width=36;
+            logo.height=36;
+            logo.src=logoSource;
+            const name=node('span',station.name,'min-w-0 break-words');
+            heading.classList.add('flex','items-center','gap-2');
+            heading.replaceChildren(logo,name);
+          }
           const latest=history[0];
           if (latest) {
             const freshness=ft.freshness(latest.time,now);
