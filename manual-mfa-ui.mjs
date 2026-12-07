@@ -3,7 +3,9 @@
 import { createMfaController,chooseMfaFactor,mfaFactorLabel } from "./manual-mfa.mjs";
 function safeQrImageSource(value) {
   if (typeof value !== "string") throw new Error("Invalid authenticator QR response");
-  const qr = value.trim();
+  const qr = value.trim()
+    .replace(/^data:image\/svg\+xml;utf-8,/i, "")
+    .replace(/^\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*/, "");
   if (/^data:image\/(?:svg\+xml|png);base64,[A-Za-z0-9+/=]+$/i.test(qr)) return qr;
   if (/^data:image\/svg\+xml(?:;charset=[a-z0-9-]+)?,/i.test(qr)) return qr;
   if (/^<svg(?:\s|>)/i.test(qr) && /<\/svg>\s*$/i.test(qr)) {
