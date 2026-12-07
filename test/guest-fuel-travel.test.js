@@ -4,6 +4,7 @@ const {readFileSync} = require('node:fs');
 const {test} = require('node:test');
 const {join} = require('node:path');
 const {runInNewContext} = require('node:vm');
+const {gunzipSync} = require('node:zlib');
 const read = file => readFileSync(join(__dirname,'..','scripts',file),'utf8');
 const model = read('guest-fuel-travel-model.txt');
 const recoverySource = read('guest-recovery-core.txt')
@@ -66,6 +67,27 @@ test('handles freshness boundaries, thousandths, rounding, and potential duplica
   assert.equal(ft.duplicateStation(station,{...station,id:'two',state:'NJ'}),false);
 });
 
+test('looks up EPA variants without substituting another body style or vehicle',()=>{
+  const catalog=JSON.parse(gunzipSync(readFileSync(join(__dirname,'..','scripts','guest-vehicle-catalog.json.gz'))));
+  const matches=ft.vehicleMatches(catalog,2025,'honda','Civic','Sedan');
+  assert.ok(matches.length>1);
+  assert.ok(matches.every(row=>row.slice(4,7).every(value=>value>0) && /Civic/.test(row[7])));
+  assert.equal(ft.vehicleMatches(catalog,2025,'Honda','Nonexistent','Sedan').length,0);
+  const wagon=['1','Small Station Wagons','Manual','Regular',26,34,29,'Sample Wagon','Sample'];
+  const sedan=['2','Compact Cars','Automatic','Regular',28,36,31,'Sample Sedan','Sample'];
+  const fixture={2025:{Example:{'Sample Wagon':[wagon],'Sample Sedan':[sedan]}}};
+  assert.equal(ft.vehicleMatches(fixture,2025,'example','Sample','Sedan')[0][0],'2');
+  assert.equal(ft.vehicleMatches(fixture,2025,'Example','Sample','Wagon')[0][0],'1');
+});
+
+test('computes quarter through full tank estimates from gallons and price, rounded once',()=>{
+  const fills=ft.fillCosts(3129,16000);
+  assert.equal(JSON.stringify(fills.map(row=>row.gallons)),JSON.stringify([4,8,12,16]));
+  assert.equal(JSON.stringify(fills.map(row=>row.cents)),JSON.stringify([1252,2503,3755,5006]));
+  assert.equal(ft.fillCosts(3999,15001)[0].gallons,3.75025);
+  assert.equal(ft.fillCosts(3999,15001)[0].cents,1500);
+});
+
 test('only explicit posting allocates a ledger expense, and a second posting is rejected',()=>{
   const budget={balance:100,manualTransactions:[],bills:[{id:'untouched'}]};
   const saved=ft.post(budget,purchase,station);
@@ -85,11 +107,18 @@ test('existing guest backups stay readable and fuel records round-trip with thei
   records.budget='{"balance":100}';
   records['smart-shopping-v1']=JSON.stringify(shopping);
   assert.doesNotThrow(()=>recovery.validate(records));
-  shopping.fuelTravel={stations:[station],reports:[report('report',2,2499)],purchases:[purchase]};
+  const vehicle={id:'epa-car',year:2025,make:'Honda',model:'Civic',style:'Sedan',grade:'Regular',
+    capacity:14000,cityMpg:30000,highwayMpg:39000,combinedMpg:34000,epaId:'12345',source:'EPA with edits'};
+  shopping.fuelTravel={stations:[station],reports:[report('report',2,2499)],purchases:[purchase],
+    vehicles:[vehicle],activeVehicleId:vehicle.id};
   records['smart-shopping-v1']=JSON.stringify(shopping);
   const restored=await recovery.decode(await recovery.encode(records,'','1.0.0'));
   assert.equal(restored.records['smart-shopping-v1'],records['smart-shopping-v1']);
   assert.equal(restored.records.budget,records.budget);
+  shopping.fuelTravel.activeVehicleId='missing-vehicle';
+  records['smart-shopping-v1']=JSON.stringify(shopping);
+  assert.throws(()=>recovery.validate(records),/Invalid Fuel & Travel records/);
+  shopping.fuelTravel.activeVehicleId=vehicle.id;
   shopping.fuelTravel.reports[0].station='missing';
   records['smart-shopping-v1']=JSON.stringify(shopping);
   assert.throws(()=>recovery.validate(records),/Invalid Fuel & Travel records/);

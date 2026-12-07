@@ -17,7 +17,7 @@ const guestFuelTravel = (() => {
     const normalized = name.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
     return stationBrands.find(([,pattern]) => pattern.test(normalized))?.[0] ?? null;
   }
-  const empty = () => ({ stations: [], reports: [], purchases: [] });
+  const empty = () => ({ stations: [], reports: [], purchases: [], vehicles: [], activeVehicleId: '' });
   const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
   const same = (a, b) => a.station === b.station && a.grade.toLowerCase() === b.grade.toLowerCase() && a.category === b.category;
   const duplicateStation = (a, b) => a.id !== b.id && a.state === b.state &&
@@ -29,6 +29,38 @@ const guestFuelTravel = (() => {
     return result;
   }
   const cost = (price, gallons) => Math.round(price * gallons / 10000);
+  const fillCosts = (price, capacity) => [1,2,3,4].map(quarters => ({
+    quarters, gallons: capacity * quarters / 4000, cents: Math.round(price * capacity * quarters / 40000)
+  }));
+  const mpgFields = ['cityMpg','highwayMpg','combinedMpg'];
+  const bodyStyles = ['Sedan','Hatchback','Coupe','Wagon','Convertible','SUV','Pickup','Van','Other'];
+  const vehicleName = value => value.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const findEntry = (entries, query) => Object.keys(entries).find(name => vehicleName(name) === vehicleName(query));
+  function vehicleMatches(catalog, year, make, model, style) {
+    const makes = catalog[year] ?? {};
+    const models = makes[findEntry(makes,make)] ?? {};
+    const exact = findEntry(models,model);
+    const query = vehicleName(model);
+    const rows = Object.entries(models).flatMap(([name,variants]) => name === exact ? variants :
+      variants.filter(row => row[8] && vehicleName(row[8]) === query));
+    const keywords = {SUV:/sport utility|\bsuv\b/i, Pickup:/pickup/i, Wagon:/wagon/i, Van:/\b(?:mini)?van\b/i,
+      Sedan:/sedan/i, Hatchback:/hatchback/i, Coupe:/coupe/i, Convertible:/convertible|cabriolet/i};
+    const pattern = keywords[style];
+    if (!pattern) return rows;
+    const description = row => row[1]+' '+(row[7] ?? model);
+    const likely = rows.filter(row => pattern.test(description(row)));
+    return likely.length ? likely : rows.filter(row => !Object.values(keywords).some(test => test.test(description(row))));
+  }
+  function validVehicle(row) {
+    return row && typeof row.id === 'string' && /^[a-z0-9-]{1,80}$/i.test(row.id) &&
+      Number.isInteger(row.year) && row.year >= 1886 && row.year <= 2100 &&
+      [row.make,row.model].every(value => typeof value === 'string' && value.trim() && value.length <= 150) &&
+      bodyStyles.includes(row.style) && grades.includes(row.grade) &&
+      Number.isInteger(row.capacity) && row.capacity > 0 && row.capacity <= 999999 &&
+      mpgFields.every(key => row[key] === null || (Number.isInteger(row[key]) && row[key] > 0 && row[key] <= 999999)) &&
+      typeof row.epaId === 'string' && /^\d*$/.test(row.epaId) &&
+      ['EPA','EPA with edits','Manual'].includes(row.source);
+  }
   const ordered = rows => [...rows].sort((a,b) => Date.parse(b.time) - Date.parse(a.time));
   function compare(data, current, purchaseOnly = false) {
     const match = row => same(row,current) && row.id !== current.id && Date.parse(row.time) < Date.parse(current.time);
@@ -65,11 +97,16 @@ const guestFuelTravel = (() => {
     const quote = row => stations.has(row.station) && text(row.grade) && !!row.grade &&
       categories.includes(row.category) && positive(row.price) && typeof row.time === 'string' &&
       Number.isFinite(Date.parse(row.time));
+    const vehicles = value.vehicles === undefined ? [] : value.vehicles;
+    if (!Array.isArray(vehicles) || !vehicles.every(validVehicle) ||
+      new Set(vehicles.map(row => row.id)).size !== vehicles.length ||
+      (value.activeVehicleId !== undefined && value.activeVehicleId !== '' && !vehicles.some(row=>row.id===value.activeVehicleId))) return false;
     return value.stations.every(row => ['name','state','city','address','zip'].every(key => text(row[key])) &&
       row.name && /^[A-Z]{2}$/.test(row.state) && row.city && row.address && /^(?:\d{5}(?:-\d{4})?)?$/.test(row.zip) &&
       typeof row.favorite === 'boolean' && typeof row.archived === 'boolean') &&
       value.reports.every(quote) && value.purchases.every(row => quote(row) && positive(row.gallons) &&
         /^\d{4}-\d{2}-\d{2}$/.test(row.date) && text(row.vehicle));
   }
-  return { grades, categories, stationBrand, empty, same, duplicateStation, decimal, cost, ordered, compare, freshness, post, validate };
+  return { grades, categories, stationBrand, empty, same, duplicateStation, decimal, cost, fillCosts,
+    mpgFields, bodyStyles, vehicleMatches, validVehicle, ordered, compare, freshness, post, validate };
 })();

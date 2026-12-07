@@ -6,6 +6,7 @@ function replaceOnce(text, from, to) {
 }
 const recoverySource=readFileSync(new URL('./guest-recovery-core.txt',import.meta.url),'utf8');
 const fuelTravelModel=readFileSync(new URL('./guest-fuel-travel-model.txt',import.meta.url),'utf8');
+const vehicleCatalog=readFileSync(new URL('./guest-vehicle-catalog.json.gz',import.meta.url)).toString('base64');
 const stationLogoDirectory=new URL('./station-logos/',import.meta.url);
 const stationLogos=Object.fromEntries(readdirSync(stationLogoDirectory).filter(name=>name.endsWith('.svg')).map(name=>[
   name.slice(0,-4),'data:image/svg+xml;base64,'+readFileSync(new URL(name,stationLogoDirectory)).toString('base64')
@@ -26,8 +27,8 @@ for(const part of ['model','accounts','activity','views']) {
 }
 const returnsRuntime=readFileSync(new URL('./guest-returns.txt',import.meta.url),'utf8');
 let shoppingRuntime=readFileSync(new URL('./guest-shopping.txt',import.meta.url),'utf8');
-for(const part of ['model','products','planning','fuel','fuel-travel']) {
-  const path=part==='fuel-travel'?'./guest-fuel-travel.txt':'./guest-shopping-'+part+'.txt';
+for(const part of ['model','products','planning','fuel','fuel-travel','fuel-vehicles']) {
+  const path=part.startsWith('fuel-') ? './guest-'+part+'.txt' : './guest-shopping-'+part+'.txt';
   const source=readFileSync(new URL(path,import.meta.url),'utf8');
   shoppingRuntime=shoppingRuntime.replace('/* shopping-'+part+' */',()=>source);
 }
@@ -47,6 +48,7 @@ html=replaceOnce(html,'<head>',`<head>
 <script>
 ${fuelTravelModel}
 const guestStationLogos=${JSON.stringify(stationLogos)};
+const guestVehicleCatalogCompressed=${JSON.stringify(vehicleCatalog)};
 ${recoveryRuntime}
 let guestBudgetRead=false, guestBudgetRaw=null, guestBudgetBlocked=false, guestBudgetView=null;
 const guestStorage={

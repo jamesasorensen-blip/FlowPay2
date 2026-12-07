@@ -62,7 +62,8 @@
       ];
       if (purchase) fields.push(['gallons','Gallons purchased',decimalField,true], ['vehicle','Vehicle (optional)']);
       edit(purchase ? 'Log fuel purchase' : 'Report station price', fields,
-        {grade:ft.grades.includes(fuelGrade)?fuelGrade:reportGrade,custom:ft.grades.includes(fuelGrade)?'':fuelGrade,category:fuelCategory,time:localTime()}, values => {
+        {grade:ft.grades.includes(fuelGrade)?fuelGrade:reportGrade,custom:ft.grades.includes(fuelGrade)?'':fuelGrade,
+          category:fuelCategory,time:localTime(),vehicle:activeVehicle(fuelData())?vehicleLabel(activeVehicle(fuelData())):''}, values => {
           const data = fuelData(), grade = chooseGrade(values), timestamp = new Date(values.time);
           if (!Number.isFinite(timestamp.getTime()) || timestamp.getTime() > Date.now()) throw Error('Enter a valid date and time up to now.');
           const time = timestamp.toISOString();
@@ -117,6 +118,12 @@
     }
     function fuelTravel() {
       const data = fuelData();
+      const vehicle = activeVehicle(data);
+      const vehicleGradeKey = vehicle ? vehicle.id+':'+vehicle.grade : '';
+      if (fuelVehicleForGrade !== vehicleGradeKey) {
+        fuelVehicleForGrade = vehicleGradeKey;
+        if(vehicle)fuelGrade=vehicle.grade;
+      }
       const overview=node('section','','guest-surface space-y-2');
       overview.append(node('h2','U.S. national fuel averages','font-bold'),
         node('p','Weekly EIA gasoline and diesel prices. Saved station reports below are private manual entries.'));
@@ -127,7 +134,7 @@
       frame.referrerPolicy='no-referrer';
       frame.style.cssText='display:block;width:100%;height:170px;border:0';
       overview.append(frame,button('Add gas station',()=>stationEditor()));
-      body.append(overview);
+      body.append(overview,vehiclePanel(data));
 
       const controls=node('div','','grid grid-cols-1 gap-2 sm:grid-cols-2');
       const options=(label,values,current,update)=>{
@@ -187,6 +194,7 @@
             item.append(node('p',fuelGrade+' · '+fuelCategory+' · '+priceText(latest.price)+'/gal'+(best?' · Lowest recent price':''),best?'font-bold text-emerald-700 dark:text-emerald-300':'font-bold'),
               node('p',freshness+' · '+timeText(latest.time)),comparisonText(data,latest,false),historyChart(history));
           } else item.append(node('p','No reported price for this grade and pricing category.'));
+          if(vehicle)item.append(stationFillCosts(vehicle,latest));
           const otherGrades=new Map();
           for(const row of ft.ordered(data.reports.filter(row=>row.station===station.id&&row.category===fuelCategory))){
             const grade=row.grade.toLowerCase();

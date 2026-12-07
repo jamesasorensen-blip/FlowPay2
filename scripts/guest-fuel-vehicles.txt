@@ -1,0 +1,162 @@
+    let catalogPromise;
+    function loadVehicleCatalog() {
+      if (!catalogPromise) catalogPromise = (async () => {
+        const bytes = Uint8Array.from(atob(guestVehicleCatalogCompressed), char => char.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        return JSON.parse(await new Response(stream).text());
+      })();
+      return catalogPromise;
+    }
+    const vehicleLabel = vehicle => [vehicle.year,vehicle.make,vehicle.model].join(' ');
+    const activeVehicle = data => data.vehicles?.find(row=>row.id===data.activeVehicleId);
+    let fuelVehicleForGrade = '';
+    function vehicleEditor(existing) {
+      const mpgNumber = ['number','0.001','999.999','0.001'];
+      const values = {...existing,grade:existing?.grade ?? 'Regular',
+        capacity:existing ? existing.capacity/1000 : ''};
+      for (const key of ft.mpgFields) values[key]=existing?.[key]==null?'':existing[key]/1000;
+      let selected = null;
+      let savedEpaId = existing?.epaId ?? '';
+      const edited = new Set();
+      const fields = [
+        ['year','Model year',['number',1886,2100,1],true], ['make','Make','text',true],
+        ['model','Model','text',true], ['style','Body style',['',...ft.bodyStyles],true],
+        ['grade','Fuel grade',ft.grades,true], ['capacity','Tank capacity (US gallons)',mpgNumber,true],
+        ['cityMpg','City MPG',mpgNumber], ['highwayMpg','Highway MPG',mpgNumber],
+        ['combinedMpg','Combined MPG',mpgNumber]
+      ];
+      edit(existing ? 'Edit vehicle' : 'Add vehicle',fields,values,raw=>{
+        const data=fuelData();
+        const vehicle={id:existing?.id ?? id(),year:Number(raw.year),make:raw.make,model:raw.model,
+          style:raw.style,grade:raw.grade,capacity:ft.decimal(raw.capacity),epaId:savedEpaId,source:'Manual'};
+        for (const key of ft.mpgFields) vehicle[key]=raw[key]===''?null:ft.decimal(raw[key]);
+        if(savedEpaId){
+          const matchesEpa=selected && raw.grade===selected[3] &&
+            ft.mpgFields.every((key,index)=>vehicle[key]===selected[4+index]*1000);
+          const preserved=existing?.epaId===savedEpaId && raw.grade===existing.grade &&
+            ft.mpgFields.every(key=>vehicle[key]===existing[key]);
+          vehicle.source=matchesEpa?'EPA':preserved?existing.source:'EPA with edits';
+        }
+        if(!ft.validVehicle(vehicle))throw Error('Check the vehicle details, tank capacity, and MPG values.');
+        return fuelWrite({...data, vehicles:[...(data.vehicles??[]).filter(row=>row.id!==vehicle.id),vehicle],activeVehicleId:vehicle.id});
+      },{protect:true,setup:container=>{
+        const input=key=>container.querySelector('[name="'+key+'"]');
+        const identity=['year','make','model','style'];
+        const note=node('p',existing?.epaId?'EPA configuration saved. MPG fields can be edited.':
+          'Enter year, make, model and body style to look up EPA MPG. Use your owner’s manual for tank capacity.');
+        note.setAttribute('role','status');
+        const wrapper=node('label','EPA configuration');
+        wrapper.hidden=true;
+        const configurations=node('select','',inputClass);
+        configurations.setAttribute('aria-label','EPA configuration');
+        wrapper.append(configurations);
+        container.append(wrapper,note);
+        let matches=[];
+        let revision=0;
+        const identityValues=()=>identity.map(key=>input(key).value.trim());
+        let lastIdentity=JSON.stringify(identityValues());
+        function apply(row, force=false) {
+          selected=row;
+          savedEpaId=row[0];
+          for(const [index,key] of ft.mpgFields.entries()){
+            if(force||!edited.has(key))input(key).value=row[4+index];
+          }
+          if(force||!edited.has('grade'))input('grade').value=row[3];
+          note.textContent='EPA estimate populated. You can edit the MPG values before saving.';
+        }
+        configurations.onchange=()=>{
+          const row=matches.find(candidate=>candidate[0]===configurations.value);
+          if(row)apply(row,true);
+        };
+        for(const key of [...ft.mpgFields,'grade'])input(key).addEventListener('input',()=>edited.add(key));
+        async function lookup(){
+          const parts=identityValues();
+          const signature=JSON.stringify(parts);
+          if(signature===lastIdentity)return;
+          lastIdentity=signature;
+          const request=++revision;
+          if(savedEpaId){
+            for(const key of ft.mpgFields)if(!edited.has(key))input(key).value='';
+          }
+          selected=null;
+          savedEpaId='';
+          wrapper.hidden=true;
+          if(parts.some(value=>!value)){
+            note.textContent='Enter year, make, model and body style to look up EPA MPG.';
+            return;
+          }
+          note.textContent='Looking up EPA MPG…';
+          try {
+            const catalog=await loadVehicleCatalog();
+            if(request!==revision||!container.contains(note))return;
+            matches=ft.vehicleMatches(catalog,...parts);
+            if(!matches.length){
+              note.textContent='No EPA match. Check the model name or enter MPG manually.';
+              return;
+            }
+            configurations.replaceChildren(new Option('Choose your engine, drive and transmission',''));
+            for (const row of matches){
+              configurations.add(new Option([row[7],row[1],row[2],row[3],row.slice(4,7).join('/')+' MPG'].filter(Boolean).join(' · '),row[0]));
+            }
+            wrapper.hidden=false;
+            if(matches.length===1){
+              configurations.value=matches[0][0];
+              apply(matches[0]);
+            } else note.textContent='Several EPA configurations match. Choose yours to fill in MPG.';
+          } catch {
+            if(request===revision)note.textContent='EPA lookup is unavailable in this browser. Enter MPG manually.';
+          }
+        }
+        for(const key of identity)input(key).addEventListener('change',lookup);
+      }});
+    }
+    function vehiclePanel(data) {
+      const panel=node('section','','guest-surface space-y-2');
+      panel.append(node('h2','Your vehicles','font-bold'),button('Add vehicle',()=>vehicleEditor()));
+      const vehicle=activeVehicle(data);
+      if(!vehicle){
+        panel.append(node('p','Add a vehicle and its tank capacity to estimate fill costs at saved stations.'));
+        return panel;
+      }
+      const label=node('label','Vehicle for fill estimates');
+      const select=node('select','',inputClass);
+      select.setAttribute('aria-label','Vehicle for fill estimates');
+      for (const row of data.vehicles)select.add(new Option(vehicleLabel(row)+' · '+row.style,row.id));
+      select.value=vehicle.id;
+      select.onchange=()=>fuelWrite({...data,activeVehicleId:select.value});
+      label.append(select);
+      const mpg=ft.mpgFields.map(key=>vehicle[key]===null?'—':vehicle[key]/1000);
+      panel.append(label,node('p',mpg.join(' / ')+' MPG (city / highway / combined) · '+vehicle.source+
+        ' · '+vehicle.capacity/1000+' gal tank · '+vehicle.grade),button('Edit vehicle',()=>vehicleEditor(vehicle)),
+        button('Delete vehicle',()=>{
+          if(!confirm('Delete this vehicle profile?'))return;
+          const vehicles=data.vehicles.filter(row=>row.id!==vehicle.id);
+          fuelWrite({...data,vehicles,activeVehicleId:vehicles[0]?.id??''});
+        }));
+      const source=node('a','EPA and U.S. Department of Energy fuel economy data','underline');
+      source.href='https://www.fueleconomy.gov/feg/download.shtml';
+      source.target='_blank';
+      source.rel='noopener noreferrer';
+      panel.append(source);
+      return panel;
+    }
+    function stationFillCosts(vehicle, report) {
+      const section=node('section','','space-y-2 border-t border-slate-300 dark:border-slate-500 pt-2');
+      section.append(node('h4','Estimated fill cost','font-bold'));
+      if(!report){
+        section.append(node('p','Add a price for the selected fuel grade and pricing category.'));
+        return section;
+      }
+      section.append(node('p',vehicleLabel(vehicle)+' · '+report.grade+' · '+report.category+
+        ' · '+priceText(report.price)+'/gal. Estimates start from an empty tank.'));
+      const grid=node('dl','','grid grid-cols-2 sm:grid-cols-4 gap-2');
+      const fractions=['¼ tank','½ tank','¾ tank','Full tank'];
+      for (const fill of ft.fillCosts(report.price,vehicle.capacity)) {
+        const entry=node('div','');
+        entry.append(node('dt',fractions[fill.quarters-1]),node('dd',dollars(fill.cents),'font-bold'),
+          node('dd',new Intl.NumberFormat(undefined,{maximumFractionDigits:4}).format(fill.gallons)+' gal'));
+        grid.append(entry);
+      }
+      section.append(grid);
+      return section;
+    }

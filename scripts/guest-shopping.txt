@@ -74,7 +74,7 @@
       if(backdropStart&&event.target===modal)closeEditor();
       backdropStart=false;
     });
-    function edit(title,defs,values,save,{protect=false}={}) {
+    function edit(title,defs,values,save,{protect=false,setup}={}) {
       modal.querySelector('h2').textContent=title;
       const form=modal.querySelector('form'), fields=modal.querySelector('[data-fields]'), error=modal.querySelector('[role=alert]');
       fields.replaceChildren();
@@ -98,6 +98,7 @@
         wrapper.append(control);
         fields.append(wrapper);
       }
+      setup?.(fields);
       const snapshot=()=>JSON.stringify([...new FormData(form)]);
       const initial=snapshot();
       closeEditor=()=>{
@@ -145,6 +146,7 @@
     /* shopping-planning */
     /* shopping-fuel */
     /* shopping-fuel-travel */
+    /* shopping-fuel-vehicles */
     const views={Products:products,'Shopping lists':lists,'Budgets & alternatives':budgets,'Fuel prices':fuel,'Fuel & Travel':fuelTravel};
     const draw=guestToolTabs({tabs,panel:body,views,button,clearStatus:status,hasRecords:()=>!!book});
     function enter() {
