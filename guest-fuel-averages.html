@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://www.oilpriceapi.com; style-src 'unsafe-inline'; connect-src https://www.oilpriceapi.com https://api.oilpriceapi.com; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>U.S. national fuel averages</title>
+  <style>
+    body { margin: 0; font: 15px system-ui, sans-serif; color: #c7d2fe; background: #111827; border-radius: 10px; padding: 10px; }
+    a { color: #c7d2fe; }
+    [data-oilpriceapi-credit] { display: inline-block; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div id="oilpriceapi-fuel-ticker" data-theme="dark" data-fuels="diesel,gasoline" data-layout="horizontal"></div>
+  <a href="https://www.oilpriceapi.com/from-widget?utm_source=widget&utm_medium=ticker" data-oilpriceapi-credit>Powered by OilPriceAPI</a>
+  <script src="https://www.oilpriceapi.com/widgets/ticker.js" async></script>
+</body>
+</html>

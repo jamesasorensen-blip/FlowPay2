@@ -1,0 +1,59 @@
+const guestFuelTravel = (() => {
+  const grades = ['Regular', 'Midgrade', 'Premium', 'Diesel', 'E85', 'E15', 'Ethanol-free'];
+  const categories = ['Unspecified', 'Cash', 'Credit', 'Membership'];
+  const empty = () => ({ stations: [], reports: [], purchases: [] });
+  const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const same = (a, b) => a.station === b.station && a.grade.toLowerCase() === b.grade.toLowerCase() && a.category === b.category;
+  const duplicateStation = (a, b) => a.id !== b.id && a.state === b.state &&
+    normalize(a.city) === normalize(b.city) && normalize(a.address) === normalize(b.address);
+  function decimal(value) {
+    if (!/^\d{1,4}(?:\.\d{1,3})?$/.test(String(value))) throw Error('Enter a positive number with up to three decimal places.');
+    const result = Math.round(Number(value) * 1000);
+    if (result <= 0) throw Error('Enter a number greater than zero.');
+    return result;
+  }
+  const cost = (price, gallons) => Math.round(price * gallons / 10000);
+  const ordered = rows => [...rows].sort((a,b) => Date.parse(b.time) - Date.parse(a.time));
+  function compare(data, current, purchaseOnly = false) {
+    const match = row => same(row,current) && row.id !== current.id && Date.parse(row.time) < Date.parse(current.time);
+    const purchase = ordered(data.purchases.filter(purchaseOnly ? match : row => same(row,current)))[0];
+    const previous = purchase ?? (purchaseOnly ? null : ordered(data.reports.filter(match))[0]);
+    if (!previous) return null;
+    const delta = current.price - previous.price;
+    return { previous, source: purchase ? 'Last purchase' : 'Previous report', delta, percent: delta / previous.price * 100 };
+  }
+  function freshness(time, now = Date.now()) {
+    const age = now - Date.parse(time);
+    return age < 86400000 ? 'Recently reported' : age <= 259200000 ? 'May be outdated' : 'Outdated';
+  }
+  function post(budget, purchase, station) {
+    const id = 'fuel-purchase:' + purchase.id;
+    if (budget.manualTransactions?.some(row => String(row.id) === id)) throw Error('This fuel purchase is already recorded in Transactions.');
+    const amount = cost(purchase.price, purchase.gallons);
+    const balance = Math.round(budget.balance * 100) - amount;
+    if (!amount || !Number.isSafeInteger(balance)) throw Error('This total cannot be recorded in Transactions.');
+    return {...budget, balance: balance / 100, manualTransactions: [...(budget.manualTransactions || []), {
+      id, name: 'Fuel at ' + station.name, date: purchase.date, amount: amount / 100,
+      type: 'expense', category: 'Fuel', affectsBalance: true, source: 'fuel-purchase'
+    }]};
+  }
+  function validate(value) {
+    const lists = ['stations','reports','purchases'];
+    if (!value || !lists.every(key => Array.isArray(value[key]))) return false;
+    const text = value => typeof value === 'string' && value.length <= 150;
+    const id = value => typeof value === 'string' && /^[a-z0-9-]{1,80}$/i.test(value);
+    if (!lists.every(key => value[key].every(row => row && id(row.id)) &&
+      new Set(value[key].map(row => row.id)).size === value[key].length)) return false;
+    const stations = new Set(value.stations.map(row => row.id));
+    const positive = n => Number.isInteger(n) && n > 0 && n <= 9999999;
+    const quote = row => stations.has(row.station) && text(row.grade) && !!row.grade &&
+      categories.includes(row.category) && positive(row.price) && typeof row.time === 'string' &&
+      Number.isFinite(Date.parse(row.time));
+    return value.stations.every(row => ['name','state','city','address','zip'].every(key => text(row[key])) &&
+      row.name && /^[A-Z]{2}$/.test(row.state) && row.city && row.address && /^(?:\d{5}(?:-\d{4})?)?$/.test(row.zip) &&
+      typeof row.favorite === 'boolean' && typeof row.archived === 'boolean') &&
+      value.reports.every(quote) && value.purchases.every(row => quote(row) && positive(row.gallons) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(row.date) && text(row.vehicle));
+  }
+  return { grades, categories, empty, same, duplicateStation, decimal, cost, ordered, compare, freshness, post, validate };
+})();

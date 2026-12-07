@@ -45,6 +45,7 @@
       raw=localStorage.getItem(key);
       book=JSON.parse(raw||'{"products":[],"quotes":[],"lists":[],"budgets":{},"fuel":[],"imports":[],"preference":"Affordable package"}');
       if(!['products','quotes','lists','fuel','imports'].every(k=>Array.isArray(book[k]))||!book.budgets)throw Error('Saved shopping data could not be read.');
+      if(book.fuelTravel!==undefined&&!guestFuelTravel.validate(book.fuelTravel))throw Error('Saved Fuel & Travel data could not be read.');
     }
     function write(next) {
       if(localStorage.getItem(key)!==raw)throw Error('Shopping records changed in another tab. Open this page again.');
@@ -64,8 +65,16 @@
     modal.setAttribute('aria-labelledby','shopping-editor-title');
     modal.innerHTML='<form class="space-y-3"><h2 id="shopping-editor-title" class="font-bold"></h2><div data-fields class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div><p role="alert" class="text-red-600"></p><button class="fp-ui-btn fp-primary">Save</button> <button type="button" class="fp-ui-btn" data-close>Cancel</button></form>';
     document.body.append(modal);
-    modal.querySelector('[data-close]').onclick=()=>modal.close();
-    function edit(title,defs,values,save) {
+    let closeEditor=()=>modal.close();
+    modal.querySelector('[data-close]').onclick=()=>closeEditor();
+    modal.addEventListener('cancel',event=>{event.preventDefault();closeEditor();});
+    let backdropStart=false;
+    modal.addEventListener('pointerdown',event=>{backdropStart=event.target===modal;});
+    modal.addEventListener('click',event=>{
+      if(backdropStart&&event.target===modal)closeEditor();
+      backdropStart=false;
+    });
+    function edit(title,defs,values,save,{protect=false}={}) {
       modal.querySelector('h2').textContent=title;
       const form=modal.querySelector('form'), fields=modal.querySelector('[data-fields]'), error=modal.querySelector('[role=alert]');
       fields.replaceChildren();
@@ -77,7 +86,9 @@
         if(select)for(const opt of config)control.add(Array.isArray(opt)?new Option(opt[1],opt[0]):new Option(opt,opt));
         else if(Array.isArray(config))[control.type,control.min,control.max,control.step]=config;
         else control.type=config||'text';
+        if(control.type==='number')control.inputMode='decimal';
         control.id='shopping-input-'+key;
+        if(select)control.setAttribute('aria-label',label);
         control.name=key;
         control.required=!!required;
         control.maxLength=config==='url'?2000:150;
@@ -87,6 +98,11 @@
         wrapper.append(control);
         fields.append(wrapper);
       }
+      const snapshot=()=>JSON.stringify([...new FormData(form)]);
+      const initial=snapshot();
+      closeEditor=()=>{
+        if(!protect||snapshot()===initial||confirm('Discard unsaved changes?'))modal.close();
+      };
       form.onsubmit=async event=>{
         event.preventDefault();
         const submit=form.querySelector('button');
@@ -128,7 +144,8 @@
     /* shopping-products */
     /* shopping-planning */
     /* shopping-fuel */
-    const views={Products:products,'Shopping lists':lists,'Budgets & alternatives':budgets,'Fuel prices':fuel};
+    /* shopping-fuel-travel */
+    const views={Products:products,'Shopping lists':lists,'Budgets & alternatives':budgets,'Fuel prices':fuel,'Fuel & Travel':fuelTravel};
     const draw=guestToolTabs({tabs,panel:body,views,button,clearStatus:status,hasRecords:()=>!!book});
     function enter() {
       status('');

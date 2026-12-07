@@ -119,6 +119,7 @@ const guestRecovery=(()=>{
         rows(value.snapshots,r=>marked(r)&&date(r.date)&&['assets','liabilities','net'].every(k=>numeric(r[k])),'net worth snapshot');
       }
       if(key==='smart-shopping-v1'){
+        if(value.fuelTravel!==undefined&&!guestFuelTravel.validate(value.fuelTravel))fail('Invalid Fuel & Travel records.');
         rows(value.products,r=>named(r)&&numeric(r.size)&&r.size>0&&typeof r.unit==='string','shopping product');
         rows(value.quotes,r=>marked(r)&&date(r.date)&&Number.isSafeInteger(r.price)&&typeof r.retailer==='string'&&
           typeof r.location==='string'&&numeric(r.size)&&r.size>0,'price observation');

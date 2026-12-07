@@ -27,6 +27,10 @@ const assetAliases = new Map([
   ['favicon.ico', 'icon-192.png']
 ]);
 app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+app.get('/guest-fuel-averages.html', (_req, res) => {
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  res.sendFile(path.join(__dirname, 'guest-fuel-averages.html'));
+});
 app.get('/:filename', (req, res, next) => {
   if (!publicAssets.has(req.params.filename)) return next();
   const filename = assetAliases.get(req.params.filename) || req.params.filename;
