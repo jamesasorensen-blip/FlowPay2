@@ -10,6 +10,7 @@ COPY scripts/guest-credit-debt.txt scripts/guest-debt-*.txt ./scripts/
 COPY scripts/guest-shopping.txt scripts/guest-shopping-*.txt ./scripts/
 COPY scripts/guest-fuel-travel*.txt ./scripts/
 COPY scripts/guest-commute*.txt ./scripts/
+COPY scripts/guest-payroll*.txt ./scripts/
 COPY scripts/guest-fuel-vehicles.txt scripts/guest-vehicle-catalog.json.gz ./scripts/
 COPY scripts/station-logos/*.svg ./scripts/station-logos/
 COPY scripts/guest-recovery-*.txt ./scripts/
