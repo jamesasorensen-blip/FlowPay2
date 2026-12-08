@@ -6,6 +6,8 @@ function replaceOnce(text, from, to) {
 }
 const recoverySource=readFileSync(new URL('./guest-recovery-core.txt',import.meta.url),'utf8');
 const fuelTravelModel=readFileSync(new URL('./guest-fuel-travel-model.txt',import.meta.url),'utf8');
+const commuteModel=readFileSync(new URL('./guest-commute-model.txt',import.meta.url),'utf8');
+const commuteUI=readFileSync(new URL('./guest-commute-ui.txt',import.meta.url),'utf8');
 const vehicleCatalog=readFileSync(new URL('./guest-vehicle-catalog.json.gz',import.meta.url)).toString('base64');
 const stationLogoDirectory=new URL('./station-logos/',import.meta.url);
 const stationLogos=Object.fromEntries(readdirSync(stationLogoDirectory).filter(name=>name.endsWith('.svg')).map(name=>[
@@ -47,6 +49,7 @@ html=replaceOnce(html,'<head>',`<head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com; img-src data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; manifest-src 'none'">
 <script>
 ${fuelTravelModel}
+${commuteModel}
 const guestStationLogos=${JSON.stringify(stationLogos)};
 const guestVehicleCatalogCompressed=${JSON.stringify(vehicleCatalog)};
 ${recoveryRuntime}
@@ -306,6 +309,8 @@ html=replaceOnce(html,'</body>',()=>'<script id="guest-purchase-planner-script">
 html=replaceOnce(html,'</body>',()=>'<script id="guest-returns-script">\n'+returnsRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-credit-debt-script">\n'+debtRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-smart-shopping-script">\n'+shoppingRuntime+'\n</script>\n</body>');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-commute-script">\n'+commuteUI+'\n</script>\n</body>');
+html=replaceOnce(html,"equation.append(document.createTextNode(') ='));",`if(safeParts.travelTotal)equation.append(document.createTextNode(' − '),term(safeParts.travelTotal,'Planned travel','inherit'));equation.append(document.createTextNode(') ='));`);
 for(const [oldValue,newValue] of [
   ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data,false,annotationsRaw)'],
   ['localStorage.setItem(key, data)','guestRecovery.write(localStorage,key,data,false,saved)'],

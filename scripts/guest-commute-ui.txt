@@ -1,0 +1,446 @@
+document.addEventListener('DOMContentLoaded',()=>{
+  const paycheckForm=document.getElementById('form-paycheck-calc');
+  if(!paycheckForm)return;
+  const model=guestCommute;
+  const fieldClass='block w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2';
+  const fields={}, detours=new Map();
+  let editing='', fuel={}, automaticPrice='', hadActual=false, initialInputs='';
+  const node=(tag,value='',classes='')=>{
+    const el=document.createElement(tag);
+    el.textContent=value;
+    el.className=classes;
+    return el;
+  };
+  const button=(label,action,primary=false)=>{
+    const el=node('button',label,'fp-ui-btn'+(primary?' fp-primary':''));
+    el.type='button';
+    el.addEventListener('click',action);
+    return el;
+  };
+  const panel=node('section','','guest-surface space-y-3');
+  const toggleLabel=node('label','Include Travel & Commuting Expenses','flex items-center gap-2 font-bold');
+  const toggle=node('input');
+  toggle.type='checkbox';
+  toggleLabel.prepend(toggle);
+  panel.append(toggleLabel);
+  paycheckForm.after(panel);
+  const editor=node('div','','space-y-3');
+  editor.hidden=true;
+  panel.append(editor);
+  const message=node('p','','font-semibold text-amber-800 dark:text-amber-300');
+  message.setAttribute('role','status');
+  function input(host,key,label,options={}){
+    const wrap=node('label',label,'block text-sm');
+    const control=node(options.choices?'select':'input','',fieldClass);
+    control.id='guest-commute-'+key;
+    wrap.htmlFor=control.id;
+    if(options.choices){
+      control.setAttribute('aria-label',label);
+      for(const option of options.choices){
+        const [value,text]=Array.isArray(option)?option:[option,option];
+        control.add(new Option(text,value));
+      }
+    }else{
+      control.type=options.type??'number';
+      if(control.type==='number'){
+        control.inputMode='decimal';
+        control.min=String(options.min??0);
+        control.step=String(options.step??'any');
+      }else control.maxLength=160;
+    }
+    if(options.value!==undefined)control.value=options.value;
+    fields[key]=control;
+    wrap.append(control);
+    host.append(wrap);
+    return wrap;
+  }
+  const grid=()=>node('div','','grid grid-cols-1 sm:grid-cols-2 gap-3');
+  const saved=grid();
+  input(saved,'saved','Saved travel plans',{choices:[['','New travel plan']]});
+  input(saved,'date','Forecast expense date and plan date',{type:'date'});
+  editor.append(saved);
+  const route=grid();
+  input(route,'direction','Travel type',{choices:[['round-trip','Round trip · separate miles'],['round-trip-total','Round trip · total miles'],['one-way','One way']]});
+  input(route,'trips','Trips in this paycheck period',{min:1,step:1,value:'1'});
+  const outbound=input(route,'outbound','Outbound driving miles');
+  const returnField=input(route,'returnMiles','Return driving miles');
+  const minutes=input(route,'minutes','Unpaid driving minutes per trip (optional)');
+  minutes.lastChild.setAttribute('aria-label','Unpaid driving minutes per trip (optional)');
+  input(route,'additional','Extra miles for the entire period (optional)');
+  editor.append(route);
+  const directions=node('details','','space-y-2');
+  directions.append(node('summary','Look up driving directions (optional)'));
+  const locations=grid();
+  input(locations,'origin','Starting place, address or ZIP',{type:'text'});
+  input(locations,'destination','Destination, city or ZIP',{type:'text'});
+  const routeLinks=node('div','','flex flex-wrap gap-3');
+  function routeLink(label,reverse){
+    const el=node('a',label,'underline font-semibold');
+    el.target='_blank';el.rel='noopener noreferrer';
+    el.onclick=event=>{
+      const a=fields.origin.value.trim(),b=fields.destination.value.trim();
+      if(!a||!b){event.preventDefault();message.textContent='Enter both locations to open directions.';return;}
+      el.href=model.directionsUrl(reverse?b:a,reverse?a:b);
+    };
+    el.href='https://www.google.com/maps/dir/';
+    routeLinks.append(el);
+    return el;
+  }
+  routeLink('Open outbound directions in Google Maps',false);
+  const returnLink=routeLink('Open return directions in Google Maps',true);
+  directions.append(locations,routeLinks,node('p','Only the locations you enter are sent when you open a directions link. Enter the driving miles and time shown by the map, or use your own mileage without sharing a location.'));
+  editor.append(directions);
+  const fuelFields=grid();
+  input(fuelFields,'vehicle','Saved vehicle',{choices:[['','Enter MPG manually']]});
+  input(fuelFields,'mpg','Vehicle MPG',{min:0.001});
+  input(fuelFields,'stationSearch','Search saved stations',{type:'search'});
+  input(fuelFields,'station','Gas station',{choices:[['','Enter a fuel price manually']]});
+  input(fuelFields,'grade','Fuel type and grade',{choices:guestFuelTravel.grades});
+  input(fuelFields,'category','Station pricing category',{choices:guestFuelTravel.categories});
+  input(fuelFields,'price','Fuel price per gallon ($)',{min:0.001});
+  const useQuote=button('Use latest saved price',()=>applyQuote());
+  const quoteNote=node('p','','space-y-1');
+  editor.append(fuelFields,useQuote,quoteNote);
+  const advanced=node('details','','space-y-2');
+  advanced.append(node('summary','Tolls, parking, other expenses and hourly earnings'));
+  const advancedGrid=grid();
+  const expenseLabels={tolls:'Tolls',parking:'Parking',other:'Other travel expenses'};
+  for(const [key,label] of Object.entries(expenseLabels)){
+    input(advancedGrid,key,label+' ($)',{value:'0'});
+    input(advancedGrid,key+'Basis',label+' entered as',{choices:[['period','Total for paycheck period'],['trip','Per trip']]});
+  }
+  const hourlyLabel=node('label','Show effective hourly earnings','flex items-center gap-2');
+  const hourly=node('input');hourly.type='checkbox';hourlyLabel.prepend(hourly);
+  input(advancedGrid,'hours','Working hours override (optional)');
+  advanced.append(hourlyLabel,advancedGrid);
+  editor.append(advanced);
+
+  const completed=node('details','','space-y-2');
+  completed.append(node('summary','Completed trip and actual expenses'));
+  const completedLabel=node('label','Mark trip as completed','flex items-center gap-2');
+  const actualToggle=node('input');actualToggle.type='checkbox';completedLabel.prepend(actualToggle);
+  const actualGrid=grid();
+  const actualLabels={distance:'Actual total driving miles',gallons:'Actual gallons consumed on the trip',
+    price:'Actual price per gallon ($)',tolls:'Actual total tolls ($)',parking:'Actual total parking ($)',
+    other:'Actual total other expenses ($)',minutes:'Actual total unpaid travel minutes'};
+  actualGrid.hidden=true;
+  for(const [key,label] of Object.entries(actualLabels))input(actualGrid,'actual-'+key,label,{min:key==='price'?0.001:0});
+  completed.append(completedLabel,node('p','Leave unknown actuals blank to keep their estimates. Enter fuel consumed during travel, even if you bought more fuel.'),actualGrid);
+  editor.append(completed);
+
+  const results=node('section','','space-y-2');
+  results.setAttribute('aria-label','Paycheck after travel breakdown');
+  const comparisons=node('details','','space-y-2');
+  comparisons.append(node('summary','Compare saved gas stations'));
+  const comparisonRows=node('div','','space-y-2');
+  comparisons.append(comparisonRows);
+  const projection=node('label','Include unpaid travel expenses in projections and Safe to Spend','flex items-start gap-2');
+  const project=node('input');project.type='checkbox';projection.prepend(project);
+  const matching=node('details','','space-y-2');
+  matching.append(node('summary','Expenses already recorded in Transactions'));
+  const matchingRows=node('div','','space-y-1');
+  matching.append(node('p','Link expenses already recorded for this travel plan. A linked fill-up offsets only the estimate for fuel consumed.'),matchingRows);
+  const actions=node('div','','flex flex-wrap gap-2');
+  actions.append(button('Save travel plan',save,true),button('Delete travel plan',remove));
+  editor.append(results,comparisons,projection,matching,actions,message);
+
+  const plans=()=>state.travelPlans??[];
+  const activePlan=()=>plans().find(plan=>plan.id===editing);
+  const snapshot=()=>JSON.stringify([
+    Object.entries(fields).filter(([key])=>key!=='saved'&&key!=='stationSearch').map(([,input])=>input.value),
+    project.checked,hourly.checked,actualToggle.checked,
+    [...matchingRows.querySelectorAll('input:checked')].map(el=>el.value),[...detours]
+  ]);
+  const read=(key,otherwise=0)=>fields[key].value.trim()===''?otherwise:Number(fields[key].value);
+  const string=key=>fields[key].value.trim();
+  function refreshFuel(){
+    try{
+      fuel=JSON.parse(localStorage.getItem('flowpay_guest_v2:smart-shopping-v1')||'{}').fuelTravel??{};
+      if(!guestFuelTravel.validate(fuel))fuel={};
+    }catch{fuel={};}
+    const previous=fields.vehicle.value;
+    fields.vehicle.replaceChildren(new Option('Enter MPG manually',''));
+    for(const vehicle of fuel.vehicles??[])fields.vehicle.add(new Option([vehicle.year,vehicle.make,vehicle.model].join(' '),vehicle.id));
+    fields.vehicle.value=previous;
+    const grade=fields.grade.value;
+    const grades=[...new Set([...guestFuelTravel.grades,...(fuel.reports??[]).map(row=>row.grade),grade].filter(Boolean))];
+    fields.grade.replaceChildren(...grades.map(value=>new Option(value,value)));
+    fields.grade.value=grade||'Regular';
+    stations();
+  }
+  function stations(){
+    const selected=fields.station.value;
+    const query=string('stationSearch').toLowerCase();
+    const rows=(fuel.stations??[]).filter(row=>row.id===selected||(!row.archived&&
+      [row.name,row.address,row.city,row.state,row.zip].join(' ').toLowerCase().includes(query)));
+    fields.station.replaceChildren(new Option('Enter a fuel price manually',''),...rows.map(row=>
+      new Option(row.name+' · '+row.address+', '+row.city+', '+row.state,row.id)));
+    if(rows.some(row=>row.id===selected))fields.station.value=selected;
+  }
+  const currentQuote=()=>model.quote(fuel,string('station'),string('grade'),string('category'));
+  function applyQuote(){
+    const row=currentQuote();
+    automaticPrice=row?(row.price/1000).toFixed(3):'';
+    fields.price.value=automaticPrice;
+    refresh();
+  }
+  function populateMatching(ids){
+    matchingRows.replaceChildren();
+    const owned=new Set(plans().filter(p=>p.id!==editing).flatMap(p=>p.linked));
+    const transactions=(state.manualTransactions??[]).filter(row=>row.type==='expense'&&!row.isTransfer&&!owned.has(String(row.id)));
+    const ordered=[...transactions].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+    for(const row of ordered){
+      const wrap=node('label',row.name+' · '+guestFormatDate(row.date)+' · '+money(row.amount),'flex items-center gap-2 break-words');
+      const box=node('input');
+      box.type='checkbox';box.value=String(row.id);box.checked=ids.includes(box.value);
+      wrap.prepend(box);matchingRows.append(wrap);
+    }
+    if(!transactions.length)matchingRows.append(node('p','No unlinked expense transactions.'));
+  }
+  function populate(savedPlan){
+    const plan=savedPlan??{};
+    editing=plan.id??'';
+    hadActual=!!plan.actual;
+    detours.clear();
+    for(const [id,miles] of Object.entries(plan.detours??{}))detours.set(id,String(miles));
+    fields.saved.replaceChildren(new Option('New travel plan',''),...plans().map(p=>
+      new Option(p.date+' · '+(p.destination||p.stationName||'Travel plan')+(p.actual?' · Completed':''),p.id)));
+    fields.saved.value=editing;
+    for(const key of ['origin','destination','outbound','returnMiles','additional','mpg','minutes','price','vehicle','stationSearch']){
+      fields[key].value=plan[key]??'';
+    }
+    fields.date.value=plan.date??day();
+    fields.direction.value=plan.direction??'round-trip';
+    fields.trips.value=plan.trips??1;
+    fields.grade.value=plan.grade??'Regular';
+    fields.category.value=plan.category??'Unspecified';
+    fields.station.value=plan.station??'';
+    fields.hours.value=plan.hoursOverride??'';
+    for(const key of Object.keys(expenseLabels)){
+      fields[key].value=plan[key]?.amount??0;
+      fields[key+'Basis'].value=plan[key]?.basis??'period';
+    }
+    project.checked=!!plan.project;
+    hourly.checked=!!plan.showHourly;
+    actualToggle.checked=!!plan.actual;
+    completed.open=!!plan.actual;
+    for(const key of Object.keys(actualLabels))fields['actual-'+key].value=plan.actual?.[key]??'';
+    automaticPrice=plan.priceSource==='Saved station report'?String(plan.price):'';
+    populateMatching(plan.linked??[]);
+    message.textContent='';
+    refresh();
+    initialInputs=snapshot();
+  }
+  function draft(){
+    const stored=activePlan();
+    const estimate=stored??calcPreview();
+    const isHourly=document.getElementById('calc-pay-mode').value==='hourly';
+    const workHours=stored?.hours??(isHourly?Number(document.getElementById('calc-standard-hours').value)+
+      Number(document.getElementById('calc-overtime-hours').value):0);
+    const station=(fuel.stations??[]).find(row=>row.id===string('station'));
+    const plan={
+      id:editing,date:string('date'),origin:string('origin'),destination:string('destination'),direction:string('direction'),
+      trips:read('trips',NaN),outbound:read('outbound',NaN),returnMiles:string('direction')==='round-trip'?read('returnMiles',NaN):0,
+      additional:read('additional'),mpg:read('mpg',NaN),grade:string('grade'),category:string('category'),
+      price:read('price',NaN),station:station?.id??'',stationName:station?.name??'',
+      priceSource:automaticPrice!==''&&Number(automaticPrice)===read('price',NaN)?'Saved station report':'Manual entry',
+      minutes:read('minutes'),hours:read('hours',workHours),hoursOverride:read('hours',null),showHourly:hourly.checked,
+      gross:estimate.gross,net:estimate.net,grossHourly:stored?.grossHourly??(isHourly?Number(document.getElementById('calc-hourly-rate').value):0),
+      project:project.checked,linked:[...matchingRows.querySelectorAll('input:checked')].map(el=>el.value),
+      detours:Object.fromEntries([...detours].map(([id,miles])=>[id,Number(miles)])),
+      actual:actualToggle.checked?Object.fromEntries(Object.keys(actualLabels).map(key=>[key,read('actual-'+key,null)])):null
+    };
+    for(const key of Object.keys(expenseLabels))plan[key]={amount:read(key),basis:string(key+'Basis')};
+    return plan;
+  }
+  const number=(value,digits=2)=>Number(value.toFixed(digits)).toLocaleString();
+  function showQuote(){
+    const current=currentQuote();
+    const station=(fuel.stations??[]).find(row=>row.id===string('station'));
+    quoteNote.replaceChildren();
+    useQuote.disabled=!current;
+    if(!station){quoteNote.append(node('p','Enter a price manually. The national price widget does not supply this calculator with price data.'));return;}
+    quoteNote.append(node('p',station.name+' · '+station.address+', '+station.city+', '+station.state));
+    if(!current){quoteNote.append(node('p','No saved price for this grade and category. Enter your price manually.'));return;}
+    const freshness=guestFuelTravel.freshness(current.time);
+    quoteNote.append(node('p','$'+(current.price/1000).toFixed(3)+'/gal · '+guestFormatTimestamp(current.time)+' · '+freshness,
+      freshness==='Recently reported'?'':'font-semibold text-amber-800 dark:text-amber-300'));
+    const prior=guestFuelTravel.compare({...guestFuelTravel.empty(),...fuel},current);
+    if(prior){
+      const arrow=prior.delta<0?'↓ Decreased':prior.delta>0?'↑ Increased':'— Unchanged';
+      quoteNote.append(node('p',arrow+' from '+prior.source.toLowerCase()+' at $'+(prior.previous.price/1000).toFixed(3)+'/gal · '+
+        guestFormatTimestamp(prior.previous.time),prior.delta<0?'text-emerald-700 dark:text-emerald-300':
+        prior.delta>0?'text-red-700 dark:text-red-300':'text-slate-600 dark:text-slate-300'));
+    }else quoteNote.append(node('p','No previous comparable price.'));
+    if(automaticPrice!==''&&Number(automaticPrice)!==read('price',NaN))quoteNote.append(node('p','Manual override applies to this plan only.'));
+  }
+  function showResults(plan){
+    results.replaceChildren();
+    let estimate, result;
+    try{estimate=model.calculate(plan);result=model.calculate(plan,plan.actual);}
+    catch(error){results.append(node('p',error.message));return null;}
+    const list=node('dl','','grid grid-cols-2 sm:grid-cols-3 gap-3');
+    const metric=(label,value,style)=>{
+      const row=node('div','');
+      row.append(node('dt',label,'text-sm'),node('dd',value,style??'font-semibold'));
+      list.append(row);
+    };
+    const expense='font-bold text-amber-800 dark:text-amber-300';
+    metric('Gross paycheck',money(plan.gross));
+    metric('Estimated taxes and deductions',money(Math.max(0,plan.gross-plan.net)));
+    metric('Estimated take-home paycheck',money(plan.net));
+    metric('Total driving distance',number(result.distance)+' mi');
+    metric('Fuel consumed',number(result.gallons,3)+' gal');
+    metric('Fuel price',(plan.stationName?plan.stationName+' · ':'')+'$'+result.price.toFixed(3)+'/gal');
+    metric('Fuel expense',money(result.fuel),expense);
+    metric('Total tolls',money(result.tolls),expense);
+    metric('Total parking',money(result.parking),expense);
+    metric('Other travel expenses',money(result.other),expense);
+    metric('Total travel expenses',money(result.total),expense);
+    metric('Share of take-home',result.share===null?'Unavailable for zero take-home':number(result.share,1)+'%');
+    metric(result.remaining<0?'Loss after travel':'Remaining paycheck after travel',money(result.remaining),
+      result.remaining<0?'font-bold text-red-700 dark:text-red-300':'font-bold text-emerald-700 dark:text-emerald-300');
+    if(result.travelMinutes>0)metric('Total unpaid travel time',number(result.travelMinutes/60)+' hr');
+    if(plan.showHourly){
+      const rate=n=>n===null?'Enter working hours':money(n)+'/hr';
+      metric('Original gross hourly wage',plan.grossHourly?rate(plan.grossHourly):'Hourly wage not entered');
+      metric('Take-home per working hour',rate(result.netHourly));
+      metric('Effective hourly after travel costs',rate(result.effective));
+      metric('Effective hourly with unpaid travel time',rate(result.withTime));
+    }
+    results.append(node('h3','Paycheck after travel','font-bold'),list,
+      node('p','The employer deposit and current balance stay unchanged.'));
+    if(plan.actual){
+      const missing=Object.keys(actualLabels).filter(key=>plan.actual[key]===null);
+      results.append(node('p','Estimated '+money(estimate.total)+' · Completed '+money(result.total)+
+        ' · Difference '+money(result.total-estimate.total)));
+      if(missing.length)results.append(node('p','Still estimated: '+missing.map(key=>actualLabels[key].replace(/^Actual /,'').toLowerCase()).join(', ')+'.'));
+    }
+    if(plan.project){
+      const candidate={...plan,id:plan.id||'new-travel-preview'};
+      const amount=model.outlays({...state,travelPlans:[...plans().filter(row=>row.id!==candidate.id),candidate]})
+        .findLast(row=>row.id===candidate.id)?.cents??0;
+      results.append(node('p','Unpaid amount reserved in projections when saved: '+money(amount/100)));
+    }
+    return estimate;
+  }
+  function showComparisons(plan,estimate, rebuild){
+    if(rebuild){
+      comparisonRows.replaceChildren();
+      for(const station of fuel.stations??[]){
+        if(station.archived)continue;
+        const row=model.quote(fuel,station.id,plan.grade,plan.category);
+        if(!row)continue;
+        const line=node('div','','grid grid-cols-1 sm:grid-cols-2 gap-2 border-b border-slate-300 dark:border-slate-600 py-2');
+        const detail=node('p','');
+        const label=node('label','Total detour miles for '+station.name);
+        const miles=node('input','',fieldClass);
+        miles.type='number';miles.min='0';miles.step='any';miles.inputMode='decimal';
+        miles.value=detours.get(station.id)??'0';
+        miles.addEventListener('input',()=>{detours.set(station.id,miles.value);refresh(false);});
+        label.append(miles);line.append(detail,label);
+        line.dataset.station=station.id;
+        comparisonRows.append(line);
+      }
+      if(!comparisonRows.children.length)comparisonRows.append(node('p','No saved station prices match the selected grade and pricing category.'));
+    }
+    const prices=[...comparisonRows.querySelectorAll('[data-station]')].map(line=>{
+      const station=fuel.stations.find(row=>row.id===line.dataset.station);
+      const quote=model.quote(fuel,station.id,plan.grade,plan.category);
+      let result=null;
+      try{if(estimate)result=model.comparison(plan,quote.price/1000,Number(detours.get(station.id)||0));}catch{}
+      return {line,station,quote,result};
+    });
+    const best=prices.reduce((min,row)=>row.result?Math.min(min,row.result.total):min,Infinity);
+    for(const {line,station,quote,result} of prices){
+      const detail=line.querySelector('p');
+      detail.className=result&&result.total===best?'font-semibold text-emerald-700 dark:text-emerald-300':'';
+      detail.textContent=station.name+' · '+quote.grade+' · $'+(quote.price/1000).toFixed(3)+'/gal · '+guestFuelTravel.freshness(quote.time)+
+        (result?' · Fuel '+money(result.fuel)+' · Remaining '+money(result.remaining)+' · Savings vs. current estimate '+money(result.savings)+
+          (result.total===best?' · Lowest estimated cost':''):' · Enter valid travel and detour values');
+    }
+  }
+  function refresh(rebuild=true){
+    if(!toggle.checked)return;
+    outbound.firstChild.nodeValue=fields.direction.value==='round-trip-total'?'Total miles per round trip':
+      fields.direction.value==='one-way'?'One-way driving miles':'Outbound driving miles';
+    returnField.hidden=fields.direction.value!=='round-trip';
+    returnField.classList.toggle('hidden',returnField.hidden);
+    returnLink.hidden=fields.direction.value==='one-way';
+    minutes.firstChild.nodeValue='Unpaid driving minutes per '+(fields.direction.value==='one-way'?'one-way trip':'round trip')+' (optional)';
+    actualGrid.hidden=!actualToggle.checked;
+    actualGrid.classList.toggle('hidden',actualGrid.hidden);
+    showQuote();
+    const plan=draft();
+    showComparisons(plan,showResults(plan),rebuild);
+  }
+  function save(){
+    message.textContent='';
+    const plan=draft();
+    plan.id=editing||crypto.randomUUID();
+    if(hadActual&&!plan.actual&&!confirm('Remove the saved actual expenses and return this trip to planned status?'))return;
+    const next=[...plans().filter(item=>item.id!==plan.id),plan];
+    if(!model.validate(next)){message.textContent='Check the travel fields, expense date and linked transactions before saving.';return;}
+    if(plan.project && !activePlan()?.project && !confirm('Add the unpaid travel cost to projections and Safe to Spend on the selected date?'))return;
+    const before=structuredClone(state);
+    state.travelPlans=next;
+    if(!guestPersistPayChange(before)){message.textContent='Travel plan could not be saved.';return;}
+    populate(plan);
+    render();
+    message.textContent='Travel plan saved. Your paycheck deposit and account balance were unchanged.';
+  }
+  function remove(){
+    if(!activePlan()||!confirm('Delete this saved travel plan?'))return;
+    const before=structuredClone(state);
+    state.travelPlans=plans().filter(plan=>plan.id!==editing);
+    if(!guestPersistPayChange(before))return;
+    populate(null);render();message.textContent='Travel plan deleted.';
+  }
+  fields.saved.onchange=()=>{
+    const next=plans().find(plan=>plan.id===fields.saved.value);
+    if(snapshot()!==initialInputs&&!confirm('Open this selection and discard unsaved changes?')){fields.saved.value=editing;return;}
+    detours.clear();populate(next);
+  };
+  fields.vehicle.onchange=()=>{
+    const vehicle=(fuel.vehicles??[]).find(row=>row.id===fields.vehicle.value);
+    if(!vehicle)return;
+    fields.mpg.value=vehicle.combinedMpg==null?'':vehicle.combinedMpg/1000;
+    fields.grade.value=vehicle.grade;applyQuote();
+  };
+  for(const key of ['station','grade','category'])fields[key].onchange=applyQuote;
+  fields.stationSearch.oninput=stations;
+  editor.addEventListener('input',event=>{
+    if(event.target.closest('[data-station]')||event.target===fields.stationSearch)return;
+    refresh();
+  });
+  editor.addEventListener('change',event=>{
+    if(event.target.closest('[data-station]')||event.target===fields.stationSearch)return;
+    refresh();
+  });
+  paycheckForm.addEventListener('input',()=>refresh());
+  toggle.onchange=()=>{
+    editor.hidden=!toggle.checked;
+    if(toggle.checked){refreshFuel();if(!fields.date.value)populate(null);else refresh();}
+  };
+  const drawer=document.getElementById('guest-calculator-drawer');
+  if(drawer){
+    const canClose=()=>!initialInputs||snapshot()===initialInputs||
+      confirm('Close the calculator? Your travel draft stays open in this page until you refresh.');
+    drawer.addEventListener('cancel',event=>{if(!canClose())event.preventDefault();});
+    drawer.querySelector('#guest-calculator-close')?.addEventListener('click',event=>{
+      if(!canClose()){event.preventDefault();event.stopImmediatePropagation();}
+    },true);
+    const outside=event=>{
+      const bounds=drawer.getBoundingClientRect();
+      return event.target===drawer&&(event.clientX<bounds.left||event.clientX>bounds.right||
+        event.clientY<bounds.top||event.clientY>bounds.bottom);
+    };
+    let backdrop=false;
+    drawer.addEventListener('pointerdown',event=>{backdrop=outside(event);});
+    drawer.addEventListener('pointercancel',()=>{backdrop=false;});
+    drawer.addEventListener('click',event=>{
+      if(backdrop&&outside(event)&&canClose())drawer.close();
+      backdrop=false;
+    });
+  }
+});

@@ -51,6 +51,11 @@ function projected(start,end,includePaycheck=guestIncomeProjection){
   const due=o.date<start?start:o.date;
   byDate.set(due,(byDate.get(due)||0)+guestBillRemaining(o,allocations));
  }
+ if(state.travelPlans?.length)for(const item of guestCommute.outlays(state)){
+  if(item.date>end)continue;
+  const due=item.date<start?start:item.date;
+  byDate.set(due,(byDate.get(due)||0)+item.cents);
+ }
  const income=new Map();
  for(const p of state.paychecks){
   if(p.taxOnly||!p.date||p.date<start||p.date>end||guestCents(p.amount)<=0||!includePaycheck(p))continue;
@@ -84,8 +89,10 @@ function safeBreakdown(today=day(),balance=effectiveBalance(),settled=false){
  const billTotal=before.reduce((n,o)=>n+guestBillRemaining(o,allocations),0);
  const nextTotal=next.reduce((n,o)=>n+guestBillRemaining(o,allocations),0);
  const pending=selectedBankBalance()===null?guestCents(state.pendingTransactions):0;
- const safe=guestCents(balance)-billTotal-nextTotal-pending-guestCents(state.essentialSpending)-guestCents(state.emergencyBuffer);
- return {billTotal:billTotal/100,nextTotal:nextTotal/100,safe:safe/100};
+ const travelTotal=state.travelPlans?.length?guestCommute.outlays(state)
+  .filter(item=>item.date<=pay&&(!settled||item.date>today)).reduce((sum,item)=>sum+item.cents,0):0;
+ const safe=guestCents(balance)-billTotal-nextTotal-travelTotal-pending-guestCents(state.essentialSpending)-guestCents(state.emergencyBuffer);
+ return {billTotal:billTotal/100,nextTotal:nextTotal/100,travelTotal:travelTotal/100,safe:safe/100};
 }
 function guestSameIncome(row,name,amount,date){
  const normalized=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
