@@ -1,0 +1,97 @@
+const guestCommute = (() => {
+  const valid = (n,min=0,max=1000000) => Number.isFinite(n) && n>=min && n<=max;
+  const cents = value => Math.round(value*100);
+  const date = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+  const charges = ['tolls','parking','other'];
+  const actualFields = ['distance','gallons','price','tolls','parking','other','minutes'];
+  function calculate(plan, actual = null) {
+    const {direction,trips,outbound,returnMiles,additional,mpg,price,minutes,net,gross,hours,grossHourly}=plan;
+    if(!['one-way','round-trip','round-trip-total'].includes(direction)||!Number.isInteger(trips)||!valid(trips,1,366)||
+       ![outbound,returnMiles,additional].every(n=>valid(n,0,100000))||!valid(mpg,0.001,1000)||
+       !valid(price,0.001,1000)||!valid(minutes,0,100000)||!valid(hours,0,100000)||
+       !valid(net)||!valid(gross)||!valid(grossHourly)||
+       !charges.every(key=>plan[key]&&valid(plan[key].amount)&&['trip','period'].includes(plan[key].basis)))
+      throw Error('Enter valid mileage, trip count, MPG, fuel price, and expense amounts.');
+    if(actual&&actualFields.some(key=>actual[key]!=null&&!valid(actual[key],key==='price'?0.001:0,key==='price'?1000:1000000)))
+      throw Error('Enter valid nonnegative actual values and a positive fuel price.');
+    const estimatedDistance=(outbound+(direction==='round-trip'?returnMiles:0))*trips+additional;
+    const distance=actual?.distance??estimatedDistance;
+    const gallons=actual?.gallons??distance/mpg;
+    const fuelPrice=actual?.price??price;
+    const fuel=gallons*fuelPrice;
+    const totals=Object.fromEntries(charges.map(key=>[key,actual?.[key]??plan[key].amount*(plan[key].basis==='trip'?trips:1)]));
+    const total=fuel+totals.tolls+totals.parking+totals.other;
+    const remaining=net-total;
+    const travelMinutes=actual?.minutes??minutes*trips;
+    return {distance,gallons,price:fuelPrice,fuel,...totals,total,remaining,travelMinutes,
+      share:net>0?total/net*100:null,
+      netHourly:hours>0?net/hours:null, effective:hours>0?remaining/hours:null,
+      withTime:hours>0?remaining/(hours+travelMinutes/60):null};
+  }
+  function quote(data, station, grade, category) {
+    const normalize = text => text.trim().toLowerCase();
+    return [...(data.reports??[])].filter(row=>row.station===station&&normalize(row.grade)===normalize(grade)&&
+      row.category===category&&Number.isFinite(Date.parse(row.time))&&valid(row.price,1,1000000))
+      .sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))[0]??null;
+  }
+  function comparison(plan, price, detour) {
+    if(!valid(detour,0,100000))throw Error('Enter valid total detour miles.');
+    const alternative=calculate({...plan,price,additional:plan.additional+detour});
+    return {...alternative,savings:calculate(plan).total-alternative.total};
+  }
+  function validate(plans) {
+    if(!Array.isArray(plans)||plans.length>200||new Set(plans.map(row=>row?.id)).size!==plans.length)return false;
+    const linked=new Set();
+    return plans.every(plan=>{
+      if(!plan||typeof plan.id!=='string'||!/^[a-z0-9-]{1,80}$/i.test(plan.id)||!date(plan.date)||
+        !['origin','destination','station','stationName','grade','category','priceSource'].every(key=>typeof plan[key]==='string'&&plan[key].length<=160)||
+        (plan.detours!==undefined&&(!plan.detours||typeof plan.detours!=='object'||Array.isArray(plan.detours)||
+          Object.entries(plan.detours).some(([id,value])=>!/^[a-z0-9-]{1,80}$/i.test(id)||!valid(value,0,100000))))||
+        typeof plan.project!=='boolean'||!Array.isArray(plan.linked)||plan.linked.some(id=>{
+          if(typeof id!=='string'||!id||id.length>120||linked.has(id))return true;
+          linked.add(id);return false;
+        })||!(plan.actual===null||(typeof plan.actual==='object'&&plan.actual&&!Array.isArray(plan.actual))))return false;
+      try{calculate(plan,plan.actual);return true;}catch{return false;}
+    });
+  }
+  function outlays(budget) {
+    const transactions=(budget.manualTransactions??[]).filter(row=>row.type==='expense'&&!row.isTransfer);
+    const byId=new Map(transactions.map(row=>[String(row.id),row]));
+    const matched=new Set();
+    const reserved=new Set((budget.travelPlans??[]).flatMap(plan=>plan.linked??[]));
+    return (budget.travelPlans??[]).filter(plan=>plan.project).flatMap(plan=>{
+      let result;
+      try{result=calculate(plan,plan.actual);}catch{return [];}
+      let fuelCredit=0, otherCredit=0;
+      const explicit=Array.isArray(plan.linked)?plan.linked:[];
+      for(const id of explicit){
+        const tx=byId.get(id);
+        if(!tx||matched.has(id))continue;
+        matched.add(id);
+        const amount=Math.max(0,cents(Number(tx.amount)||0));
+        if(tx.source==='fuel-purchase')fuelCredit+=amount;
+        else otherCredit+=amount;
+      }
+      // An exact same-day travel expense can also have been entered in Transactions directly.
+      const expected=[cents(result.total),cents(result.fuel)];
+      for(const tx of transactions){
+        if(tx.date!==plan.date||matched.has(String(tx.id))||reserved.has(String(tx.id)))continue;
+        const amount=cents(Number(tx.amount)||0);
+        const travel=/\b(?:commut\w*|travel|fuel|gasoline|parking|toll)\b/i.test([tx.name,tx.category].join(' '));
+        if(!travel||amount<=0||!expected.includes(amount))continue;
+        matched.add(String(tx.id));
+        if(tx.source==='fuel-purchase'||amount===expected[1])fuelCredit+=amount;
+        else otherCredit+=amount;
+      }
+      const remaining=Math.max(0,cents(result.total)-Math.min(cents(result.fuel),fuelCredit)-otherCredit);
+      return remaining ? [{id:plan.id,date:plan.date,cents:remaining}] : [];
+    });
+  }
+  function directionsUrl(origin,destination) {
+    const url=new URL('https://www.google.com/maps/dir/');
+    url.search=new URLSearchParams({api:'1',origin,destination,travelmode:'driving'}).toString();
+    return url.href;
+  }
+  return { calculate, quote, comparison, validate, outlays, directionsUrl };
+})();

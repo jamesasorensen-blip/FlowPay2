@@ -91,6 +91,7 @@ const guestRecovery=(()=>{
       const named=row=>marked(row)&&typeof row.name==='string'&&row.name.length>0;
       const planner=key==='purchase-planner-v1', credit=key==='credit-debt-v1';
       if(key==='budget'){
+        if(value.travelPlans!==undefined&&!guestCommute.validate(value.travelPlans))fail('Invalid travel plan records.');
         rows(value.bills||[],b=>named(b)&&numeric(b.amount)&&date(b.dueDate),'bill');
         rows(value.paychecks||[],p=>named(p)&&numeric(p.amount)&&date(p.date)&&['actual','potential','received'].includes(p.status),'paycheck');
         const paid=(value.paidOccurrences||[]).map(row=>typeof row==='string'?row:row?.key);
