@@ -235,7 +235,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     const stored=activePlan();
     const estimate=stored??calcPreview();
     const isHourly=document.getElementById('calc-pay-mode').value==='hourly';
-    const workHours=stored?.hours??(isHourly?Number(document.getElementById('calc-standard-hours').value)+
+    const workHours=stored?.hours??estimate.hours??(isHourly?Number(document.getElementById('calc-standard-hours').value)+
       Number(document.getElementById('calc-overtime-hours').value):0);
     const station=(fuel.stations??[]).find(row=>row.id===string('station'));
     const plan={
@@ -245,7 +245,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       price:read('price',NaN),station:station?.id??'',stationName:station?.name??'',
       priceSource:automaticPrice!==''&&Number(automaticPrice)===read('price',NaN)?'Saved station report':'Manual entry',
       minutes:read('minutes'),hours:read('hours',workHours),hoursOverride:read('hours',null),showHourly:hourly.checked,
-      gross:estimate.gross,net:estimate.net,grossHourly:stored?.grossHourly??(isHourly?Number(document.getElementById('calc-hourly-rate').value):0),
+      gross:estimate.gross,net:estimate.net,grossHourly:estimate.grossHourly??(isHourly?Number(document.getElementById('calc-hourly-rate').value):0),
       project:project.checked,linked:[...matchingRows.querySelectorAll('input:checked')].map(el=>el.value),
       detours:Object.fromEntries([...detours].map(([id,miles])=>[id,Number(miles)])),
       actual:actualToggle.checked?Object.fromEntries(Object.keys(actualLabels).map(key=>[key,read('actual-'+key,null)])):null

@@ -1,0 +1,170 @@
+const guestPayroll = (() => {
+  'use strict';
+  const periods = {weekly:52, biweekly:26, semimonthly:24, monthly:12};
+  const noWageTax = new Set(['AK','FL','NV','NH','SD','TN','TX','WA','WY']);
+  const jurisdictions = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
+  // IRS Publication 15-T (2026), Section 1. Each row is lower threshold, base tax, marginal rate.
+  const yearRules = {2026:{
+    offsets:{joint:12900, single:8600, head:8600},
+    standard:{
+      joint:[[0,0,0],[19300,0,.10],[44100,2480,.12],[120100,11600,.22],[230700,35932,.24],[422850,82048,.32],[531750,116896,.35],[788000,206583.50,.37]],
+      single:[[0,0,0],[7500,0,.10],[19900,1240,.12],[57900,5800,.22],[113200,17966,.24],[209275,41024,.32],[263725,58448,.35],[648100,192979.25,.37]],
+      head:[[0,0,0],[15550,0,.10],[33250,1770,.12],[83000,7740,.22],[121250,16155,.24],[217300,39207,.32],[271750,56631,.35],[656150,191171,.37]]
+    },
+    multiple:{
+      joint:[[0,0,0],[16100,0,.10],[28500,1240,.12],[66500,5800,.22],[121800,17966,.24],[217875,41024,.32],[272325,58448,.35],[400450,103291.75,.37]],
+      single:[[0,0,0],[8050,0,.10],[14250,620,.12],[33250,2900,.22],[60900,8983,.24],[108938,20512,.32],[136163,29224,.35],[328350,96489.63,.37]],
+      head:[[0,0,0],[12075,0,.10],[20925,885,.12],[45800,3870,.22],[64925,8077.50,.24],[112950,19603.50,.32],[140175,28315.50,.35],[332375,95585.50,.37]]
+    },
+    socialSecurityLimit:18450000, socialSecurityRate:.062, medicareRate:.0145,
+    additionalMedicareThreshold:20000000, additionalMedicareRate:.009,
+    supplementalThreshold:100000000, supplementalRate:.22, excessSupplementalRate:.37,
+    states:{NC:{rate:.0409,standard:1275000,head:1912500,allowance:250000}}
+  }};
+  const round = value => Math.round(value+Number.EPSILON*Math.max(1,Math.abs(value)));
+  const cents = dollars => round(dollars*100);
+  function bounded(value,label,max=1000000000) {
+    if(!Number.isFinite(value)||value<0||value>max)throw Error('Enter a valid '+label+'.');
+    return value;
+  }
+  function dollars(value,label) {
+    const n=bounded(value,label);
+    const asCents=cents(n);
+    if(Math.abs(n-asCents/100)>1e-8)throw Error(label+' supports two decimal places.');
+    return asCents;
+  }
+  function payByWeek(weeks,mode='contract',multiplier=1.5) {
+    if(!Array.isArray(weeks)||!weeks.length||weeks.length>6)throw Error('Add up to six workweeks.');
+    if(!['contract','statutory'].includes(mode)||bounded(multiplier,'overtime multiplier',5)<1)throw Error('Enter an overtime multiplier of at least 1.');
+    let regular=0,overtime=0,double=0,other=0,hours=0;
+    for(const week of weeks){
+      if(!Array.isArray(week.rows)||!week.rows.length||week.rows.length>20)throw Error('Add up to 20 rate rows per workweek.');
+      const bonus=dollars(week.bonus??0,'workweek bonus');
+      let straight=0,shift=0,weekHours=0;
+      for(const row of week.rows){
+        const standard=bounded(row.hours,'regular hours',168);
+        const ot=bounded(row.overtime??0,'overtime hours',168);
+        const dt=bounded(row.double??0,'double-time hours',168);
+        const rate=dollars(row.rate,'hourly rate');
+        const differential=dollars(row.shift??0,'shift differential');
+        if(mode==='statutory'&&(ot||dt))throw Error('Enter all hours as straight-time hours for weighted overtime.');
+        straight+=standard*rate;
+        if(mode==='contract'){
+          overtime+=ot*(rate+differential)*multiplier;
+          double+=dt*(rate+differential)*2;
+        }
+        shift+=standard*differential;
+        weekHours+=standard+ot+dt;
+      }
+      if(weekHours>168)throw Error('A single workweek cannot contain more than 168 hours.');
+      if(mode==='statutory'&&weekHours>40)overtime+=(straight+shift+bonus)/weekHours*(weekHours-40)*.5;
+      regular+=straight;
+      other+=shift+bonus;
+      hours+=weekHours;
+    }
+    const rounded={regular:round(regular),overtime:round(overtime),double:round(double),other:round(other)};
+    return {...rounded,hours,regularGross:Object.values(rounded).reduce((a,b)=>a+b,0)};
+  }
+  function federalTax(rules, taxWages, count, opt, applyExtra=true) {
+    if(opt.exempt || !taxWages)return 0;
+    const schedule=opt.multiple?'multiple':'standard';
+    if(!Object.hasOwn(rules[schedule],opt.filing))throw Error('Choose a federal filing status.');
+    const adjusted=Math.max(0,taxWages/100*count+(opt.income-opt.deductions)/100-
+      (opt.multiple?0:rules.offsets[opt.filing]));
+    const [lower,base,rate]=rules[schedule][opt.filing].findLast(([threshold])=>adjusted>=threshold);
+    const annual=base+(adjusted-lower)*rate;
+    return Math.max(0,annual*100/count-opt.credits/count)+(applyExtra?opt.extra:0);
+  }
+  function northCarolina(table, regular, supplemental, count, opt) {
+    const total=regular+supplemental;
+    if(opt.exempt||!total)return 0;
+    if(!['standard','head'].includes(opt.filing)||!Number.isInteger(opt.allowances))throw Error('Check the NC-4 filing status and allowance count.');
+    const deductible=(opt.filing==='head'?table.head:table.standard)+opt.allowances*table.allowance;
+    const taxableWages=opt.flatSupplemental?regular:total;
+    const regularTax=round(Math.max(0,taxableWages*count-deductible)*table.rate/count/100)*100;
+    const supplementalTax=opt.flatSupplemental?round(supplemental*table.rate):0;
+    return regularTax+supplementalTax+opt.extra;
+  }
+  const stateMethods={NC:northCarolina};
+  function stateTax(rules, regular, supplemental, count, opt) {
+    if(noWageTax.has(opt.code))return 0;
+    if(Object.hasOwn(stateMethods,opt.code)&&Object.hasOwn(rules.states,opt.code)){
+      return stateMethods[opt.code](rules.states[opt.code],regular,supplemental,count,opt);
+    }
+    if(!jurisdictions.includes(opt.code))throw Error('Choose a withholding state or D.C.');
+    if(!regular&&!supplemental)return 0;
+    if(opt.manual===null)throw Error('Enter the state withholding from your employer for this paycheck.');
+    return opt.manual;
+  }
+  function calculate(input) {
+    const rules=yearRules[input.year],count=periods[input.frequency];
+    if(!Object.hasOwn(yearRules,input.year))throw Error('Official withholding is available for 2026 pay dates only.');
+    if(!Object.hasOwn(periods,input.frequency))throw Error('Choose a pay frequency.');
+    const regular=dollars(input.regular,'regular wages'),supplemental=dollars(input.supplemental??0,'supplemental wages');
+    const gross=regular+supplemental;
+    const taxDeductions=input.preTax??[];
+    if(!Array.isArray(taxDeductions)||taxDeductions.length>20)throw Error('Check pre-tax deductions.');
+    const basis={federal:regular,state:regular,socialSecurity:gross,medicare:gross};
+    let preTax=0;
+    for(const entry of taxDeductions){
+      const amount=dollars(entry.amount,'pre-tax deduction');
+      preTax+=amount;
+      for(const tax of Object.keys(basis))if(entry[tax]===true)basis[tax]-=amount;
+    }
+    const postTax=dollars(input.otherDeductions??0,'other deductions');
+    if(preTax+postTax>gross||Object.values(basis).some(n=>n<0))throw Error('Deductions must fit the wages they apply to. Pre-tax deductions come from regular wages in this estimate.');
+    const federal=input.federal??{}, state=input.state??{}, ytd=input.ytd??{};
+    const fit={filing:federal.filing??'single',multiple:!!federal.multiple,exempt:!!federal.exempt,
+      income:dollars(federal.income??0,'W-4 Step 4(a) income'),deductions:dollars(federal.deductions??0,'W-4 Step 4(b) deductions'),
+      credits:dollars(federal.credits??0,'W-4 Step 3 credits'),extra:dollars(federal.extra??0,'W-4 Step 4(c) withholding')};
+    if(!Object.hasOwn(rules.standard,fit.filing))throw Error('Choose a federal filing status.');
+    const ytdSS=dollars(ytd.socialSecurity??0,'year-to-date Social Security wages');
+    const ytdMed=dollars(ytd.medicare??0,'year-to-date Medicare wages');
+    const ytdSupp=dollars(ytd.supplemental??0,'year-to-date supplemental wages');
+    if(!['aggregate','prior','flat'].includes(input.method??'aggregate'))throw Error('Choose a bonus withholding method.');
+    const prior=input.method==='prior'&&supplemental>0?input.prior??{}:null;
+    if(prior && regular)throw Error('Use current-pay aggregate for a check that includes regular wages.');
+    const priorFederal=prior?dollars(prior.federalWages,'previous federal taxable wages'):0;
+    const previousFedTax=prior?dollars(prior.federalWithheld,'previous federal withholding'):0;
+    if(prior && !priorFederal)throw Error('Enter previous taxable wages for the separate bonus.');
+    const mandatory=Math.max(0,supplemental-Math.max(0,rules.supplementalThreshold-ytdSupp));
+    const elective=supplemental-mandatory;
+    if(elective && !fit.exempt && input.method==='flat' && federal.flatEligible!==true)
+      throw Error('Confirm regular wage withholding for the federal 22% method, or use aggregate.');
+    const federalRegular=input.method==='flat'?federalTax(rules,basis.federal,count,fit)+
+      (fit.exempt?0:elective*rules.supplementalRate):
+      Math.max(0,federalTax(rules,basis.federal+elective+priorFederal,count,fit)-previousFedTax);
+    const federalWithholding=round(federalRegular+mandatory*rules.excessSupplementalRate);
+    const usePriorNC=prior&&(state.code??'NC')==='NC'&&!state.flatSupplemental&&!state.exempt;
+    const priorNC=usePriorNC?dollars(prior.stateWages,'previous NC taxable wages'):0;
+    const previousNCTax=usePriorNC?dollars(prior.stateWithheld,'previous NC withholding'):0;
+    if(usePriorNC&&!priorNC)throw Error('Enter previous NC taxable wages for the separate bonus.');
+    const stateWithholding=Math.max(0,stateTax(rules,basis.state+priorNC,supplemental,count,{
+      code:state.code??'NC',filing:state.filing??'standard',exempt:!!state.exempt,flatSupplemental:!!state.flatSupplemental,
+      allowances:bounded(state.allowances??0,'NC-4 allowances',999),extra:dollars(state.extra??0,'state additional withholding'),
+      manual:state.manual==null?null:dollars(state.manual,'manual state withholding')
+    })-previousNCTax);
+    const socialSecurity=round(Math.min(basis.socialSecurity,Math.max(0,rules.socialSecurityLimit-ytdSS))*rules.socialSecurityRate);
+    const medicare=round(basis.medicare*rules.medicareRate);
+    const additionalMedicare=round(Math.max(0,basis.medicare-Math.max(0,rules.additionalMedicareThreshold-ytdMed))*rules.additionalMedicareRate);
+    const withholding=federalWithholding+stateWithholding+socialSecurity+medicare+additionalMedicare;
+    const net=gross-preTax-postTax-withholding;
+    return {gross,net,preTax,postTax,withholding, federal:federalWithholding,state:stateWithholding,socialSecurity,medicare,
+      additionalMedicare,basis,frequency:input.frequency,year:input.year,rate:gross?withholding/gross*100:null};
+  }
+  function compare(week1,week2,input) {
+    const firstGross=dollars(week1,'first-week wages'),secondGross=dollars(week2,'second-week wages');
+    const first=value=>Math.floor(dollars(value??0,'split deduction')/2)/100;
+    const second=value=>dollars(value??0,'split deduction')/100-first(value);
+    const normal={...input,supplemental:0,method:'aggregate'};
+    const weekly=(gross,split,ytd)=>calculate({...normal,frequency:'weekly',regular:gross,ytd,
+      preTax:(input.preTax??[]).map(row=>({...row,amount:split(row.amount)})),otherDeductions:split(input.otherDeductions)});
+    const firstCheck=weekly(firstGross/100,first,input.ytd);
+    const secondCheck=weekly(secondGross/100,second,{...input.ytd,
+      socialSecurity:(input.ytd?.socialSecurity??0)+firstCheck.basis.socialSecurity/100,
+      medicare:(input.ytd?.medicare??0)+firstCheck.basis.medicare/100});
+    const biweekly=calculate({...normal,frequency:'biweekly',regular:(firstGross+secondGross)/100});
+    return {firstCheck,secondCheck,biweekly, difference:firstCheck.withholding+secondCheck.withholding-biweekly.withholding};
+  }
+  return {periods,noWageTax,jurisdictions,payByWeek,calculate,compare};
+})();
