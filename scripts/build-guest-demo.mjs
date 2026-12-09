@@ -147,6 +147,7 @@ const banner=`<a id="guest-skip-link" href="#guest-main-content">Skip to main co
 html=html.replace(/(<body[^>]*>)/,'$1'+banner);
 html=replaceOnce(html,'<main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">',
   '<main id="guest-main-content" tabindex="-1" class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">');
+html=replaceOnce(html,'<header class="sticky top-0 z-30 glass','<header class="relative z-30 glass');
 html=html.replace('</head>',`<style>
 header:has(#header-page-title){display:grid!important;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
 header:has(#header-page-title)>div:first-child{min-width:0}
@@ -161,10 +162,10 @@ body{padding-bottom:80px}
 #app-sidebar{overflow-y:auto;overscroll-behavior:contain}
 #guest-skip-link{position:fixed;top:12px;inset-inline-start:12px;z-index:150;padding:10px 14px;border-radius:8px;background:#fff;color:#172554;font-weight:700;transform:translateY(calc(-100% - 16px))}
 #guest-skip-link:focus{transform:none;outline:3px solid #4f46e5;outline-offset:2px}
-#guest-main-content{scroll-margin-top:8rem}
+#guest-main-content{scroll-margin-top:1rem}
 #guest-nav-transactions[aria-current=page]{background:#4338ca;color:white}
 #guest-nav-transactions[aria-current=page] i{color:inherit}
-:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading,#guest-savings-goal-heading){scroll-margin-top:8rem}
+:is(#guest-bill-schedule-heading,#guest-pay-schedule-heading,#guest-savings-goal-heading){scroll-margin-top:1rem}
 :is(#guest-bill-schedule-heading,#guest-pay-schedule-heading,#guest-savings-goal-heading):focus-visible{outline:2px solid #6366f1;outline-offset:4px}
 #widget-safespend{background:#192752}
 #safe-to-spend-amount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
