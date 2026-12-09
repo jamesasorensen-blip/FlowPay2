@@ -183,10 +183,11 @@
     dialog.className = 'rounded-2xl p-4 bg-white dark:bg-slate-800 text-slate-900 dark:text-white';
     dialog.style.cssText = 'width:min(680px,calc(100% - 24px));max-height:85vh;overflow:auto';
     dialog.setAttribute('aria-labelledby','return-editor-heading');
-    dialog.innerHTML = '<form class="space-y-3"><h2 id="return-editor-heading" class="font-bold text-lg"></h2>' +
+    dialog.innerHTML = '<h2 id="return-editor-heading" class="font-bold text-lg"></h2><form class="space-y-3">' +
       '<div data-fields class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div><p data-preview aria-live="polite"></p>' +
       '<p role="alert" class="text-red-600 dark:text-red-400"></p><div class="flex gap-2">' +
       '<button class="fp-ui-btn fp-primary" type="submit">Save</button><button class="fp-ui-btn" type="button" data-close>Cancel</button></div></form>';
+    guestEnableDialogDismiss(dialog);
     document.body.append(dialog);
     const form = dialog.querySelector('form');
     const fields = dialog.querySelector('[data-fields]');
