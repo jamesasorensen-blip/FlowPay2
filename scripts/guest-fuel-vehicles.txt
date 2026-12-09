@@ -118,6 +118,7 @@
         panel.append(node('p','Add a vehicle and its tank capacity to estimate fill costs at saved stations.'));
         return panel;
       }
+      panel.setAttribute('data-guest-action-card','');
       const label=node('label','Vehicle for fill estimates');
       const select=node('select','',inputClass);
       select.setAttribute('aria-label','Vehicle for fill estimates');
