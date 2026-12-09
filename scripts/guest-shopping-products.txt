@@ -134,6 +134,7 @@
             const a=node('a','Open retailer product','underline');
             a.href=safeURL(product.url);a.rel='noopener noreferrer';a.target='_blank';panel.append(a);
           }
+          panel.setAttribute('data-guest-action-card','');
           panel.append(button('Edit product',()=>productEditor(product)),button('Record price',()=>priceEditor(product)),button('Delete product',()=>remove('products',product)));
           showObservations(panel,product,observe(product.id));
           rows.append(panel);

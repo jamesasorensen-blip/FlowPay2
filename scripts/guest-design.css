@@ -148,3 +148,23 @@
     }
   }
 }
+
+[data-guest-action-card] {
+  --guest-action-outline: #6366f1;
+}
+
+.dark [data-guest-action-card] {
+  --guest-action-outline: #a5b4fc;
+}
+
+@media (hover: hover) {
+  [data-guest-action-card]:hover:not(:has([data-guest-action-card]:hover)) {
+    outline: 2px solid var(--guest-action-outline);
+    outline-offset: 1px;
+  }
+}
+
+[data-guest-action-card]:has(:focus-visible):not(:has([data-guest-action-card] :focus-visible)) {
+  outline: 2px solid var(--guest-action-outline);
+  outline-offset: 1px;
+}

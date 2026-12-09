@@ -353,6 +353,10 @@ html=replaceOnce(html,"$('next-bill-amount').textContent=money(upcoming?.bill.am
 html=replaceOnce(html,
   '<span class="text-xs text-indigo-500 font-semibold">View <i class="fa-solid fa-chevron-right text-[10px]" aria-hidden="true"></i></span>',
   '<button type="button" class="text-xs text-indigo-700 dark:text-indigo-300 font-semibold underline underline-offset-2" aria-label="View bills for this month">View bills</button>');
+for (const id of ['widget-safespend','metric-card-balance','metric-card-activebills','metric-card-savings']) {
+  html=replaceOnce(html,'id="'+id+'"','id="'+id+'" data-guest-action-card');
+}
+html=replaceOnce(html,'cursor-pointer hover:ring-2 hover:ring-indigo-500/50 transition relative','cursor-pointer transition relative');
 html=replaceOnce(html,'Available to Spend Safely','Safe to Spend');
 html=replaceOnce(html,
   'Calculated from available balance minus upcoming bills, essentials, and buffer.',
