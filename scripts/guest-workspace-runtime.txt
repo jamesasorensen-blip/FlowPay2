@@ -258,6 +258,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  guestRecovery.locked(()=>{
    guestRecovery.recover(localStorage);
    loadGuestBudget();
+   document.dispatchEvent(new Event('guest-budget-loaded'));
  }).catch(()=>{
    guestBudgetBlocked=true;
    state=guestEmpty();

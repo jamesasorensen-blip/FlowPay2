@@ -15,7 +15,7 @@ test('manual dates insert separators and retain the logical caret across edits',
  assert.deepEqual({...c.guestDateEdit('12',2,true)},{text:'12',caret:2});
 });
 test('the same calculator date control has a modal picker and manual entry',()=>{
- assert.match(source,/initGuestCalendar\('calc-pay-date','Pay Date \/ Horizon'\)/);
+ assert.match(source,/initGuestCalendar\('calc-pay-date','Payday'\)/);
  assert.match(source,/Open pay date calendar/);
  assert.match(source,/beforeinput/);
  assert.match(source,/addEventListener\('paste'/);

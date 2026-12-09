@@ -38,8 +38,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   function add(host,key,label,options){return fields[key]=field(host,label,options);}
   function section(label){
     const element=node('details','','space-y-3 border-t border-slate-300 dark:border-slate-600 pt-3');
-    element.append(node('summary',label,'cursor-pointer font-semibold text-sm'));
-    preview.before(element);
+    element.append(node('summary',label,'cursor-pointer font-semibold text-sm py-2'));
+    form.append(element);
     return element;
   }
   function button(label,callback){
@@ -48,29 +48,75 @@ document.addEventListener('DOMContentLoaded',()=>{
     return el;
   }
   const states=$('calc-state-select'), exemption=$('calc-tax-mode');
-  states.setAttribute('aria-label','State withholding jurisdiction');
-  states.parentElement.querySelector('label').textContent='State withholding jurisdiction';
-  states.replaceChildren(...model.jurisdictions.map(code=>new Option(
-    code==='NC'?'North Carolina (NC-4)':code+(model.noWageTax.has(code)?' · no wage income tax':' · enter withholding'),code)));
-  states.value='NC';
-  exemption.setAttribute('aria-label','Federal withholding status');
-  exemption.parentElement.querySelector('label').textContent='Federal withholding status';
+  const name=$('calc-source-name'), date=$('calc-pay-date'), mode=$('calc-pay-mode');
+  const rate=$('calc-hourly-rate'), hours=$('calc-standard-hours'), overtime=$('calc-overtime-hours');
+  const flat=$('calc-flat-amount'), submit=$('btn-submit-paycheck');
+  const employerList=node('datalist');
+  employerList.id='guest-employer-profiles';
+  name.setAttribute('list',employerList.id);
+  name.maxLength=120;
+  name.placeholder='Employer or paycheck name';
+  name.after(employerList);
+  const stateNames=('Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|District of Columbia|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming').split('|');
+  states.replaceChildren(new Option('Choose a state or D.C.',''),...model.jurisdictions.map((code,index)=>new Option(stateNames[index],code)));
   exemption.replaceChildren(new Option('Standard federal withholding','standard'),new Option('Exempt on federal Form W-4','exempt'));
+
+  function labelControl(input,label) {
+    const wrapper=input.closest('.guest-due-controls')?.parentElement??input.parentElement;
+    const text=wrapper.querySelector('label');
+    text.htmlFor=input.id;
+    text.textContent=label;
+    text.className='block text-sm mb-1';
+    input.className=fieldClass;
+    input.removeAttribute('aria-label');
+    return wrapper;
+  }
+  const oldBasics=name.parentElement.parentElement;
+  const essential=grid();
+  add(essential,'frequency','How often are you paid?',{choices:[['weekly','Weekly'],['biweekly','Every two weeks'],
+    ['semimonthly','Twice a month'],['monthly','Monthly']],value:'weekly'});
+  mode.options[0].text='Hourly pay';
+  mode.options[1].text='Gross amount per paycheck';
+  labelControl(rate,'Hourly rate ($)');
+  labelControl(hours,'Regular hours this pay period');
+  labelControl(overtime,'Overtime hours this pay period');
+  labelControl(flat,'Gross pay this period ($)');
+  const stateField=labelControl(states,'Employment state');
+  const withholdingField=labelControl(exemption,'Federal withholding status');
+  essential.prepend(labelControl(name,'Employer'),labelControl(date,'Payday'),labelControl(mode,'How are you paid?'),stateField);
+  const hourlyInputs=$('mode-hourly-inputs'), flatInputs=$('mode-flat-inputs');
+  hourlyInputs.className='grid gap-3 grid-cols-1 sm:grid-cols-3';
+  flatInputs.className='hidden';
+  hours.step=overtime.step='any';
+  // A new estimate starts from the user's inputs, not the legacy sample wage.
+  rate.value=hours.value='';
+  form.className='space-y-5 text-sm';
+  const statusButtons=$('calc-type-potential-btn').parentElement;
+  const oldModes=$('calc-mode-section');
+  const actions=submit.parentElement;
+  form.prepend(preview,essential,hourlyInputs,flatInputs);
+  oldBasics.remove();
+  oldModes.remove();
+  const saveMode=section('How this paycheck appears in your budget');
+  saveMode.append(node('p','A potential paycheck is shown separately. A confirmed expected paycheck is included in projections.'),statusButtons);
   $('calc-type-actual-btn').textContent='Confirmed expected paycheck';
   $('calc-type-potential-btn').textContent='Potential paycheck';
-  $('calc-source-name').maxLength=120;
-  for(const [id,label] of [['calc-source-name','Paycheck source or name'],['calc-pay-date','Pay date'],['calc-pay-mode','Calculation type'],
-    ['calc-hourly-rate','Week 1 hourly rate'],['calc-standard-hours','Week 1 regular or straight-time hours'],
-    ['calc-overtime-hours','Week 1 overtime hours'],['calc-flat-amount','Flat gross pay amount']]){
-    $(id).setAttribute('aria-label',label);
+  for(const control of statusButtons.querySelectorAll('button')){
+    control.classList.add('min-h-11');
+    const update=()=>{for(const item of statusButtons.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item.classList.contains('bg-indigo-600')));};
+    control.addEventListener('click',update);
+    update();
   }
-  const basics=grid();
-  add(basics,'frequency','Pay frequency',{choices:[['weekly','Weekly · 52'],['biweekly','Biweekly · 26'],
-    ['semimonthly','Semimonthly · 24'],['monthly','Monthly · 12']],value:'weekly'});
-  add(basics,'filing','Federal Form W-4 filing status',{choices:[['single','Single or married filing separately'],
-    ['joint','Married filing jointly'],['head','Head of household']],value:'single'});
-  $('calc-mode-section').before(basics);
-  const work=section('Variable workweeks, rates and overtime');
+  actions.className='flex flex-wrap gap-2';
+  submit.className='fp-ui-btn fp-primary min-h-11';
+  submit.textContent='Save paycheck';
+  const profileNotice=node('p','','text-sm');
+  profileNotice.setAttribute('role','status');
+  const reuse=section('Employer profiles and saved tax settings');
+  reuse.append(node('p','To reuse an employer profile, choose a saved name in the Employer field. Save updated settings here when you want to use them again.'));
+  const employerOptions=field(reuse,'Saved employer',{choices:[['','New employer']]});
+  reuse.append(node('p','Saved settings stay in this browser and are included in a workspace backup.'),profileNotice);
+  const work=section('Additional workweeks, rates and overtime settings');
   const workSettings=grid();
   add(workSettings,'otMode','Overtime calculation',{choices:[['contract','Enter employer-paid overtime hours'],
     ['statutory','Federal weighted overtime by workweek']],value:'contract'});
@@ -117,6 +163,9 @@ document.addEventListener('DOMContentLoaded',()=>{
 
   const advanced=section('Advanced withholding, deductions and supplemental pay');
   const w4=grid(), nc=grid(), deductions=grid(), supp=grid();
+  w4.append(withholdingField);
+  add(w4,'filing','Federal Form W-4 filing status',{choices:[['single','Single or married filing separately'],
+    ['joint','Married filing jointly'],['head','Head of household']],value:'single'});
   add(w4,'multiple','W-4 Step 2(c) box checked for multiple jobs or working spouse',{type:'checkbox'});
   add(w4,'credits','W-4 Step 3 annual dependent and other credits ($)',{value:'0'});
   add(w4,'otherIncome','W-4 Step 4(a) annual other income ($)',{value:'0'});
@@ -147,7 +196,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const stateManual=grid();
   const manualLabel='State withholding from employer for this check ($)';
   add(stateManual,'manualState',manualLabel);
-  const stateNote=node('p','','text-sm font-medium');
+  const stateNote=node('p','Enter state withholding if you know it. Leaving it blank estimates take-home pay before state tax.','text-sm');
   const manualStatePanel=node('div','','space-y-2');
   manualStatePanel.append(stateNote,stateManual);
   advanced.append(node('h3','Federal Form W-4 and taxable wages','font-bold text-sm'),
@@ -156,11 +205,24 @@ document.addEventListener('DOMContentLoaded',()=>{
     node('h3','Payroll deductions','font-bold text-sm'),deductions,
     node('h3','Other taxable earnings and bonus withholding','font-bold text-sm'),
     node('p','Allocate bonuses included in the overtime regular rate to their workweeks. For a separate bonus under the aggregate method, enter prior taxable wages and withholding, including earlier supplemental payments for the same reference period.'),supp,prior);
-  preview.before(manualStatePanel);
-  const itemized=node('dl','','grid gap-2 grid-cols-1 sm:grid-cols-2 border-t border-slate-300 dark:border-slate-600 pt-3');
-  const status=node('p','','text-sm font-semibold text-amber-800 dark:text-amber-300');
-  status.setAttribute('role','status');
-  preview.after(status,itemized);
+  essential.after(manualStatePanel);
+  preview.className='rounded-xl bg-indigo-50 dark:bg-indigo-950 p-4 sm:p-5 border border-indigo-200 dark:border-indigo-800';
+  preview.innerHTML='<p class="font-semibold">Estimated take-home pay</p>'+
+    '<p id="preview-net" class="text-3xl sm:text-4xl font-extrabold tabular-nums mt-1">?</p>'+
+    '<dl class="grid grid-cols-2 gap-3 mt-4 border-t border-indigo-200 dark:border-indigo-800 pt-3">'+
+    '<div><dt>Gross income</dt><dd id="preview-gross" class="font-semibold">?</dd></div>'+
+    '<div><dt>Total deductions</dt><dd id="preview-deductions" class="font-semibold">?</dd></div></dl>';
+  const itemized=node('dl','','grid gap-2 grid-cols-1 sm:grid-cols-2');
+  const status=node('p','','text-sm mt-3');
+  status.id='guest-payroll-assumptions';
+  const live=node('p','','sr-only');
+  live.setAttribute('role','status');
+  preview.append(status,live);
+  const breakdown=section('Withholding and deduction breakdown');
+  breakdown.append(itemized);
+  const glossary=section('Paycheck terms');
+  for(const term of Object.keys(guestFinancialDefinitions))glossary.append(guestFinancialDefinition(term));
+  actions.before(breakdown);
   const compareBox=section('Compare two weekly checks with one biweekly check');
   const compareFields=grid();
   add(compareFields,'week1','Week 1 gross taxable earnings ($)',{value:'400'});
@@ -200,24 +262,31 @@ document.addEventListener('DOMContentLoaded',()=>{
   guestPayrollPreview=()=>{
     const hourly=$('calc-pay-mode').value==='hourly';
     const statutory=fields.otMode.value==='statutory';
-    const year=Number(($('calc-pay-date').value||day()).slice(0,4));
+    const year=Number(date.value.slice(0,4));
     const code=states.value;
     hidden($('mode-hourly-inputs'),!hourly);hidden($('mode-flat-inputs'),hourly);hidden(work,!hourly);
     hidden(nc,code!=='NC');
     hidden(prior,fields.bonusMethod.value!=='prior');
     for(const el of nc.querySelectorAll('input,select'))el.disabled=code!=='NC';
     for(const el of prior.querySelectorAll('input'))el.disabled=fields.bonusMethod.value!=='prior';
-    const manual=code!=='NC'&&!model.noWageTax.has(code);
+    const manual=code!==''&&code!=='NC'&&!model.noWageTax.has(code);
+    const stateOmitted=manual&&fields.manualState.value==='';
     hidden(manualStatePanel,!manual);
     fields.manualState.disabled=!manual;
-    stateNote.textContent='This state uses a manual amount. Enter your employer’s estimate for the full check, including zero if applicable.';
+    rate.disabled=hours.disabled=!hourly;
+    flat.disabled=hourly;
+    for(const control of work.querySelectorAll('input,select'))control.disabled=!hourly;
     for(const week of weeks)for(const row of week.rows){
-      row.overtime.disabled=statutory;
-      row.double.disabled=statutory;
+      row.overtime.disabled=statutory||!hourly;
+      row.double.disabled=statutory||!hourly;
     }
-    fields.multiplier.disabled=statutory;
+    fields.multiplier.disabled=statutory||!hourly;
     const take=key=>amount(key);
     try{
+      if(!date.value)throw Error('Choose a payday to estimate your take-home pay.');
+      if(!code)throw Error('Choose your employment state to estimate take-home pay.');
+      if(hourly&&(rate.value===''||hours.value===''))throw Error('Enter your hourly rate and regular hours for this pay period.');
+      if(!hourly&&flat.value==='')throw Error('Enter your gross pay for this pay period.');
       const earnings=hourly?model.payByWeek(weeks.map(week=>({bonus:read(week.bonus),
         rows:week.rows.map(row=>({rate:read(row.rate),hours:read(row.hours),overtime:statutory?0:read(row.overtime),
           double:statutory?0:read(row.double),shift:read(row.shift)}))})),fields.otMode.value,statutory?1.5:take('multiplier')):
@@ -230,7 +299,7 @@ document.addEventListener('DOMContentLoaded',()=>{
           credits:take('credits'),income:take('otherIncome'),deductions:take('otherDeduct'),extra:take('extra'),flatEligible:fields.flatEligible.checked},
         state:{code,filing:fields.ncFiling.value,exempt:fields.ncExempt.checked,allowances:code==='NC'?take('ncAllowances'):0,
           extra:code==='NC'?take('ncExtra'):0,
-          flatSupplemental:fields.ncFlat.checked,manual:!manual||fields.manualState.value===''?null:take('manualState')},
+          flatSupplemental:fields.ncFlat.checked,manual:manual?take('manualState'):null},
         preTax:[{amount:take('retirement'),federal:true,state:true},
           {amount:take('cafeteria'),federal:true,state:true,socialSecurity:true,medicare:true}],
         ytd:{socialSecurity:take('ytdSS'),medicare:take('ytdMed'),supplemental:take('ytdBonus')},otherDeductions:take('afterTax'),
@@ -238,34 +307,119 @@ document.addEventListener('DOMContentLoaded',()=>{
           stateWages:take('priorNCWages'),stateWithheld:take('priorNCTax')}};
       const result=model.calculate(input);
       $('preview-gross').textContent=money(result.gross/100);
-      $('preview-fed-tax').textContent='−'+money(result.federal/100);
-      $('preview-state-tax').textContent='−'+money(result.state/100);
+      $('preview-deductions').textContent=money((result.gross-result.net)/100);
       $('preview-net').textContent=money(result.net/100);
-      $('btn-submit-paycheck').disabled=result.net<=0;
-      status.textContent=result.net<0?'Deductions and withholding exceed gross pay. Check the settings before saving.':
-        year+' estimate · '+model.periods[input.frequency]+' pay periods'+(manual?' · manually entered state withholding':'');
+      submit.disabled=result.net<=0;
+      const filing=fields.filing.selectedOptions[0].textContent.toLowerCase();
+      const assumptions=[
+        year+' withholding ? '+model.periods[input.frequency]+' pay periods per year',
+        'Federal filing status: '+filing+(fields.multiple.checked?' (multiple jobs selected).':'.'),
+        code==='NC'&&!input.state.allowances&&!input.state.extra&&!input.state.exempt?'Uses standard North Carolina withholding with zero allowances.':'',
+        stateOmitted?'State tax is excluded until you enter an amount. Actual take-home pay may be lower.':
+          manual?'Uses your entered state withholding.':'',
+        input.ytd.socialSecurity===0&&input.ytd.medicare===0?'Assumes $0 in earlier taxable wages with this employer.':'',
+        !result.preTax&&!result.postTax?'Assumes no other payroll deductions.':'',
+        result.net<0?'Deductions and withholding exceed gross pay.':''
+      ].filter(Boolean);
+      status.textContent=assumptions.join(' ');
       itemized.replaceChildren();
       appendRows(itemized,[['Regular earnings',money(earnings.regular/100)],['Overtime earnings or premium',money(earnings.overtime/100)],
         ['Double-time earnings',money(earnings.double/100)],['Differentials, other earnings and bonuses',money(earnings.other/100+take('otherPay')+take('bonus'))],
         ['Pre-tax deductions',money(result.preTax/100)],['Federal income tax',money(result.federal/100)],
-        ['State income tax',money(result.state/100)],['Social Security',money(result.socialSecurity/100)],['Medicare',money(result.medicare/100)],
+        ['State income tax',stateOmitted?'Excluded':money(result.state/100)],['Social Security',money(result.socialSecurity/100)],['Medicare',money(result.medicare/100)],
         ['Additional Medicare',money(result.additionalMedicare/100)],['Other deductions',money(result.postTax/100)],
         ['Effective withholding',result.rate===null?'Unavailable at zero gross':result.rate.toFixed(2)+'% of gross']]);
       showCompare(input);
       return {gross:result.gross/100,net:result.net/100,hours:earnings.hours,grossHourly:hourly?read($('calc-hourly-rate')):0,
-        taxBreakdown:{gross:result.gross,federal:result.federal,stateTax:result.state,socialSecurity:result.socialSecurity,
+        taxBreakdown:stateOmitted?null:{gross:result.gross,federal:result.federal,stateTax:result.state,socialSecurity:result.socialSecurity,
           medicare:result.medicare+result.additionalMedicare,other:result.preTax+result.postTax},
-        withholding:{year:result.year,frequency:result.frequency,state:code}};
+        withholding:{year:result.year,frequency:result.frequency,state:code,...(stateOmitted?{stateWithholdingOmitted:true}:{})}};
     }catch(error){
-      for(const id of ['preview-gross','preview-fed-tax','preview-state-tax','preview-net'])$(id).textContent='—';
+      for(const id of ['preview-gross','preview-deductions','preview-net'])$(id).textContent='—';
       $('btn-submit-paycheck').disabled=true;
       status.textContent=error.message;
       itemized.replaceChildren();compareOutput.replaceChildren();
       return {gross:null,net:null};
     }
   };
-  $('preview-fed-tax').previousElementSibling.textContent='Federal income tax';
+  const preferences=guestPayrollPreferences;
+  const controls={...fields,mode,rate,state:states,exemption};
+  const valueOf=control=>control.type==='checkbox'?control.checked:control.value;
+  const preferenceValues=keys=>Object.fromEntries(keys.map(key=>[key,valueOf(controls[key])]));
+  const defaults=preferenceValues([...preferences.taxFields,...preferences.employerFields]);
+  let activeEmployer='';
+  function apply(keys,settings) {
+    for(const key of keys){
+      const control=controls[key], value=settings?.[key]??defaults[key];
+      if(control.type==='checkbox')control.checked=value===true;
+      else if(typeof value==='string'){
+        control.value=value;
+        if(control.validity.badInput||!control.validity.valid||control.selectedIndex===-1)control.value=defaults[key];
+      }
+    }
+  }
+  function refreshEmployers(selected='') {
+    const profiles=preferences.read(state).employers;
+    employerList.replaceChildren(...profiles.map(profile=>new Option(profile.name)));
+    employerOptions.replaceChildren(new Option('New employer',''),...profiles.map(profile=>new Option(profile.name,profile.name)));
+    employerOptions.value=selected;
+  }
+  function chooseEmployer(value,reset=false) {
+    const profile=preferences.read(state).employers.find(item=>preferences.key(item.name)===preferences.key(value));
+    const next=profile?.name??'';
+    if(reset||activeEmployer!==next){
+      apply(preferences.employerFields,profile?.settings);
+      fields.manualState.value='';
+      for(const key of ['ytdSS','ytdMed','ytdBonus','priorFederalWages','priorFederalTax','priorNCWages','priorNCTax',
+        'bonus','otherPay'])fields[key].value='0';
+      fields.bonusMethod.value='aggregate';
+      fields.flatEligible.checked=fields.ncFlat.checked=false;
+    }
+    activeEmployer=next;
+    employerOptions.value=next;
+    if(profile)name.value=profile.name;
+    profileNotice.textContent=profile?'Loaded settings for '+profile.name+'.':'';
+    calcPreview();
+  }
+  name.addEventListener('change',()=>chooseEmployer(name.value));
+  employerOptions.addEventListener('change',()=>{
+    name.value=employerOptions.value;
+    chooseEmployer(name.value,true);
+  });
+  function savePreferences(kind,keys) {
+    const employer=name.value.trim();
+    if(kind==='employer'&&(!employer||!states.value||mode.value==='hourly'&&rate.value==='')){
+      profileNotice.textContent='Enter an employer, employment state, and hourly rate if you are paid hourly.';
+      return;
+    }
+    if(keys.some(key=>!controls[key].validity.valid)){
+      profileNotice.textContent='Check the amounts in your settings before saving.';
+      return;
+    }
+    if(guestBudgetBlocked)return;
+    const before=structuredClone(state);
+    state.payrollPreferences=preferences.save(state,kind,preferenceValues(keys),employer);
+    if(!guestPersistPayChange(before))return;
+    if(kind==='employer'){
+      activeEmployer=employer;
+      refreshEmployers(employer);
+    }
+    profileNotice.textContent=kind==='tax'?'Tax settings saved.':'Employer profile saved for '+employer+'.';
+  }
+  reuse.append(button('Save employer profile',()=>savePreferences('employer',preferences.employerFields)),
+    button('Save tax settings',()=>savePreferences('tax',preferences.taxFields)));
+  document.addEventListener('guest-budget-loaded',()=>{
+    const saved=preferences.read(state);
+    apply(preferences.taxFields,saved.tax);
+    refreshEmployers();
+    if(saved.lastEmployer)chooseEmployer(saved.lastEmployer,true);
+    else calcPreview();
+  });
   form.addEventListener('input',calcPreview);
-  form.addEventListener('change',calcPreview);
+  form.addEventListener('change',()=>{
+    calcPreview();
+    live.textContent=$('preview-net').textContent==='?'?status.textContent:
+      'Estimated take-home pay '+$('preview-net').textContent+'. '+status.textContent;
+  });
   calcPreview();
 });

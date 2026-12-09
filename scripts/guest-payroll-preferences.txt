@@ -1,0 +1,22 @@
+﻿const guestPayrollPreferences = (() => {
+  const taxFields=['filing','exemption','multiple','credits','otherIncome','otherDeduct','extra','ncFiling','ncAllowances','ncExtra','ncExempt'];
+  const employerFields=['mode','frequency','state','rate','otMode','multiplier','retirement','cafeteria','afterTax'];
+  const key=name=>name.trim().replace(/\s+/g,' ').toLowerCase();
+  function read(budget) {
+    const preferences=budget.payrollPreferences;
+    return {
+      tax:preferences?.tax ?? null,
+      employers:Array.isArray(preferences?.employers)?preferences.employers.filter(profile=>typeof profile?.name==='string'):[],
+      lastEmployer:typeof preferences?.lastEmployer==='string'?preferences.lastEmployer:''
+    };
+  }
+  function save(budget,kind,values,name='') {
+    const current=read(budget);
+    const fields=kind==='tax'?taxFields:employerFields;
+    const settings=Object.fromEntries(fields.filter(field=>Object.hasOwn(values,field)).map(field=>[field,values[field]]));
+    if(kind==='tax')return {...current,tax:settings};
+    const employers=current.employers.filter(profile=>key(profile.name)!==key(name));
+    return {...current,lastEmployer:name,employers:[...employers,{name,settings}]};
+  }
+  return {key,read,save,taxFields,employerFields};
+})();

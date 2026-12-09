@@ -146,3 +146,57 @@ test('legacy paychecks and the new withholding breakdown round-trip in the same 
   const decoded=await recovery.decode(await recovery.encode(records,'','1.0.0'));
   assert.equal(decoded.records.budget,records.budget);
 });
+
+test('employer profiles reuse confirmed settings without carrying per-paycheck values',()=>{
+  const preferences=runInNewContext(script('guest-payroll-preferences.txt')+'\nguestPayrollPreferences');
+  const budget={paychecks:[{id:'legacy',amount:234.56}],bills:[{id:'rent',amount:500}],balance:600};
+  const original=structuredClone(budget);
+  budget.payrollPreferences=preferences.save(budget,'employer',{
+    rate:'25',state:'NC',frequency:'biweekly',retirement:'100',bonus:'500',manualState:'50',ytdSS:'1234'
+  },'First Employer');
+  budget.payrollPreferences=preferences.save(budget,'tax',{filing:'joint',multiple:true,extra:'10',ytdMed:'200'});
+  budget.payrollPreferences=preferences.save(budget,'employer',{rate:'40',state:'TX',frequency:'weekly'},'Second Employer');
+  const restored=preferences.read(JSON.parse(JSON.stringify(budget)));
+  const plain=JSON.parse(JSON.stringify(restored));
+  assert.deepEqual(plain,{
+    tax:{filing:'joint',multiple:true,extra:'10'},
+    employers:[
+      {name:'First Employer',settings:{frequency:'biweekly',state:'NC',rate:'25',retirement:'100'}},
+      {name:'Second Employer',settings:{frequency:'weekly',state:'TX',rate:'40'}}
+    ],
+    lastEmployer:'Second Employer'
+  });
+  const updated=preferences.save(budget,'employer',{rate:'30'},' first  employer ');
+  assert.equal(updated.employers.length,2);
+  assert.equal(updated.employers.find(profile=>preferences.key(profile.name)==='first employer').settings.rate,'30');
+  delete budget.payrollPreferences;
+  assert.deepEqual(budget,original);
+});
+
+test('payroll preferences survive a full workspace backup alongside preserved budget amounts',async()=>{
+  const recovery=runInNewContext(script('guest-recovery-core.txt')
+    .replace('/* recovery-storage */',()=>script('guest-recovery-storage.txt'))+'\nguestRecovery',{
+    crypto:globalThis.crypto,TextEncoder,TextDecoder,btoa,atob
+  });
+  const records=Object.fromEntries(recovery.keys.map(key=>[key,null]));
+  records.budget=JSON.stringify({balance:620.21,
+    bills:[{id:'bill',name:'Rent',amount:500,dueDate:'2026-12-15',frequency:'monthly'}],
+    paychecks:[{id:'legacy',name:'Job',amount:995.55,date:'2026-12-04',status:'received'}],
+    payrollPreferences:{tax:{filing:'single'},employers:[{name:'Job',settings:{state:'NC',frequency:'biweekly'}}],lastEmployer:'Job'}
+  });
+  const decoded=await recovery.decode(await recovery.encode(records,'','1.0.0'));
+  assert.equal(decoded.records.budget,records.budget);
+});
+
+test('the guest build includes ten opt-in paycheck definitions and retains the supported tax year boundary',()=>{
+  const html=readFileSync(path.join(__dirname,'..','guest-demo.html'),'utf8');
+  const definitions=runInNewContext(script('guest-financial-definitions.txt')+'\nguestFinancialDefinitions');
+  assert.equal(Object.keys(definitions).length,10);
+  assert.match(html,/className='text-sm';\s+const summary=document.createElement\('summary'\)/);
+  assert.match(html,/section\('Paycheck terms'\)/);
+  assert.match(html,/Number\(date\.value\.slice\(0,4\)\)/);
+  assert.match(html,/taxBreakdown:stateOmitted\?null:/);
+  const valid=model.calculate({...data,year:Number('2026-12-31'.slice(0,4))});
+  assert.equal(valid.net,81442);
+  assert.throws(()=>model.calculate({...data,year:Number('2027-01-01'.slice(0,4))}),/2026 pay dates only/);
+});

@@ -10,6 +10,8 @@ const commuteModel=readFileSync(new URL('./guest-commute-model.txt',import.meta.
 const commuteUI=readFileSync(new URL('./guest-commute-ui.txt',import.meta.url),'utf8');
 const payrollModel=readFileSync(new URL('./guest-payroll-model.txt',import.meta.url),'utf8');
 const payrollUI=readFileSync(new URL('./guest-payroll-ui.txt',import.meta.url),'utf8');
+const payrollPreferences=readFileSync(new URL('./guest-payroll-preferences.txt',import.meta.url),'utf8');
+const financialDefinitions=readFileSync(new URL('./guest-financial-definitions.txt',import.meta.url),'utf8');
 const vehicleCatalog=readFileSync(new URL('./guest-vehicle-catalog.json.gz',import.meta.url)).toString('base64');
 const stationLogoDirectory=new URL('./station-logos/',import.meta.url);
 const stationLogos=Object.fromEntries(readdirSync(stationLogoDirectory).filter(name=>name.endsWith('.svg')).map(name=>[
@@ -319,7 +321,7 @@ if(payPreviewStart<0||payPreviewEnd<0)throw Error('Paycheck preview boundary cha
 html=html.slice(0,payPreviewStart)+'function calcPreview(){return typeof guestPreviewPaycheck==="function"?guestPreviewPaycheck():{gross:null,net:null}}'+html.slice(payPreviewEnd);
 html=replaceOnce(html,"const p=calcPreview();if(p.net<=0){toast('Calculated net pay must be positive.',true);return}state.paychecks.push({id:uid(),name:$('calc-source-name').value.trim(),date:$('calc-pay-date').value,amount:p.net,status:calcType});log('Paycheck saved');change();toast('Paycheck saved');switchPage('dashboard')",
   "const p=calcPreview(),name=$('calc-source-name').value.trim(),date=$('calc-pay-date').value;if(!name||!date||!Number.isFinite(p.net)||p.net<=0){toast('Enter valid paycheck details and positive estimated net pay.',true);return}const sameName=value=>String(value).trim().replace(/\\s+/g,' ').toLowerCase()===name.replace(/\\s+/g,' ').toLowerCase();if(state.paychecks.some(row=>!row.taxOnly&&row.date===date&&sameName(row.name))||guestMatchingDeposit(state,name,p.net,date)){toast('This paycheck or deposit is already recorded. Review Upcoming Paychecks or Transactions.',true);return}const before=structuredClone(state);state.paychecks.push({id:uid(),name,date,amount:p.net,status:calcType,taxBreakdown:p.taxBreakdown,withholding:p.withholding});log('Paycheck saved');if(!guestPersistPayChange(before))return;render();toast('Paycheck saved');switchPage('dashboard')");
-html=replaceOnce(html,'</body>',()=>'<script id="guest-payroll-script">\n'+payrollUI+'\n</script>\n</body>');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-payroll-script">\n'+financialDefinitions+'\n'+payrollPreferences+'\n'+payrollUI+'\n</script>\n</body>');
 html=replaceOnce(html,"equation.append(document.createTextNode(') ='));",`if(safeParts.travelTotal)equation.append(document.createTextNode(' − '),term(safeParts.travelTotal,'Planned travel','inherit'));equation.append(document.createTextNode(') ='));`);
 for(const [oldValue,newValue] of [
   ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data,false,annotationsRaw)'],

@@ -120,5 +120,5 @@ function initGuestCalendar(inputId,title,withStepper=false){
 }
 document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
  initGuestCalendar('bill-due-date','First Due Date',true);
- initGuestCalendar('calc-pay-date','Pay Date / Horizon');
+ initGuestCalendar('calc-pay-date','Payday');
 }),{once:true});

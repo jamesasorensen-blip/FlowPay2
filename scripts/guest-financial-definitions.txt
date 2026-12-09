@@ -1,0 +1,25 @@
+﻿const guestFinancialDefinitions = Object.freeze({
+  'Gross income':'Pay before taxes and other deductions are taken out.',
+  'Take-home pay':'Also called net income on a paycheck. It is the amount left after taxes and other payroll deductions.',
+  'Federal tax withholding':'Money your employer takes from your pay and sends to the IRS toward your federal income tax.',
+  'State tax withholding':'Money your employer takes from your pay toward state income tax, where applicable.',
+  'Social Security':'A payroll tax that helps fund retirement, disability, and survivor benefits.',
+  'Medicare':'A payroll tax that helps fund Medicare, the federal health insurance program.',
+  'Pay frequency':'How often you get paid. Every two weeks typically means 26 checks a year. Twice a month means 24.',
+  'Overtime':'Pay for eligible hours worked beyond an overtime threshold. The threshold and pay rate depend on applicable law and employer policy.',
+  'Pre-tax deductions':'Amounts taken from pay before certain taxes are calculated. Which taxes they reduce depends on the deduction.',
+  'Tax liability':'The total tax you owe for a tax period. Withholding and other payments count toward paying it.'
+});
+
+function guestFinancialDefinition(term) {
+  const disclosure=document.createElement('details');
+  disclosure.className='text-sm';
+  const summary=document.createElement('summary');
+  summary.className='cursor-pointer font-medium py-2';
+  summary.textContent=term;
+  const description=document.createElement('p');
+  description.className='pb-2';
+  description.textContent=guestFinancialDefinitions[term];
+  disclosure.append(summary,description);
+  return disclosure;
+}
