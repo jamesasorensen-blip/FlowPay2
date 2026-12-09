@@ -131,6 +131,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     const n=week.rows.length+1;
     const prefix='Week '+week.number+' · rate '+n;
     const row={
+      host:fieldsHost,
       rate:base?$('calc-hourly-rate'):field(fieldsHost,prefix+' hourly rate ($)',{value:'0'}),
       hours:base?$('calc-standard-hours'):field(fieldsHost,prefix+' regular or straight-time hours',{step:'any',value:'0'}),
       overtime:base?$('calc-overtime-hours'):field(fieldsHost,prefix+' overtime hours',{step:'any',value:'0'}),
@@ -313,7 +314,8 @@ document.addEventListener('DOMContentLoaded',()=>{
       const filing=fields.filing.selectedOptions[0].textContent.toLowerCase();
       const assumptions=[
         year+' withholding ? '+model.periods[input.frequency]+' pay periods per year',
-        'Federal filing status: '+filing+(fields.multiple.checked?' (multiple jobs selected).':'.'),
+        input.federal.exempt?'Federal income tax withholding is set to exempt.':
+          'Federal filing status: '+filing+(fields.multiple.checked?' (multiple jobs selected).':'.'),
         code==='NC'&&!input.state.allowances&&!input.state.extra&&!input.state.exempt?'Uses standard North Carolina withholding with zero allowances.':'',
         stateOmitted?'State tax is excluded until you enter an amount. Actual take-home pay may be lower.':
           manual?'Uses your entered state withholding.':'',
@@ -364,24 +366,39 @@ document.addEventListener('DOMContentLoaded',()=>{
     employerOptions.replaceChildren(new Option('New employer',''),...profiles.map(profile=>new Option(profile.name,profile.name)));
     employerOptions.value=selected;
   }
+  function resetPaycheckInputs() {
+    hours.value=flat.value=fields.manualState.value='';
+    overtime.value='0';
+    const [first]=weeks;
+    weeks.splice(1);
+    weeksHost.replaceChildren(weeksHost.firstElementChild);
+    nextWeekNumber=2;
+    first.rows.splice(1);
+    const [base]=first.rows;
+    first.host.replaceChildren(base.host);
+    first.bonus.value=base.double.value=base.shift.value='0';
+    for(const key of ['ytdSS','ytdMed','ytdBonus','priorFederalWages','priorFederalTax','priorNCWages','priorNCTax',
+      'bonus','otherPay'])fields[key].value='0';
+    fields.bonusMethod.value='aggregate';
+    fields.flatEligible.checked=fields.ncFlat.checked=false;
+  }
   function chooseEmployer(value,reset=false) {
     const profile=preferences.read(state).employers.find(item=>preferences.key(item.name)===preferences.key(value));
     const next=profile?.name??'';
-    if(reset||activeEmployer!==next){
+    const changed=reset||activeEmployer!==next;
+    if(changed){
       apply(preferences.employerFields,profile?.settings);
-      fields.manualState.value='';
-      for(const key of ['ytdSS','ytdMed','ytdBonus','priorFederalWages','priorFederalTax','priorNCWages','priorNCTax',
-        'bonus','otherPay'])fields[key].value='0';
-      fields.bonusMethod.value='aggregate';
-      fields.flatEligible.checked=fields.ncFlat.checked=false;
+      resetPaycheckInputs();
     }
     activeEmployer=next;
     employerOptions.value=next;
     if(profile)name.value=profile.name;
-    profileNotice.textContent=profile?'Loaded settings for '+profile.name+'.':'';
+    profileNotice.textContent=profile?'Loaded settings for '+profile.name+'.':
+      changed?'Enter pay details for the new employer.':'';
     calcPreview();
   }
   name.addEventListener('change',()=>chooseEmployer(name.value));
+  states.addEventListener('change',()=>{fields.manualState.value='';});
   employerOptions.addEventListener('change',()=>{
     name.value=employerOptions.value;
     chooseEmployer(name.value,true);
