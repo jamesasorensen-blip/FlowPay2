@@ -170,6 +170,8 @@ body{padding-bottom:80px}
 #widget-safespend{background:#192752}
 #safe-to-spend-amount{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #guest-safe-details summary:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}
+ .guest-dismissible-dialog-header{position:sticky;top:0;z-index:1;background-color:inherit;display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+ .guest-dialog-close{flex:none;min-width:44px;min-height:44px;padding:0;font-size:1.5rem;line-height:1}
 ${guestDesign}
 ${insightsTheme}
 </style></head>`);
@@ -426,6 +428,8 @@ for(const [dialog, key, title] of taxDialogHeadings){
   html=replaceOnce(html,`${dialog}.innerHTML='<h2 class="font-bold text-lg">${title}</h2>`,
     `${dialog}.setAttribute('aria-labelledby','${headingId}');${dialog}.innerHTML='<h2 id="${headingId}" class="font-bold text-lg">${title}</h2>`);
 }
+html=replaceOnce(html,'document.body.append(dialog);const year','guestEnableDialogDismiss(dialog);document.body.append(dialog);const year');
+html=replaceOnce(html,'document.body.append(d);const fields','guestEnableDialogDismiss(d);document.body.append(d);const fields');
 // Only these guest bill dialogs support backdrop dismissal. Reuse the normal close path.
 html=replaceOnce(html,"bind('hamburger-menu-btn','click',",`for(const id of ['modal-safe-spend','modal-bill']){
  const overlay=$(id);
