@@ -8,6 +8,51 @@ function guestBillIcon(b){
  const rules=[['electric',/electric|power|energy/],['internet',/internet|broadband|wifi/],['phone',/phone|mobile|cellular/],['prescription',/prescription|pharmacy|medication/],['health',/health insurance/],['insurance',/insurance/],['home',/rent|mortgage|housing/],['car',/car payment|auto loan|vehicle/],['student',/student|tuition|education/],['medical',/medical|hospital|doctor/],['credit',/credit card/],['loan',/loan/],['gym',/gym|fitness/],['stream',/streaming|netflix|hulu|disney|subscription/],['water',/water|sewer/],['gas',/natural gas|gas bill/],['food',/grocery|groceries/],['pet',/pet|veterinary/]];
  const id=rules.find(x=>x[1].test(text))?.[0]||'bill';return guestBillIcons.find(x=>x[0]===id);
 }
+function guestCreateBillBadge(bill){
+ const [,symbol,label]=guestBillIcon(bill);
+ const badge=document.createElement('span');
+ badge.className='guest-bill-icon';
+ badge.textContent=symbol;
+ badge.setAttribute('role','img');
+ badge.setAttribute('aria-label',label);
+ return badge;
+}
+function guestRenderBillCoverage(list,occurrences){
+ if(!occurrences.length){
+  const message=document.createElement('p');
+  message.textContent='No unpaid bills this month.';
+  list.replaceChildren(message);
+  return;
+ }
+ const table=document.createElement('table');
+ table.className='guest-coverage-table';
+ table.setAttribute('aria-label','Unpaid bills this month');
+ const headings=table.createTHead().insertRow();
+ for(const title of ['Bill','Due date','Amount']){
+  const heading=document.createElement('th');
+  heading.scope='col';
+  heading.textContent=title;
+  headings.append(heading);
+ }
+ const body=table.createTBody();
+ for(const {bill,date} of occurrences){
+  const row=body.insertRow();
+  const name=document.createElement('span');
+  name.className='guest-bill-name-text';
+  name.textContent=bill.name;
+  const nameCell=row.insertCell();
+  const detail=document.createElement('span');
+  detail.className='guest-bill-name';
+  detail.append(guestCreateBillBadge(bill),name);
+  nameCell.append(detail);
+  const due=document.createElement('time');
+  due.dateTime=date;
+  due.textContent=guestFormatDate(date);
+  row.insertCell().append(due);
+  row.insertCell().textContent=money(bill.amount);
+ }
+ list.replaceChildren(table);
+}
 function guestToggleBill(key,offerUndo=true){
  const feedback=$('guest-bill-payment-feedback'), undo=$('guest-bill-payment-undo');
  const date=key.slice(-10);
@@ -65,10 +110,27 @@ function initGuestBillControls(){
  #bills-table-body [data-bill-action]:active{transform:scale(.96);filter:brightness(.9)}
  #bills-table-body [data-bill-action]:focus-visible,#guest-icon-dialog button:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
  #bills-table-body .guest-bill-actions{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;padding:10px 0}
- #bills-table-body .guest-bill-name{display:flex;align-items:flex-start;gap:10px}
- #bills-table-body .guest-bill-icon{flex:none;font-size:24px;line-height:1}
- #bills-table-body .guest-bill-name-text{min-width:0;overflow-wrap:anywhere}
+ .guest-bill-name{display:flex;align-items:flex-start;gap:10px}
+ .guest-bill-name .guest-bill-icon{flex:none;font-size:24px;line-height:1}
+ .guest-bill-name-text{min-width:0;overflow-wrap:anywhere}
  #bills-table-body .guest-paid-detail .guest-bill-name-text{text-decoration:line-through;text-decoration-thickness:2px}
+ .guest-coverage-table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0 6px;font-size:.875rem;text-align:left}
+ .guest-coverage-table th{font-size:.75rem;font-weight:600}
+ .guest-coverage-table :is(th,td){padding:6px}
+ .guest-coverage-table td{background:#f1f5f9;vertical-align:middle}
+ .dark .guest-coverage-table td{background:#334155}
+ .guest-coverage-table td:first-child{border-radius:8px 0 0 8px}
+ .guest-coverage-table td:last-child{border-radius:0 8px 8px 0;font-weight:700;overflow-wrap:anywhere}
+ .guest-coverage-table :is(th,td):nth-child(2){width:12ch;white-space:nowrap}
+ .guest-coverage-table :is(th,td):last-child{width:10ch;text-align:right}
+ .guest-coverage-table td:nth-child(n+2){font-variant-numeric:tabular-nums}
+ .guest-coverage-table .guest-bill-name{gap:6px}
+ .guest-coverage-table .guest-bill-icon{font-size:1rem}
+ @media(max-width:420px){
+  #modal-active-month-bills>.glass{padding:12px}
+  .guest-coverage-table{font-size:.75rem}
+  .guest-coverage-table :is(th,td){padding:5px}
+ }
  #guest-icon-dialog{border:0;border-radius:20px;padding:24px;max-width:440px;width:calc(100% - 24px);max-height:85vh;overflow:auto;color:#0f172a;background:white}
  #guest-icon-dialog::backdrop{background:rgb(15 23 42 / .75)}
  #guest-icon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
@@ -149,7 +211,7 @@ function initGuestBillControls(){
   searchCount.textContent=query?(matches?matches+(matches===1?' matching bill':' matching bills'):'No matching bills in this view.'):'';
  }
  search.addEventListener('input',filterBills);
- const oldRender=renderBills;renderBills=function(...args){const result=oldRender(...args);for(const row of $('bills-table-body').rows){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;row.dataset.billSearch=(bill.name+' '+bill.category).toLowerCase();['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const icon=guestBillIcon(bill),badge=document.createElement('span');badge.className='guest-bill-icon';badge.textContent=icon[1];badge.setAttribute('role','img');badge.setAttribute('aria-label',icon[2]);const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
+ const oldRender=renderBills;renderBills=function(...args){const result=oldRender(...args);for(const row of $('bills-table-body').rows){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;row.dataset.billSearch=(bill.name+' '+bill.category).toLowerCase();['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
 const toggle=actions.querySelector('[data-bill-action="toggle"]');
 const paid=toggle?.textContent.trim()==='Undo';
 for(let i=0;i<5;i++){
@@ -160,7 +222,7 @@ for(let i=0;i<5;i++){
   const name=document.createElement('span');
   name.className='guest-bill-name-text';
   while(row.cells[i].firstChild)name.append(row.cells[i].firstChild);
-  detail.append(badge,name);
+  detail.append(guestCreateBillBadge(bill),name);
  }else{
   while(row.cells[i].firstChild)detail.append(row.cells[i].firstChild);
  }
