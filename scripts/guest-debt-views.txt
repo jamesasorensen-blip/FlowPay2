@@ -81,6 +81,7 @@
         const meter=document.createElement('meter');
         meter.min=300;meter.max=850;meter.value=s.score;
         meter.setAttribute('aria-label','Credit score '+s.score);
+        item.setAttribute('data-guest-action-card','');
         item.append(meter,button('Edit score',()=>scoreEditor(s)),button('Delete score',()=>remove('scores',s.id)));
         body.append(item);
       }
@@ -102,6 +103,7 @@
         button('Add asset',()=>assetEditor()),button('Save today’s net worth',()=>put('snapshots',{id:day(),date:day(),...now})));
       for (const a of book.assets) {
         const item=box(a.name,a.type+' · '+dollars(a.value));
+        item.setAttribute('data-guest-action-card','');
         item.append(button('Edit asset',()=>assetEditor(a)),button('Delete asset',()=>remove('assets',a.id)));
         body.append(item);
       }
