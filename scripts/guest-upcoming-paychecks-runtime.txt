@@ -29,12 +29,14 @@ function initGuestPaychecks(){
   </form>`;
  document.body.append(modal);
  // Mount the dashboard card before binding its buttons.
- const dashboardHost=document.getElementById('view-dashboard');
  const existingAnchor=document.getElementById('guest-pay-visible-anchor');
  if(existingAnchor)existingAnchor.remove();
- const savingsCard=document.getElementById('metric-card-savings');
- if(savingsCard?.parentElement){savingsCard.parentElement.insertBefore(shell,savingsCard);shell.classList.add('col-span-full');}
- else if(dashboardHost)dashboardHost.append(shell);
+ function mountDashboardCard(){
+  const metrics=document.getElementById('metrics-grid');
+  if(metrics)metrics.after(shell);
+  else document.getElementById('view-dashboard')?.append(shell);
+ }
+ mountDashboardCard();
 
  const field=name=>document.getElementById('guest-pay-'+name);
  const form=field('form');
@@ -122,8 +124,8 @@ function initGuestPaychecks(){
   }).observe(receiveModal,{attributes:true,attributeFilter:['class']});
  }
  function refresh(){
-  const dashboard=document.getElementById('view-dashboard');if(!dashboard)return;
-  if(!shell.isConnected){const savings=document.getElementById('metric-card-savings');if(savings?.parentElement)savings.parentElement.insertBefore(shell,savings);else dashboard.append(shell);}
+  if(!shell.isConnected)mountDashboardCard();
+  if(!shell.isConnected)return;
   const list=document.getElementById('guest-pay-list');list.replaceChildren();
   const today=day(),pays=upcoming();
   const nextExpected=pays.find(pay=>pay.status==='actual'&&pay.date>=today);
