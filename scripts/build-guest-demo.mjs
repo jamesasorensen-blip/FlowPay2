@@ -51,7 +51,25 @@ html=html.replace(/<script src="https:\/\/unpkg.com\/lucide@latest"><\/script>/g
 html=replaceOnce(html,'<head>',`<head>
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; font-src https://cdnjs.cloudflare.com; img-src data:; frame-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'; manifest-src 'none'">
+<style>
+html[data-guest-restoring] #view-dashboard,html[data-guest-restoring] #header-page-title{visibility:hidden}
+</style>
 <script>
+const guestLocationKey = 'flowpay_guest_v2:current-view';
+function guestReadLocation() {
+  try { return JSON.parse(sessionStorage.getItem(guestLocationKey)) || {}; }
+  catch { return {}; }
+}
+function guestFinishRestoringLocation() {
+  document.documentElement.removeAttribute('data-guest-restoring');
+}
+{
+  const {page, calculator} = guestReadLocation();
+  if (typeof page === 'string' && (page !== 'dashboard' || calculator === true)) {
+    document.documentElement.setAttribute('data-guest-restoring', '');
+    window.addEventListener('load', () => setTimeout(guestFinishRestoringLocation, 1000), {once: true});
+  }
+}
 ${fuelTravelModel}
 ${commuteModel}
 ${payrollModel}
