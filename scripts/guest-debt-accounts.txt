@@ -62,6 +62,7 @@
           (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold text-amber-700 dark:text-amber-300':''),
           button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),
           button('Record payment',()=>recordPayment(a)));
+        if(!a.archived)item.setAttribute('data-guest-action-card','');
         if (isCard(a)&&!a.archived) item.append(button('Record card purchase',()=>recordPurchase(a)),button('Apply card refund',()=>recordRefund(a)));
         if(a.archived){
           item.append(tag('p','Archived account · History retained'));
