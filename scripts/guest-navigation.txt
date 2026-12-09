@@ -1,12 +1,6 @@
-const guestLocationKey = 'flowpay_guest_v2:current-view';
 const guestDashboardSections = new Set([
   'guest-bill-schedule-heading', 'guest-pay-schedule-heading', 'guest-savings-goal-heading'
 ]);
-
-function guestReadLocation() {
-  try { return JSON.parse(sessionStorage.getItem(guestLocationKey)) || {}; }
-  catch { return {}; }
-}
 
 function guestRememberLocation(location) {
   try { sessionStorage.setItem(guestLocationKey, JSON.stringify(location)); }
@@ -393,21 +387,25 @@ function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
 
     // Allow every feature to mount its view and register its page switch handler.
     setTimeout(() => {
-      const {page, section, calculator} = guestReadLocation();
-      if (typeof page !== 'string' || !document.getElementById('view-' + page)?.classList.contains('app-view')) return;
-      switchPage(page);
-      if (page === 'dashboard' && guestDashboardSections.has(section)) {
-        guestRememberLocation({page, section});
-        const restoreSection = () => setTimeout(() => {
-          const current = guestReadLocation();
-          if (current.page === page && current.section === section && !current.calculator) {
-            document.getElementById(section)?.scrollIntoView({block: 'start'});
-          }
-        }, 0);
-        if (document.readyState === 'complete') restoreSection();
-        else window.addEventListener('load', restoreSection, {once: true});
+      try {
+        const {page, section, calculator} = guestReadLocation();
+        if (typeof page !== 'string' || !document.getElementById('view-' + page)?.classList.contains('app-view')) return;
+        switchPage(page);
+        if (page === 'dashboard' && guestDashboardSections.has(section)) {
+          guestRememberLocation({page, section});
+          const restoreSection = () => setTimeout(() => {
+            const current = guestReadLocation();
+            if (current.page === page && current.section === section && !current.calculator) {
+              document.getElementById(section)?.scrollIntoView({block: 'start'});
+            }
+          }, 0);
+          if (document.readyState === 'complete') restoreSection();
+          else window.addEventListener('load', restoreSection, {once: true});
+        }
+        if (calculator === true) document.getElementById('guest-calculator-open')?.click();
+      } finally {
+        guestFinishRestoringLocation();
       }
-      if (calculator === true) document.getElementById('guest-calculator-open')?.click();
     }, 0);
   });
 })();
