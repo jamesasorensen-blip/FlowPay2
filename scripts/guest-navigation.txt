@@ -6,7 +6,7 @@ function guestEnableDialogDismiss(dialog) {
   close.type = 'button';
   close.className = 'fp-ui-btn guest-dialog-close';
   close.setAttribute('aria-label', 'Close dialog');
-  close.textContent = '?';
+  close.textContent = '\u00D7';
   close.addEventListener('click', () => dialog.close());
   title.before(header);
   header.append(title, close);
