@@ -172,6 +172,7 @@
         const p=book.products.find(row=>row.id===item.product), q=offers.individual?.selected[i]??latest(quotes.filter(row=>row.product===item.product));
         const panel=card(p.name,item.quantity+' packages · '+(q?dollars(q.price)+' each at '+q.retailer+' · '+q.kind+
           (stale(q)?' · Stale manual price':' · Manual price'):'No matching package price'));
+        panel.setAttribute('data-guest-action-card','');
         panel.append(button('Edit list item',()=>listItem(list,item)),button('Remove list item',()=>upsert('lists',
           {...list,items:list.items.filter(row=>row!==item)})));
         body.append(panel);
