@@ -213,6 +213,7 @@
             item.append(actions);results.append(item);
             continue;
           }
+          item.setAttribute('data-guest-action-card','');
           actions.append(button('Report price',()=>recordFuel(station,false)),button('Log purchase',()=>recordFuel(station,true)),
             button('Edit station',()=>stationEditor(station)),
             button(station.favorite?'Remove favorite':'Favorite station',()=>fuelWrite({...data,stations:data.stations.map(row=>row.id===station.id?{...row,favorite:!row.favorite}:row)})),
