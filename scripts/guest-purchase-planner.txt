@@ -143,6 +143,7 @@
         <div class="flex gap-3"><button type="submit" class="fp-ui-btn fp-primary">Save purchase</button>
         <button type="button" class="fp-ui-btn" data-cancel>Cancel</button></div>
       </form>`;
+    guestEnableDialogDismiss(editor);
     document.body.append(editor);
     const form = editor.querySelector('form');
     function createField(key, label, properties = {}) {
