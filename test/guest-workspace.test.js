@@ -425,3 +425,16 @@ test('tax projection scenarios and estimate input signatures preserve the enable
  assert.notEqual(stamp(2026,{profit:10},'old',{},'pace',[]),stamp(2026,{profit:20},'old',{},'pace',[]));
  assert.notEqual(stamp(2026,{},'old',{},'pace',[]),stamp(2026,{},'new',{},'pace',[]));
 });
+
+test('recurring bill preview uses an inclusive end date and the existing payment keys',()=>{
+ const core=scripts.find(x=>x.includes('const defaults='));
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto});
+ vm.runInContext(core,context);
+ const scheduled=vm.runInContext(`JSON.stringify(occurrences({
+   id:'legacy',dueDate:'2026-12-11',frequency:'weekly',endDate:'2026-12-18'
+ },'2026-12-11','2027-02-11').map(({key})=>key))`,context);
+ assert.deepEqual(JSON.parse(scheduled),['legacy|2026-12-11','legacy|2026-12-18']);
+ const billForm=scripts.find(source=>source.includes('guest-bill-settings'));
+ assert.match(billForm,/occurrences\(bill,due.value,plusMonths\(due.value,2\)\)/);
+ assert.match(core,/state\.bills\[i\]=\{\.\.\.state\.bills\[i\],\.\.\.b\}/);
+});

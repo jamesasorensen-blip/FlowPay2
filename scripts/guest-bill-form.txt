@@ -1,0 +1,86 @@
+﻿document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
+  const form=$('form-bill');
+  if(!form)return;
+  const name=$('bill-name'), amount=$('bill-amount'), frequency=$('bill-frequency');
+  const due=$('bill-due-date'), category=$('bill-category'), icon=$('guest-bill-icon-open');
+  const modal=$('modal-bill');
+  const categoryRow=category.parentElement;
+  const dueRow=due.closest('.guest-due-controls')?.parentElement??due.parentElement;
+  const actions=form.querySelector('[type=submit]').parentElement;
+
+  modal.setAttribute('role','dialog');
+  modal.setAttribute('aria-modal','true');
+  modal.setAttribute('aria-labelledby','modal-bill-title');
+  modal.querySelector('.close-modal-btn').setAttribute('aria-label','Close bill form');
+  form.className='space-y-4 text-sm';
+  const amountRow=amount.parentElement.parentElement;
+  amountRow.className='grid grid-cols-1 sm:grid-cols-2 gap-3';
+  for(const [control,row,label] of [[name,name.parentElement,'Bill name'],[amount,amount.parentElement,'Amount per payment ($)'],
+    [frequency,frequency.parentElement,'Repeats'],[due,dueRow,'First due date'],[category,categoryRow,'Category']]){
+    const text=row.querySelector('label');
+    text.htmlFor=control.id;
+    text.textContent=label;
+  }
+  frequency.insertBefore(new Option('Daily','daily'),frequency.firstChild);
+  for(const option of category.options)option.defaultSelected=option.value==='Other';
+  category.value='Other';
+
+  const settings=document.createElement('details');
+  settings.id='guest-bill-settings';
+  settings.className='space-y-3 border-t border-slate-200 dark:border-slate-700 pt-2';
+  const summary=document.createElement('summary');
+  summary.className='cursor-pointer font-semibold py-2';
+  summary.textContent='Optional bill settings';
+  const endField=document.createElement('div');
+  endField.innerHTML='<label for="guest-bill-end" class="block font-medium mb-1">Last possible due date</label>'+
+    '<input id="guest-bill-end" type="date" aria-describedby="guest-bill-end-help" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">'+
+    '<p id="guest-bill-end-help" class="mt-1">Leave blank to keep repeating. Payments already recorded stay in your history.</p>';
+  settings.append(summary,categoryRow,endField);
+  if(icon)settings.append(icon);
+  actions.before(settings);
+  initGuestDateInputs();
+  const end=$('guest-bill-end');
+  const schedule=document.createElement('p');
+  schedule.className='rounded-xl bg-indigo-50 dark:bg-indigo-950 px-3 py-3';
+  schedule.setAttribute('role','status');
+  settings.before(schedule);
+
+  function refresh(){
+    if(end.value&&due.value&&end.value<due.value){
+      end.setCustomValidity('Choose a date on or after the first due date.');
+      schedule.textContent='Choose an end date on or after the first due date.';
+      return;
+    }
+    if(end.value||!end.validity.customError)end.setCustomValidity('');
+    const bill={dueDate:due.value,endDate:end.value,frequency:frequency.value};
+    const payments=due.value?occurrences(bill,due.value,plusMonths(due.value,2)).slice(0,2):[];
+    if(!payments.length){
+      schedule.textContent='Enter a first due date to preview the schedule.';
+      return;
+    }
+    const first=guestFormatDate(payments[0].date);
+    const next=payments[1]?guestFormatDate(payments[1].date):'';
+    const cost=amount.validity.valid&&Number(amount.value)>0?money(Number(amount.value))+' per payment. ':'';
+    schedule.textContent=cost+'First due '+first+'. '+(next?'Next due '+next+'.':'One payment in this schedule.');
+  }
+  const oldEdit=editBill;
+  editBill=function(id){
+    const bill=state.bills.find(item=>String(item.id)===String(id));
+    if(!bill)return;
+    if(bill.category&&![...category.options].some(option=>option.value===bill.category)){
+      category.add(new Option(bill.category,bill.category));
+    }
+    oldEdit(id);
+    settings.open=Boolean(bill.endDate);
+    refresh();
+  };
+  form.addEventListener('input',refresh);
+  form.addEventListener('change',refresh);
+  form.addEventListener('invalid',event=>{if(settings.contains(event.target))settings.open=true},true);
+  form.addEventListener('reset',()=>{
+    end.value='';
+    settings.open=false;
+    queueMicrotask(refresh);
+  });
+  refresh();
+}),{once:true});
