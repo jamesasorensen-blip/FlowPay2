@@ -485,6 +485,7 @@
         (deadline(a) || '9999').localeCompare(deadline(b) || '9999') : b.date.localeCompare(a.date));
       for (const p of rows) {
         const card = text('article','','space-y-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3 break-words');
+        card.setAttribute('data-guest-action-card','');
         card.append(text('h3',p.name,'font-bold'),
           text('p',[p.retailer,p.seller,guestFormatDate(p.date),amount(p.price),p.quantity + ' purchased',
             p.condition,p.payment,p.reference].filter(Boolean).join(' · ')),
@@ -500,6 +501,7 @@
         if (p.verified) card.append(text('p','Policy verified ' + guestFormatDate(p.verified)));
         for (const item of p.returns) {
           const box = text('div','','rounded bg-slate-100 dark:bg-slate-700 p-2 space-y-1');
+          box.setAttribute('data-guest-action-card','');
           const summary = totals(item);
           box.append(text('h4',item.status + ' · ' + item.quantity + ' unit(s)',
             item.status === 'Refund received' ? 'font-semibold text-emerald-700 dark:text-emerald-300' :
@@ -524,6 +526,7 @@
         }
         for (const warranty of p.warranties) {
           const box = text('div','','rounded bg-slate-100 dark:bg-slate-700 p-2');
+          box.setAttribute('data-guest-action-card','');
           box.append(text('h4',warranty.type + ' warranty · ' + warrantyState(warranty,today,limit),'font-semibold'),
             text('p',[warranty.provider,guestFormatDate(warranty.start) + ' to ' + guestFormatDate(warranty.end),
               warranty.status,warranty.reference].filter(Boolean).join(' · ')),
