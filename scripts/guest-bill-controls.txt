@@ -71,7 +71,30 @@ function initGuestBillControls(){
  #guest-icon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
  #guest-icon-dialog button,#guest-bill-icon-open{min-height:48px;border:1px solid #cbd5e1;border-radius:12px;padding:10px;background:#f8fafc;color:#0f172a;touch-action:manipulation}
  #guest-icon-grid [aria-pressed="true"]{border:3px solid #2563eb;background:#eff6ff}
- @media(max-width:640px){table:has(#bills-table-body),#bills-table-body{display:block;width:100%}table:has(#bills-table-body) thead{display:none}#bills-table-body tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:16px 4px;border-bottom:1px solid #cbd5e1}#bills-table-body td{display:block;white-space:normal;overflow-wrap:anywhere}#bills-table-body td:first-child,#bills-table-body td:last-child{grid-column:1/-1}#bills-table-body td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:#64748b}#bills-table-body .guest-bill-actions{justify-content:flex-start}#bills-table-body td:last-child{min-width:0}#modal-bill input,#modal-bill select{min-height:48px;font-size:16px}}
+ #widget-bills{grid-template-columns:minmax(0,1fr)}
+ #guest-bill-schedule{grid-column:1/-1;min-width:0;container:bill-schedule / inline-size}
+ #guest-bill-schedule [data-widget="bills"]{min-height:36px}
+ #guest-bill-table{font-size:.875rem}
+ #guest-bill-table :is(th,td){padding-inline:clamp(8px,1.25cqi,18px)}
+ #guest-bill-table th{padding-block:12px;color:#475569}
+ .dark #guest-bill-table th{color:#cbd5e1}
+ #guest-bill-table :is(th,td):nth-child(4),
+ #guest-bill-table :is(th,td):nth-child(5){white-space:nowrap;font-variant-numeric:tabular-nums}
+ #guest-bill-table :is(th,td):nth-child(5){text-align:right}
+ #guest-bill-table td:nth-child(-n+3){overflow-wrap:anywhere}
+ #guest-bill-table td:last-child{white-space:normal}
+ @container bill-schedule (max-width:800px){
+  #guest-bill-table,#bills-table-body{display:block;width:100%}
+  #guest-bill-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #bills-table-body tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:16px 4px;border-bottom:1px solid #cbd5e1}
+  #guest-bill-table td{display:block;padding-inline:0;overflow-wrap:anywhere}
+  #guest-bill-table td:nth-child(5){text-align:left}
+  #bills-table-body td:first-child,#bills-table-body td:last-child{grid-column:1/-1}
+  #bills-table-body td[data-label]::before{content:attr(data-label);display:block;font-size:.75rem;color:#475569}
+  .dark #bills-table-body td[data-label]::before{color:#cbd5e1}
+  #bills-table-body .guest-bill-actions{justify-content:flex-start;padding-bottom:0}
+ }
+ @media(max-width:640px){#modal-bill input,#modal-bill select{min-height:48px;font-size:16px}}
  `;document.head.append(style);
  const categories=['Internet','Rent','Mortgage','Rent/Utilities','Phone Payment','Car Payment','Health Insurance','Car Insurance','Rental Insurance','Student Loan','Medical Bill','Prescription','Credit Card','Personal Loan','Gym Membership','Streaming Service','Electricity','Water','Gas'];
  const select=$('bill-category');for(const name of categories){if(![...select.options].some(o=>o.value===name)){const o=document.createElement('option');o.value=name;o.textContent=name;select.append(o)}}
@@ -87,6 +110,18 @@ function initGuestBillControls(){
  const oldEdit=editBill;editBill=function(id){oldEdit(id);hidden.value=state.bills.find(b=>String(b.id)===String(id))?.icon||'auto';preview()};
  $('open-add-bill-btn').addEventListener('click',()=>{hidden.value='auto';preview()});
  const billTable=$('bills-table-body');
+ const table=billTable.closest('table');
+ const schedule=$('guest-bill-schedule-heading').closest('.glass');
+ table.id='guest-bill-table';
+ table.setAttribute('aria-labelledby','guest-bill-schedule-heading');
+ for(const header of table.tHead.rows[0].cells)header.scope='col';
+ schedule.id='guest-bill-schedule';
+ schedule.classList.remove('pt-8');
+ const toolbar=$('open-add-bill-btn').parentElement;
+ const options=$('widget-bills').querySelector('[data-widget="bills"]');
+ const optionsPosition=options.parentElement;
+ toolbar.append(options);
+ optionsPosition.remove();
  const filters=document.createElement('div');
  filters.className='space-y-1';
  filters.innerHTML='<label for="guest-bill-search" class="block text-sm font-semibold">Find bills</label><input type="search" id="guest-bill-search" autocomplete="off" placeholder="Search by name or category" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm"><p id="guest-bill-search-count" role="status" class="text-sm text-slate-600 dark:text-slate-300"></p><p id="guest-bill-payment-feedback" role="status" class="text-sm font-medium"></p><button type="button" id="guest-bill-payment-undo" class="fp-ui-btn" hidden>Undo bill status change</button>';
