@@ -467,6 +467,8 @@ html=replaceOnce(html,"bind('hamburger-menu-btn','click',",`for(const id of ['mo
 bind('hamburger-menu-btn','click',`);
 const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
+const cardMouseRuntime=readFileSync(new URL('./guest-card-mouse-actions.txt',import.meta.url),'utf8');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-card-mouse-actions-script">\n'+cardMouseRuntime+'\n</script>\n</body>');
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 html=replaceOnce(html,'<html lang="en" class="h-full">',()=>'<html lang="en" class="h-full" data-guest-version='+JSON.stringify(version)+'>');
 // Keep native number validation while requesting a decimal keyboard for core money entry.
