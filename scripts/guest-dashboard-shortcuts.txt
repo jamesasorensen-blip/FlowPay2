@@ -25,8 +25,8 @@ function initGuestDashboardShortcuts(){
  drawer.innerHTML='<div class="guest-drawer-header"><h2 id="guest-calculator-heading" class="font-bold text-lg">Future Paycheck Calculator</h2><button id="guest-calculator-close" type="button" aria-label="Close paycheck calculator">Close ✕</button></div><div id="guest-calculator-content"></div>';
  document.body.append(drawer);
  const source=$('view-calculator'),host=$('guest-calculator-content');let opener=null;
- function openCalculator(){if(drawer.open)return;opener=document.activeElement;while(source.firstChild)host.append(source.firstChild);drawer.showModal();calcPreview();$('calc-source-name').focus()}
- drawer.addEventListener('close',()=>{while(host.firstChild)source.append(host.firstChild);const target=opener?.isConnected?opener:$('guest-calculator-open');target?.focus()});
+ function openCalculator(event){if(drawer.open)return;opener=event.currentTarget;while(source.firstChild)host.append(source.firstChild);drawer.showModal();guestRememberCalculator(true);calcPreview();$('calc-source-name').focus()}
+ drawer.addEventListener('close',()=>{if(drawer.open)return;guestRememberCalculator(false);while(host.firstChild)source.append(host.firstChild);const target=opener?.isConnected?opener:$('guest-calculator-open');target?.focus()});
  $('guest-calculator-close').addEventListener('click',()=>drawer.close());
  $('form-paycheck-calc').addEventListener('submit',()=>{const count=state.paychecks.length;queueMicrotask(()=>{if(drawer.open&&state.paychecks.length>count)drawer.close()})},true);
 
