@@ -42,7 +42,7 @@ function initGuestDashboardShortcuts(){
   '<p id="guest-outlook-activity-empty" class="text-sm">New budget activity will appear here.</p>'+
   '<ul id="guest-outlook-activity" class="space-y-2 text-sm break-words"></ul>'+
   '<button type="button" id="guest-outlook-activity-open" class="fp-ui-btn" hidden>View recent activity</button></section>';
- $('metrics-grid')?.after(outlook);
+ ($('guest-upcoming-paychecks')||$('metrics-grid'))?.after(outlook);
  $('guest-outlook-open')?.addEventListener('click',()=>{
   document.querySelector('#app-sidebar [data-page="projection"]')?.click();
   const heading=document.querySelector('#view-projection h2');
