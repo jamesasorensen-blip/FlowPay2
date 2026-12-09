@@ -192,8 +192,6 @@ function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
     if (main && skipLink) {
       skipLink.addEventListener('click', event => {
         event.preventDefault();
-        const header = document.getElementById('header-page-title')?.closest('header');
-        main.style.scrollMarginTop = (header?.offsetHeight ?? 0) + 'px';
         main.focus({preventScroll: true});
         main.scrollIntoView({block: 'start'});
       });
