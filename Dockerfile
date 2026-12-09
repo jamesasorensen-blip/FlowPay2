@@ -15,6 +15,7 @@ COPY scripts/guest-fuel-vehicles.txt scripts/guest-vehicle-catalog.json.gz ./scr
 COPY scripts/station-logos/*.svg ./scripts/station-logos/
 COPY scripts/guest-recovery-*.txt ./scripts/
 COPY scripts/guest-financial-accuracy.txt ./scripts/
+COPY scripts/guest-financial-definitions.txt scripts/guest-card-mouse-actions.txt ./scripts/
 RUN node scripts/build-guest-demo.mjs
 EXPOSE 10000
 USER node
