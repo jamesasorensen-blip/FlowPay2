@@ -1,0 +1,57 @@
+(() => {
+  const selector = '[data-guest-action-card]';
+  const controls = 'button,a,input,select,textarea,label,summary,[role="button"],[contenteditable],[tabindex]';
+  const allowed = new Set([
+    'Edit account', 'Edit score', 'Edit asset',
+    'Edit station', 'Edit vehicle', 'Edit purchase',
+    'Edit return', 'Edit warranty', 'Edit list item',
+    'Edit product'
+  ]);
+
+  function primaryAction(card) {
+    const ids = {
+      'metric-card-balance': '#open-balance-btn',
+      'metric-card-savings': '#open-savings-btn',
+      'metric-card-activebills': 'button[aria-label="View bills for this month"]'
+    };
+    if (ids[card.id]) return card.querySelector(ids[card.id]);
+    return [...card.querySelectorAll('button')].find(button =>
+      button.closest(selector) === card &&
+      allowed.has(button.textContent.trim())
+    );
+  }
+
+  let start = null;
+
+  document.addEventListener('pointerdown', event => {
+    start = null;
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    const card = event.target.closest(selector);
+    if (!card) return; const control = event.target.closest(controls); if (control && control !== card && card.contains(control)) return;
+    start = { card, x: event.clientX, y: event.clientY };
+  }, true);
+
+  document.addEventListener('pointercancel', () => {
+    start = null;
+  }, true);
+
+  document.addEventListener('click', event => {
+    const previous = start;
+    start = null;
+    const card = event.target.closest(selector);
+    if (!card) return; const control = event.target.closest(controls); if (control && control !== card && card.contains(control)) return;
+    const action = primaryAction(card);
+    if (!action) return;
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    if (event.pointerType && event.pointerType !== 'mouse') return;
+    if (!previous || previous.card !== card || event.button !== 0) return;
+    if (Math.hypot(event.clientX - previous.x, event.clientY - previous.y) > 5) return;
+    if (window.getSelection()?.toString()) return;
+    if (action.disabled || action.getAttribute('aria-disabled') === 'true') return;
+
+    action.click();
+  }, true);
+})();
