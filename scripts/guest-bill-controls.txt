@@ -65,7 +65,10 @@ function initGuestBillControls(){
  #bills-table-body [data-bill-action]:active{transform:scale(.96);filter:brightness(.9)}
  #bills-table-body [data-bill-action]:focus-visible,#guest-icon-dialog button:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
  #bills-table-body .guest-bill-actions{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;padding:10px 0}
- .guest-bill-icon{font-size:24px;display:inline-block;margin-right:10px;vertical-align:middle}
+ #bills-table-body .guest-bill-name{display:flex;align-items:flex-start;gap:10px}
+ #bills-table-body .guest-bill-icon{flex:none;font-size:24px;line-height:1}
+ #bills-table-body .guest-bill-name-text{min-width:0;overflow-wrap:anywhere}
+ #bills-table-body .guest-paid-detail .guest-bill-name-text{text-decoration:line-through;text-decoration-thickness:2px}
  #guest-icon-dialog{border:0;border-radius:20px;padding:24px;max-width:440px;width:calc(100% - 24px);max-height:85vh;overflow:auto;color:#0f172a;background:white}
  #guest-icon-dialog::backdrop{background:rgb(15 23 42 / .75)}
  #guest-icon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
@@ -146,12 +149,21 @@ function initGuestBillControls(){
   searchCount.textContent=query?(matches?matches+(matches===1?' matching bill':' matching bills'):'No matching bills in this view.'):'';
  }
  search.addEventListener('input',filterBills);
- const oldRender=renderBills;renderBills=function(...args){const result=oldRender(...args);for(const row of $('bills-table-body').rows){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;row.dataset.billSearch=(bill.name+' '+bill.category).toLowerCase();['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const icon=guestBillIcon(bill),badge=document.createElement('span');badge.className='guest-bill-icon';badge.textContent=icon[1];badge.setAttribute('role','img');badge.setAttribute('aria-label',icon[2]);row.cells[0].prepend(badge);const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
+ const oldRender=renderBills;renderBills=function(...args){const result=oldRender(...args);for(const row of $('bills-table-body').rows){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;row.dataset.billSearch=(bill.name+' '+bill.category).toLowerCase();['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const icon=guestBillIcon(bill),badge=document.createElement('span');badge.className='guest-bill-icon';badge.textContent=icon[1];badge.setAttribute('role','img');badge.setAttribute('aria-label',icon[2]);const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
 const toggle=actions.querySelector('[data-bill-action="toggle"]');
 const paid=toggle?.textContent.trim()==='Undo';
 for(let i=0;i<5;i++){
- const detail=document.createElement('span');if(paid)detail.className='guest-paid-detail';
- while(row.cells[i].firstChild)detail.append(row.cells[i].firstChild);
+ const detail=document.createElement('span');
+ detail.classList.toggle('guest-paid-detail',paid);
+ if(i===0){
+  detail.classList.add('guest-bill-name');
+  const name=document.createElement('span');
+  name.className='guest-bill-name-text';
+  while(row.cells[i].firstChild)name.append(row.cells[i].firstChild);
+  detail.append(badge,name);
+ }else{
+  while(row.cells[i].firstChild)detail.append(row.cells[i].firstChild);
+ }
  row.cells[i].append(detail);
 }
 const status=row.cells[5];status.className=paid?'guest-status-paid':'guest-status-pending';status.textContent=paid?'✓ Paid':'Pending';
