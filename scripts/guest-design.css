@@ -132,3 +132,19 @@
 #next-bill-days {
   background: var(--guest-subtle);
 }
+
+#metric-card-savings {
+  justify-content: flex-start;
+}
+
+@media (min-width: 768px) {
+  @supports (grid-template-rows: subgrid) {
+    #metrics-grid > [data-metric-id] {
+      display: grid;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      row-gap: 0;
+      align-items: start;
+    }
+  }
+}
