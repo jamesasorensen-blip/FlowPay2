@@ -118,8 +118,8 @@
     view.innerHTML = '<div class="space-y-3 guest-surface"><h1 id="guest-returns-heading" tabindex="-1" class="text-xl font-bold">Returns &amp; Refunds</h1>' +
       '<div class="flex flex-wrap gap-2"><button type="button" data-add class="fp-ui-btn fp-primary">Register purchase</button>' +
       '<button type="button" data-import class="fp-ui-btn">Import completed purchase</button></div>' +
-      '<div data-summary class="grid grid-cols-2 lg:grid-cols-5 gap-2"></div><p class="text-sm text-slate-600 dark:text-slate-300">Received refunds are tracked here. Record a refund in the budget or apply it to its credit card when applicable.</p>' +
-      '<label>In-app warning lead time (days) <input data-days class="rounded bg-slate-100 dark:bg-slate-700 p-1 w-20" type="number" inputmode="numeric" min="0" max="365" step="1"></label>' +
+      '<div data-summary class="guest-refund-overview"></div><p class="text-sm text-slate-600 dark:text-slate-300">Tracking a refund here does not post it to your budget or credit card.</p>' +
+      '<details class="guest-projection-options"><summary>Return and warranty warnings</summary><label>In-app warning lead time (days) <input data-days class="rounded bg-slate-100 dark:bg-slate-700 p-1 w-20" type="number" inputmode="numeric" min="0" max="365" step="1"></label></details>' +
       '<div data-alerts aria-live="polite"></div><p role="status" data-message></p></div>' +
       '<div class="space-y-3 guest-surface"><h2 class="font-bold">Registered purchases</h2>' +
       '<div class="flex flex-wrap gap-2"><label>Search purchases <input type="search" data-search></label>' +
@@ -456,15 +456,19 @@
       const receipts = returns.flatMap(item => item.receipts);
       const actual = method => receipts.filter(entry => entry.method === method).reduce((sum,entry) => sum + entry.amount,0);
       const tiles = [
-        ['Expected refunds still outstanding',amount(knownPending) + (unknown ? ' · ' + unknown + ' without an estimate' : '')],
-        ['Received to original payment method',amount(actual(methods[0]))],
-        ['Store credit received',amount(actual(methods[1]))],
-        ['Return deadlines to review',String(book.purchases.filter(due).length)],
-        ['Active warranties',String(book.purchases.flatMap(p => p.warranties).filter(active).length)]
+        ['Money awaiting refund',unknown&&pending.length===unknown?'Amount unknown':amount(knownPending),'pending'],
+        ['Refunds to original payment method',amount(actual(methods[0])),'positive'],
+        ['Store credit received',amount(actual(methods[1])),'positive'],
+        ['Return deadlines to review',String(book.purchases.filter(due).length),'pending'],
+        ['Active warranties',String(book.purchases.flatMap(p => p.warranties).filter(active).length),'']
       ];
-      for (const [label,value] of tiles) {
-        const card = text('div','','rounded-xl bg-slate-100 dark:bg-slate-700 p-2 overflow-hidden');
+      if (!book.purchases.length) el('summary').append(text('p','Register a purchase to track its return window, refunds, and warranty.','guest-empty-note'));
+      for (const [label,value,tone] of book.purchases.length?tiles:[]) {
+        const card = text('div','','guest-finance-metric');
+        card.dataset.tone=tone;
+        card.classList.toggle('guest-finance-feature',label===tiles[0][0]);
         card.append(text('p',label,'text-sm'),text('strong',value,'break-words'));
+        if(label===tiles[0][0]&&unknown)card.append(text('p',unknown+' without an estimate','text-sm'));
         el('summary').append(card);
       }
       for (const purchase of book.purchases) {
@@ -484,7 +488,7 @@
       rows.sort((a,b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'deadline' ?
         (deadline(a) || '9999').localeCompare(deadline(b) || '9999') : b.date.localeCompare(a.date));
       for (const p of rows) {
-        const card = text('article','','space-y-2 rounded-xl border border-slate-200 dark:border-slate-700 p-3 break-words');
+        const card = text('article','','guest-record-row space-y-2 break-words');
         card.setAttribute('data-guest-action-card','');
         card.append(text('h3',p.name,'font-bold'),
           text('p',[p.retailer,p.seller,guestFormatDate(p.date),amount(p.price),p.quantity + ' purchased',

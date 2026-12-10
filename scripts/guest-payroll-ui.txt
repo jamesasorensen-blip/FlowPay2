@@ -81,7 +81,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   labelControl(hours,'Regular hours this pay period');
   labelControl(overtime,'Overtime hours this pay period');
   labelControl(flat,'Gross pay this period ($)');
-  const stateField=labelControl(states,'Employment state');
+  const stateField=labelControl(states,'State where you work');
   const withholdingField=labelControl(exemption,'Federal withholding status');
   essential.prepend(labelControl(name,'Employer'),labelControl(date,'Payday'),labelControl(mode,'How are you paid?'),stateField);
   const hourlyInputs=$('mode-hourly-inputs'), flatInputs=$('mode-flat-inputs');
@@ -207,19 +207,19 @@ document.addEventListener('DOMContentLoaded',()=>{
     node('h3','Other taxable earnings and bonus withholding','font-bold text-sm'),
     node('p','Allocate bonuses included in the overtime regular rate to their workweeks. For a separate bonus under the aggregate method, enter prior taxable wages and withholding, including earlier supplemental payments for the same reference period.'),supp,prior);
   essential.after(manualStatePanel);
-  preview.className='rounded-xl bg-indigo-50 dark:bg-indigo-950 p-4 sm:p-5 border border-indigo-200 dark:border-indigo-800';
-  preview.innerHTML='<p class="font-semibold">Estimated take-home pay</p>'+
-    '<p id="preview-net" class="text-3xl sm:text-4xl font-extrabold tabular-nums mt-1">?</p>'+
-    '<dl class="grid grid-cols-2 gap-3 mt-4 border-t border-indigo-200 dark:border-indigo-800 pt-3">'+
-    '<div><dt>Gross income</dt><dd id="preview-gross" class="font-semibold">?</dd></div>'+
-    '<div><dt>Total deductions</dt><dd id="preview-deductions" class="font-semibold">?</dd></div></dl>';
+  preview.className='guest-paycheck-estimate';
+  preview.innerHTML='<h3>Estimated take-home pay</h3>'+
+    '<p id="preview-net" class="guest-paycheck-net" hidden></p>'+
+    '<dl id="guest-paycheck-totals" hidden>'+
+    '<div><dt>Gross pay (before taxes)</dt><dd id="preview-gross"></dd></div>'+
+    '<div><dt>Taxes and deductions</dt><dd id="preview-deductions"></dd></div></dl>';
   const itemized=node('dl','','grid gap-2 grid-cols-1 sm:grid-cols-2');
   const status=node('p','','text-sm mt-3');
   status.id='guest-payroll-assumptions';
   const live=node('p','','sr-only');
   live.setAttribute('role','status');
   preview.append(status,live);
-  const breakdown=section('Withholding and deduction breakdown');
+  const breakdown=section('Tax and deduction breakdown');
   breakdown.append(itemized);
   const glossary=section('Paycheck terms');
   for(const term of Object.keys(guestFinancialDefinitions))glossary.append(guestFinancialDefinition(term));
@@ -285,7 +285,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     const take=key=>amount(key);
     try{
       if(!date.value)throw Error('Choose a payday to estimate your take-home pay.');
-      if(!code)throw Error('Choose your employment state to estimate take-home pay.');
+      if(!code)throw Error('Choose the state where you work to estimate take-home pay.');
       if(hourly&&(rate.value===''||hours.value===''))throw Error('Enter your hourly rate and regular hours for this pay period.');
       if(!hourly&&flat.value==='')throw Error('Enter your gross pay for this pay period.');
       const earnings=hourly?model.payByWeek(weeks.map(week=>({bonus:read(week.bonus),
@@ -310,10 +310,14 @@ document.addEventListener('DOMContentLoaded',()=>{
       $('preview-gross').textContent=money(result.gross/100);
       $('preview-deductions').textContent=money((result.gross-result.net)/100);
       $('preview-net').textContent=money(result.net/100);
+      $('preview-net').hidden=false;
+      $('guest-paycheck-totals').hidden=false;
+      preview.dataset.result=result.net>0?'positive':result.net<0?'negative':'zero';
+      breakdown.hidden=false;
       submit.disabled=result.net<=0;
       const filing=fields.filing.selectedOptions[0].textContent.toLowerCase();
       const assumptions=[
-        year+' withholding ? '+model.periods[input.frequency]+' pay periods per year',
+        year+' withholding · '+model.periods[input.frequency]+' pay periods per year.',
         input.federal.exempt?'Federal income tax withholding is set to exempt.':
           'Federal filing status: '+filing+(fields.multiple.checked?' (multiple jobs selected).':'.'),
         code==='NC'&&!input.state.allowances&&!input.state.extra&&!input.state.exempt?'Uses standard North Carolina withholding with zero allowances.':'',
@@ -337,7 +341,10 @@ document.addEventListener('DOMContentLoaded',()=>{
           medicare:result.medicare+result.additionalMedicare,other:result.preTax+result.postTax},
         withholding:{year:result.year,frequency:result.frequency,state:code,...(stateOmitted?{stateWithholdingOmitted:true}:{})}};
     }catch(error){
-      for(const id of ['preview-gross','preview-deductions','preview-net'])$(id).textContent='—';
+      for(const id of ['preview-gross','preview-deductions','preview-net'])$(id).textContent='';
+      $('preview-net').hidden=true;
+      $('guest-paycheck-totals').hidden=true;
+      breakdown.hidden=true;
       $('btn-submit-paycheck').disabled=true;
       status.textContent=error.message;
       itemized.replaceChildren();compareOutput.replaceChildren();
@@ -435,7 +442,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   form.addEventListener('input',calcPreview);
   form.addEventListener('change',()=>{
     calcPreview();
-    live.textContent=$('preview-net').textContent==='?'?status.textContent:
+    live.textContent=$('preview-net').hidden?status.textContent:
       'Estimated take-home pay '+$('preview-net').textContent+'. '+status.textContent;
   });
   calcPreview();

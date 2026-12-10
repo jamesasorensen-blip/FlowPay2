@@ -1,9 +1,6 @@
 /* Full Guest Financial Insights reference theme. */
 #view-financial-insights {
   color: var(--guest-ink);
-  background: var(--guest-subtle);
-  padding: var(--guest-space);
-  border-radius: var(--guest-radius);
 }
 .insight-overview { display: grid; gap: 1.5rem; }
 .insight-heading, .insight-period {
@@ -13,18 +10,18 @@
   gap: .75rem;
 }
 .insight-heading { justify-content: space-between; }
-.insight-heading h2 { font-size: clamp(1.5rem, 3vw, 2.25rem); font-weight: 650; line-height: 1.12; }
+.insight-heading h2 { font-size: var(--guest-heading); font-weight: 650; line-height: 1.3; }
 .insight-period label { display: grid; gap: .25rem; font-size: .875rem; }
 .insight-period select {
   min-height: 44px;
   padding: .45rem .6rem;
-  border: 1px solid var(--guest-border);
+  border: 1px solid var(--guest-field-border);
   border-radius: .5rem;
   background: var(--guest-surface);
   color: var(--guest-ink);
 }
 #view-financial-insights :focus-visible { outline: 2px solid var(--guest-focus); outline-offset: 3px; }
-.insight-group { border-top: 1px solid var(--guest-border); padding-top: 1rem; }
+.insight-group { border-top: 1px solid var(--guest-divider); padding-top: 1rem; }
 .insight-group h3 { font-size: 1.125rem; font-weight: 650; }
 .insight-note, .insight-metric p { color: var(--guest-muted); font-size: .875rem; line-height: 1.5; }
 .insight-metrics {
@@ -37,12 +34,18 @@
 [data-totals] .insight-metric strong { font-size: clamp(1rem, 2vw, 1.45rem); }
 .insight-favorable { color: var(--guest-positive); }
 .insight-unfavorable { color: var(--guest-negative); }
-[data-planned] .insight-metric:first-child strong { color: var(--guest-focus); }
-[data-planned] .insight-metric:nth-child(2) strong { color: var(--guest-potential); }
+.insight-note:empty,
+.insight-metrics:empty { display: none; }
+.insight-note + [data-insight-transactions] { margin-block-start: 0.5rem; }
+.insight-explanation { border-block-start: 1px solid var(--guest-divider); }
+.insight-explanation summary { min-block-size: 44px; padding-block: 0.65rem; cursor: pointer; font-weight: 650; }
+.insight-explanation :is(p, dl) { color: var(--guest-muted); font-size: var(--guest-text-small); line-height: 1.5; }
+.insight-explanation dl { margin-block-start: 0.75rem; display: grid; gap: 0.5rem; }
+.insight-explanation dt { color: var(--guest-ink); font-weight: 650; }
 .insight-history { padding: 1rem; border-radius: .75rem; background: var(--guest-surface); border: 1px solid var(--guest-border); }
 .insight-history summary { min-height: 44px; padding: .55rem 0; cursor: pointer; font-weight: 650; }
 .insight-history [data-history] > div { padding: .6rem 0; border-top: 1px solid var(--guest-border); }
-.insight-bar-income { background: var(--guest-focus); }
+.insight-bar-income { background: var(--guest-positive); }
 .insight-bar-expense { background: var(--guest-negative); }
 .insight-period > div { min-width: 0; }
 .insight-period select { max-inline-size: 100%; }

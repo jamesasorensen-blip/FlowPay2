@@ -98,17 +98,17 @@ function initGuestBillControls(){
  const style=document.createElement('style');style.textContent=`
  #bills-table-body tr[hidden]{display:none!important}
  #bills-table-body .guest-paid-detail{color:#94a3b8;text-decoration:line-through;text-decoration-thickness:2px;filter:grayscale(1)}
- #bills-table-body .guest-paid-detail .guest-bill-icon{position:relative;opacity:.55}
+ #bills-table-body .guest-paid-detail .guest-bill-icon{position:relative;opacity:.8}
  #bills-table-body .guest-paid-detail .guest-bill-icon::after{content:'';position:absolute;left:0;right:0;top:50%;border-top:2px solid #94a3b8}
- #bills-table-body .guest-status-paid{color:#15803d;font-weight:700;text-decoration:none}
- #bills-table-body .guest-status-pending{color:#c2410c;font-weight:700;text-decoration:none}
- .dark #bills-table-body .guest-status-paid{color:#4ade80}
- .dark #bills-table-body .guest-status-pending{color:#fb923c}
+ #bills-table-body .guest-status-paid{color:var(--guest-positive);font-weight:700;text-decoration:none}
+ #bills-table-body .guest-status-pending{color:var(--guest-obligation);font-weight:700;text-decoration:none}
 
- #bills-table-body [data-bill-action]{min-height:48px;min-width:64px;padding:12px 16px;border-radius:12px;font-weight:700;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;margin:0;touch-action:manipulation}
- #bills-table-body [data-bill-action="delete"]{background:#fff1f2;border-color:#fecdd3;color:#be123c}
+ #bills-table-body [data-bill-action]{min-height:44px;min-width:64px;padding:8px 12px;border-radius:10px;font-weight:650;border:1px solid var(--guest-divider);background:var(--guest-action-surface);color:var(--guest-focus);margin:0;touch-action:manipulation}
+ #bills-table-body [data-bill-action="delete"]{background:var(--guest-shortfall-surface);color:var(--guest-negative)}
+ #bills-table-body [data-bill-action="toggle"][data-bill-payment="pending"]{background:var(--guest-positive-surface);color:var(--guest-positive)}
+ #bills-table-body [data-bill-action="edit"]{background:var(--guest-surface);color:var(--guest-ink);border-color:var(--guest-field-border)}
  #bills-table-body [data-bill-action]:active{transform:scale(.96);filter:brightness(.9)}
- #bills-table-body [data-bill-action]:focus-visible,#guest-icon-dialog button:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+ #bills-table-body [data-bill-action]:focus-visible,#guest-icon-dialog button:focus-visible{outline:3px solid var(--guest-focus);outline-offset:3px}
  #bills-table-body .guest-bill-actions{display:flex;gap:12px;justify-content:flex-end;flex-wrap:wrap;padding:10px 0}
  .guest-bill-name{display:flex;align-items:flex-start;gap:10px}
  .guest-bill-name .guest-bill-icon{flex:none;font-size:24px;line-height:1}
@@ -232,9 +232,9 @@ const status=row.cells[5];status.className=paid?'guest-status-paid':'guest-statu
 for(const button of actions.querySelectorAll('button')){
  button.type='button';const action=button.dataset.billAction;const label=action==='toggle'?(paid?'Mark unpaid':'Mark paid'):button.textContent.trim();
  const mark=document.createElement('span');mark.setAttribute('aria-hidden','true');mark.style.marginRight='6px';
- if(action==='toggle'){button.setAttribute('aria-label',label+': '+bill.name);mark.textContent=paid?'↶':'✓';mark.style.color='#15803d'}
+ if(action==='toggle'){button.dataset.billPayment=paid?'paid':'pending';button.setAttribute('aria-label',label+': '+bill.name);mark.textContent=paid?'↶':'✓'}
  else if(action==='edit'){mark.innerHTML='<i class="fa-solid fa-pencil" aria-hidden="true"></i>'}
- else if(action==='delete'){mark.textContent='✕';mark.style.color='#dc2626'}
+ else if(action==='delete'){mark.textContent='✕'}
  button.replaceChildren(mark,document.createTextNode(label));
 }
 }filterBills();return result};

@@ -16,8 +16,14 @@
     function fuel() {
       const trip=book.fuelTrip??{gallons:10,mpg:25,grade:'Regular',reference:'',location:''};
       const budget=book.budgets[budgetMonth()]?.Fuel, actual=spent('Fuel');
-      body.append(monthControl(),node('p','Fuel spending for selected month '+dollars(actual)+' · Remaining fuel budget '+dollars(budget==null?null:budget-actual)),
-        button('Record fuel price',fuelEditor),button('Set fill-up comparison',()=>edit('Fuel comparison',[
+      const overview=node('div','','guest-finance-support');
+      for(const [label,value] of [['Fuel spending for selected month',actual],['Remaining fuel budget',budget==null?null:budget-actual]]){
+        const metric=node('div','','guest-finance-metric');
+        metric.dataset.tone=value<0?'shortfall':'';
+        metric.append(node('p',label),node('strong',value===null?'Set a fuel budget':dollars(value)));overview.append(metric);
+      }
+      body.append(monthControl(),overview,
+        button('Record fuel price',fuelEditor,true),button('Set fill-up comparison',()=>edit('Fuel comparison',[
           ['gallons','Gallons needed',['number','0.01',1000,'0.01'],true],
           ['mpg','Vehicle miles per gallon',['number','0.01',1000,'0.01']],
           ['grade','Fuel grade',grades,true],['location','Comparison location'],

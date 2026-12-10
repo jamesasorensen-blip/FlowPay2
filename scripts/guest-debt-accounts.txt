@@ -44,8 +44,10 @@
     }
     function accounts() {
       const total=book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),0);
-      const overview=tag('div','','grid gap-3 sm:grid-cols-2');
-      overview.append(box('Total owed',dollars(total)),
+      const overview=tag('div','','guest-planner-overview');
+      const owed=tag('div','','guest-finance-feature');
+      owed.append(tag('p','Total owed'),tag('strong',dollars(total)));
+      overview.append(owed,
         box('Credit card utilization',percent(utilization(book.accounts))+' · Cards with a recorded limit'));
       body.append(tag('h2','Debt accounts','font-bold'),overview,
         button('Add credit card',()=>accountEditor(null,debtTypes[0])),button('Add loan',()=>accountEditor(null,debtTypes[1])));
@@ -59,7 +61,7 @@
           (a.origination?' · Opened '+date(a.origination):'')+(a.maturity?' · Matures '+date(a.maturity):'')));
         const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
         item.append(tag('p','Scheduled payment: '+dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
-          (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold text-amber-700 dark:text-amber-300':''),
+          (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold '+(a.due<day()?'guest-record-overdue':'guest-record-pending'):''),
           button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),
           button('Record payment',()=>recordPayment(a)));
         if(!a.archived)item.setAttribute('data-guest-action-card','');

@@ -133,7 +133,9 @@
       frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
       frame.referrerPolicy='no-referrer';
       frame.style.cssText='display:block;width:100%;height:170px;border:0';
-      overview.append(frame,button('Add gas station',()=>stationEditor()));
+      const addStation=button('Add gas station',()=>stationEditor());
+      addStation.classList.add('fp-primary');
+      overview.append(addStation,frame);
       body.append(overview,vehiclePanel(data));
 
       const controls=node('div','','grid grid-cols-1 gap-2 sm:grid-cols-2');

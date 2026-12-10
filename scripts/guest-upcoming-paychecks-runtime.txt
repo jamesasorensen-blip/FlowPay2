@@ -72,9 +72,8 @@ function initGuestPaychecks(){
   field('name').focus();
  }
  modal.addEventListener('close',()=>{
-  const fallback=document.getElementById('guest-next-paycheck-manage');
   const target=opener?.isConnected&&opener.getClientRects().length&&!opener.closest('[inert]')?opener:
-   field('open').getClientRects().length?field('open'):fallback;
+   field('open');
   target?.focus();
  });
  form.addEventListener('input',clearPaycheckError);
@@ -129,13 +128,9 @@ function initGuestPaychecks(){
   const list=document.getElementById('guest-pay-list');list.replaceChildren();
   const today=day(),pays=upcoming();
   const nextExpected=pays.find(pay=>pay.status==='actual'&&pay.date>=today);
-  const nextLabel=document.getElementById('guest-next-expected-paycheck');
-  if(nextLabel)nextLabel.textContent=nextExpected
-   ? 'Next expected paycheck: '+money(nextExpected.amount)+' on '+guestFormatDate(nextExpected.date)
-   : 'No expected paycheck scheduled';
   if(!pays.length){const empty=document.createElement('p');empty.className='text-sm text-slate-500';empty.textContent='No upcoming paychecks. Add one here or in the Future Paycheck Calculator.';list.append(empty)}
   for(const p of pays){const row=document.createElement('div');row.className='flex justify-between items-center gap-2 border-b border-slate-200 dark:border-slate-700 py-2';
-   const details=document.createElement('div');details.className='min-w-0';const name=document.createElement('div');name.className='font-semibold break-words';name.textContent=escText(p.name);const meta=document.createElement('div');meta.className='text-xs text-slate-500 dark:text-slate-300';meta.append(document.createTextNode(p.date+' · '));if(p.date<day()){const overdue=document.createElement('span');overdue.className='text-red-600 dark:text-red-400 font-semibold';overdue.textContent=p.status==='actual'?'Overdue · Excluded from confirmed cash':'Past planned date';meta.append(overdue,document.createTextNode(' · '));}meta.append(document.createTextNode(p.status==='potential'?'Potential':'Actual (expected)'));details.append(name,meta);
+   const details=document.createElement('div');details.className='min-w-0';const name=document.createElement('div');name.className='font-semibold break-words';name.textContent=escText(p.name);const meta=document.createElement('div');meta.className='text-xs text-slate-500 dark:text-slate-300';meta.append(document.createTextNode(p.date+' · '));if(p.date<day()){const overdue=document.createElement('span');overdue.className='text-red-600 dark:text-red-400 font-semibold';overdue.textContent=p.status==='actual'?'Overdue · Excluded from confirmed cash':'Past planned date';meta.append(overdue,document.createTextNode(' · '));}meta.append(document.createTextNode(p===nextExpected?'Next expected':p.status==='potential'?'Potential':'Actual (expected)'));details.append(name,meta);
    const edit=document.createElement('button');edit.type='button';edit.className='fp-ui-btn shrink-0';edit.replaceChildren();const amountLabel=document.createElement('span');amountLabel.className='text-emerald-600 dark:text-emerald-400 font-bold';amountLabel.textContent=money(p.amount);edit.append(amountLabel,document.createTextNode(' · Edit'));edit.addEventListener('click',()=>open(p));const actions=document.createElement('div');actions.className='flex flex-wrap justify-end gap-2';actions.append(edit);if(p.status==='actual'){const received=document.createElement('button');received.type='button';received.className='fp-ui-btn fp-primary';received.textContent=p.date<day()?'Reconcile deposit':'Mark Received';received.addEventListener('click',()=>{const current=state.paychecks.find(q=>String(q.id)===String(p.id));if(current?.status==='actual'){receive(current.id);$('receive-paycheck-date').value=current.date<day()?'':day();}});actions.append(received);}row.append(details,actions);list.append(row)}
   const end=plusDays(today,Number(window.flowpayChartDays)||60);
   const summary=guestExpectedCashSummary(today,end);
@@ -155,7 +150,6 @@ function initGuestPaychecks(){
   addText('. Current Safe to Spend excludes money not yet received.');
  }
  document.getElementById('guest-pay-open').addEventListener('click',()=>open(null));
- document.getElementById('guest-next-paycheck-manage')?.addEventListener('click',()=>open(null));
  field('close').addEventListener('click',()=>modal.close());
  modal.addEventListener('click',event=>{
   if(event.target!==modal)return;

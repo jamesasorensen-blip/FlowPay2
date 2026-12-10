@@ -157,8 +157,8 @@
       });
     }
     function lists() {
-      body.append(button('New shopping list',()=>listEditor()));
-      if(!book.lists.length)return;
+      body.append(button('New shopping list',()=>listEditor(),true));
+      if(!book.lists.length){body.append(node('p','Create a list to compare the cost of buying your items at different stores.','guest-empty-note'));return;}
       const select=node('select','',inputClass), label=node('label','Shopping list');
       for(const list of book.lists)select.add(new Option(list.name,list.id));
       const list=book.lists.find(l=>l.id===basketId)??book.lists[0];

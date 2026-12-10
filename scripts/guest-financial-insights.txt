@@ -121,17 +121,31 @@
         <section class="insight-group" aria-labelledby="insight-month-title">
           <h3 id="insight-month-title">Your month</h3>
           <div data-totals class="insight-metrics"></div>
+          <p data-totals-note class="insight-note"></p>
+          <button type="button" class="fp-ui-btn" data-insight-transactions>Open Transactions</button>
         </section>
         <section class="insight-group" aria-labelledby="insight-comparison-title">
           <h3 id="insight-comparison-title">Compared with last month</h3>
           <p data-comparison-period class="insight-note"></p>
           <div data-comparison class="insight-metrics"></div>
+          <p data-comparison-note class="insight-note"></p>
         </section>
         <section class="insight-group" aria-labelledby="insight-ahead-title">
           <h3 id="insight-ahead-title">Income yet to arrive</h3>
           <div data-planned class="insight-metrics"></div>
+          <p data-planned-note class="insight-note"></p>
         </section>
-        <p class="insight-note">Totals include received paychecks and manual cash activity. Tax-only entries, marked transfers, and bill schedule checkmarks are excluded. Missing amounts indicate there are no qualifying records.</p>
+        <details class="insight-explanation">
+          <summary>How these totals are calculated</summary>
+          <p>Totals include received paychecks and recorded cash transactions. They exclude tax-only entries, marked transfers, and changes to bill schedule checkmarks. Linked refunds reduce recorded expenses. Debt payments count only their interest and fees here.</p>
+          <dl>
+            <div><dt>Remaining income</dt><dd>Recorded income minus expenses, plus unlinked refunds.</dd></div>
+            <div><dt>Savings rate</dt><dd>Remaining income as a share of recorded income. This does not measure deposits to savings accounts.</dd></div>
+            <div><dt>Expected income</dt><dd>Paychecks scheduled as expected for the selected month.</dd></div>
+            <div><dt>Potential income</dt><dd>Paychecks marked as uncertain for the selected month.</dd></div>
+            <div><dt>Month-to-month comparison</dt><dd>For the current month, both periods use the same number of days. A percentage requires a positive prior amount.</dd></div>
+          </dl>
+        </details>
       </section>
       <details class="insight-history">
         <summary>Income and expense history</summary>
@@ -140,6 +154,7 @@
     dashboard.after(view);
     const renderDetails = guestMountInsightDetails(view);
     const region = name => view.querySelector('[data-' + name + ']');
+    view.querySelector('[data-insight-transactions]').addEventListener('click',()=>guestOpenTransactions());
     const year = region('year'), month = region('month');
     const dateLabel = new Intl.DateTimeFormat('en-US', {month: 'long', year: 'numeric', timeZone: 'UTC'});
     const monthLabel = key => dateLabel.format(new Date(key + '-01T00:00:00Z'));
@@ -149,26 +164,33 @@
       const value = String(i).padStart(2, '0');
       month.add(new Option(monthLabel('2026-' + value).split(' ')[0], value));
     }
-    function tile(label, value) {
+    function tile(label, value, tone) {
       const box = document.createElement('div');
       box.className = 'insight-metric';
+      if(label==='Remaining income')box.classList.add('guest-finance-feature');
       const title = document.createElement('p'), amount = document.createElement('strong');
       title.textContent = label;
       amount.textContent = value;
+      if (tone) amount.className = tone;
       box.append(title, amount);
       return box;
     }
     function comparisonTile(label, change, expense = false) {
-      if (change === null) return tile(label, 'Not enough recorded history');
       const {cents, percent: rate} = change;
       const signed = cents > 0 ? '+' : cents < 0 ? '−' : '';
       const box = tile(label, (cents > 0 ? '↑ ' : cents < 0 ? '↓ ' : '→ ') + signed +
-        money(Math.abs(cents) / 100) + (rate === null ? ' · Percentage unavailable' : ' · ' + signed + percent.format(Math.abs(rate))));
+        money(Math.abs(cents) / 100) + (rate === null ? '' : ' · ' + signed + percent.format(Math.abs(rate))));
+      if(rate!==null&&Math.abs(rate)<=1&&cents){
+        const chart=document.createElement('div');chart.className='guest-comparison-track';chart.setAttribute('aria-hidden','true');
+        const bar=document.createElement('span');bar.style.inlineSize=Math.abs(rate)*100+'%';
+        bar.dataset.direction=cents<0?'decrease':'increase';chart.append(bar);box.append(chart);
+      }
       if (cents) {
         const favorable = expense ? cents < 0 : cents > 0;
-        box.lastElementChild.className = favorable
+        const amount=box.querySelector('strong');
+        amount.className = favorable
           ? 'insight-favorable' : 'insight-unfavorable';
-        box.lastElementChild.setAttribute('aria-label', (favorable ? 'Favorable change: ' : 'Unfavorable change: ') + box.lastElementChild.textContent);
+        amount.setAttribute('aria-label', (favorable ? 'Favorable change: ' : 'Unfavorable change: ') + amount.textContent);
       }
       return box;
     }
@@ -178,6 +200,10 @@
         key < today.slice(0, 7) ? insightsMonthDays(key) : key === today.slice(0, 7) ? Number(today.slice(8)) : 0));
       const max = Math.max(1, ...values.flatMap(t => [t.income, Math.abs(t.expense)]));
       region('history').replaceChildren();
+      if (!values.some(value => value.income !== null || value.expense !== null)) {
+        region('history').textContent = 'Recorded income and expenses will appear here once you add them.';
+        return;
+      }
       for (const [i, key] of months.entries()) {
         const row = document.createElement('div'), title = document.createElement('p');
         title.className = 'text-sm font-semibold';
@@ -187,6 +213,7 @@
           const item = document.createElement('div'), text = document.createElement('span');
           item.className = 'flex items-center gap-2 text-xs';
           text.className = 'insight-history-label';
+          if (values[i][kind] === null) continue;
           text.textContent = (kind === 'expense' && values[i][kind] < 0 ? 'Net expense credit' : label) + ': ' + format(values[i][kind]);
           item.append(text);
           if (values[i][kind] !== null) {
@@ -198,7 +225,7 @@
           }
           row.append(item);
         }
-        region('history').append(row);
+        if (row.childElementCount>1) region('history').append(row);
       }
     }
     function renderInsights() {
@@ -213,14 +240,31 @@
       const selected = year.value + '-' + month.value;
       const result = insightsComparison(rows, selected, today);
       const {totals} = result;
-      region('totals').replaceChildren(tile('Received income', format(totals.income)),
-        tile('Recorded expenses', format(totals.expense)), ...((totals.refund !== null) ? [tile('Unlinked refunds', format(totals.refund))] : []), tile('Remaining income', format(totals.remaining)),
-        tile('Savings rate', totals.savingsRate === null ? 'Unavailable' : percent.format(totals.savingsRate)));
+      const signedTone = value => value > 0 ? 'insight-favorable' : value < 0 ? 'insight-unfavorable' : '';
+      const tiles = [
+        ['Remaining income',totals.remaining,signedTone(totals.remaining)],
+        ['Received income',totals.income,'insight-favorable'],
+        ['Recorded expenses',totals.expense],
+        ['Unlinked refunds',totals.refund,'insight-favorable']
+      ].filter(([,value])=>value!==null).map(([label,value,tone])=>tile(label,format(value),tone));
+      if (totals.savingsRate!==null) tiles.push(tile('Savings rate',percent.format(totals.savingsRate),signedTone(totals.savingsRate)));
+      region('totals').replaceChildren(...tiles);
+      region('totals-note').textContent = totals.remaining===null
+        ? 'Record income and expenses for this month to see what remains and calculate your savings rate.' : '';
+      view.querySelector('[data-insight-transactions]').hidden = totals.remaining!==null;
       region('comparison-period').textContent = result.partial
         ? 'Compared with ' + monthLabel(result.previous) + ' for days 1–' + result.comparableDay + ' in both months.'
         : 'Compared with ' + monthLabel(result.previous) + '.';
-      region('comparison').replaceChildren(comparisonTile('Income change', result.income), comparisonTile('Expense change', result.expense, true));
-      region('planned').replaceChildren(tile('Expected income', format(totals.expected)), tile('Potential income', format(totals.potential)));
+      const comparisons = [];
+      if (result.income!==null) comparisons.push(comparisonTile('Income change',result.income));
+      if (result.expense!==null) comparisons.push(comparisonTile('Expense change',result.expense,true));
+      region('comparison').replaceChildren(...comparisons);
+      region('comparison-note').textContent = comparisons.length<2
+        ? 'Changes appear when the same category has recorded activity in both periods.' : '';
+      region('planned').replaceChildren(...[['Expected income',totals.expected,'insight-favorable'],['Potential income',totals.potential]]
+        .filter(([,value])=>value!==null).map(([label,value,tone])=>tile(label,format(value),tone)));
+      region('planned-note').textContent = totals.expected===null&&totals.potential===null
+        ? 'Schedule a paycheck from the Dashboard to see planned income for this month.' : '';
       history(rows, selected, today);
       renderDetails(rows, selected, today);
     }

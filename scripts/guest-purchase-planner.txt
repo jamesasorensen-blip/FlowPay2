@@ -102,11 +102,13 @@
         <div class="flex flex-wrap justify-between gap-3"><h2 id="guest-purchase-planner-heading" tabindex="-1" class="text-xl font-bold">Planned purchases</h2>
         <button type="button" class="fp-ui-btn fp-primary" data-add>Add purchase</button></div>
         <p data-storage role="status"></p>
-        <div data-summary class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div><p class="text-sm text-slate-600 dark:text-slate-300">This estimate uses the next occurrence of each selected purchase, including tax and shipping.</p>
+        <div data-summary class="guest-planner-overview"></div>
         <p data-affordability role="status"></p>
+        <details class="guest-projection-options"><summary>Projection options</summary>
+        <p class="text-sm">Estimates include the next occurrence, tax, and shipping for each selected purchase.</p>
         <label class="block"><input type="checkbox" data-recurring-toggle> Include all scheduled purchases through the projection horizon</label>
         <p data-recurring role="status"></p>
-        <p data-horizon class="text-sm text-slate-500 dark:text-slate-300"></p>
+        <p data-horizon class="text-sm text-slate-500 dark:text-slate-300"></p></details>
         <button type="button" class="fp-ui-btn" data-column-toggle aria-expanded="false" aria-controls="guest-purchase-table">Show purchase details</button><div class="overflow-x-auto" tabindex="0" role="region" aria-label="Planned purchases table" id="guest-purchase-table">
           <table class="w-full text-sm text-left">
             <thead><tr></tr></thead><tbody data-rows></tbody>
@@ -250,9 +252,10 @@
       button.onclick = handler;
       return button;
     }
-    function tile(label,value) {
+    function tile(label,value,tone='') {
       const box = document.createElement('div'), name = document.createElement('p'), amount = document.createElement('strong');
-      box.className = 'rounded-xl bg-slate-100 dark:bg-slate-700 p-3';
+      box.className = 'guest-finance-metric';
+      box.dataset.tone=tone;
       name.className = 'text-sm'; name.textContent = label; amount.textContent = value;
       box.append(name,amount);
       return box;
@@ -418,8 +421,18 @@
       const flow = funding();
       const selected = book.plans.filter(plan => plan.next && plan.selected);
       const cost = selected.reduce((sum,plan) => sum + purchaseTotal(plan),0);
-      el('summary').replaceChildren(tile('Current Safe to Spend',dollars(flow.now)),tile('Selected purchase estimate',dollars(cost)),
-        tile('Safe to Spend after purchases',dollars(flow.now-cost)),tile('Additional funds needed',dollars(selected.length ? Math.max(0,cost-flow.now) : 0)));
+      const after=flow.now-cost;
+      const outcome=tile('Safe to Spend after selected purchases',dollars(after),after<0?'shortfall':after>0?'positive':'');
+      outcome.classList.add('guest-finance-feature');
+      const details=document.createElement('div');details.className='guest-finance-support';
+      details.append(tile('Current Safe to Spend',dollars(flow.now)),tile('Selected purchase cost',dollars(cost)));
+      if(selected.length&&after<0)details.append(tile('Additional funds needed',dollars(-after),'shortfall'));
+      if(selected.length&&flow.now>0&&after>=0){
+        const split=document.createElement('div');split.className='guest-finance-split';split.setAttribute('aria-hidden','true');
+        const remaining=document.createElement('span');remaining.style.inlineSize=100*after/flow.now+'%';split.append(remaining);
+        outcome.append(split);
+      }
+      el('summary').replaceChildren(outcome,details);
       el('affordability').textContent = selected.length ? status(cost,flow) : 'Select purchases to check affordability.';
       el('horizon').textContent = 'Through ' + displayDate(flow.end) +
         '. Expected income uses scheduled paychecks. Potential pay is conditional.';

@@ -14,7 +14,7 @@
     const view=document.createElement('section');
     view.id='view-'+page;
     view.className='app-view guest-tool hidden';
-    view.innerHTML='<div class="guest-surface space-y-3"><h1 id="guest-shopping-heading" tabindex="-1" class="text-xl font-bold">Smart Shopping</h1><div data-tabs role="tablist" aria-label="Smart Shopping tools" class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"></div><p role="status"></p><div data-content id="guest-shopping-panel" role="tabpanel" tabindex="0" class="space-y-3"></div></div>';
+    view.innerHTML='<div class="guest-surface space-y-3"><h1 id="guest-shopping-heading" tabindex="-1">Smart Shopping</h1><div data-tabs role="tablist" aria-label="Smart Shopping tools" class="guest-shopping-tabs"></div><p role="status"></p><div data-content id="guest-shopping-panel" role="tabpanel" tabindex="0" class="space-y-3"></div></div>';
     dashboard.after(view);
     const tabs=view.querySelector('[data-tabs]'), body=view.querySelector('[data-content]');
     const status=message=>{view.querySelector('[role=status]').textContent=message;};
@@ -30,14 +30,14 @@
       if(style)el.className=style;
       return el;
     }
-    function button(text,fn) {
-      const b=node('button',text,'fp-ui-btn');
+    function button(text,fn,primary=false) {
+      const b=node('button',text,primary?'fp-ui-btn fp-primary':'fp-ui-btn');
       b.type='button';
       b.onclick=async()=>{try{await fn();}catch(e){status(e.message);}};
       return b;
     }
     function card(title,detail) {
-      const result=node('article','','rounded-xl bg-slate-100 dark:bg-slate-700 p-3 space-y-2 break-words');
+      const result=node('article','','guest-record-row space-y-2 break-words');
       result.append(node('h3',title,'font-bold'),node('p',detail));
       return result;
     }

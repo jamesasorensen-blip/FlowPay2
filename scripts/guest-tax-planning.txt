@@ -63,6 +63,13 @@ planningButton.type='button';
 planningButton.className='fp-ui-btn';
 planningButton.textContent='2026 tax planning';
 seButton.after(planningButton);
+for(const [tool,icon] of [[add,'file-circle-plus'],[bulkButton,'file-lines'],[freelanceButton,'briefcase'],
+ [expenseButton,'receipt'],[seButton,'calculator'],[planningButton,'calendar-days']]){
+ const glyph=document.createElement('i');
+ glyph.className='fa-solid fa-'+icon;
+ glyph.setAttribute('aria-hidden','true');
+ tool.prepend(glyph);
+}
 const planning=document.createElement('dialog');
 planning.setAttribute('aria-labelledby','guest-tax-planning-title');
 planning.className=dialog.className;

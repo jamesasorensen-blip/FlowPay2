@@ -1,0 +1,212 @@
+function guestFullSample() {
+  const today = day();
+  const relative = offset => plusDays(today, offset);
+  const [year, month] = today.split('-').map(Number);
+  const monthDate = (offset, date) => new Date(Date.UTC(year, month - 1 + offset,
+    offset === 0 ? Math.min(date, Number(today.slice(-2))) : date)).toISOString().slice(0, 10);
+  const id = name => 'sample23-' + name;
+  const mainEmployer = 'Riverbend Medical Center';
+  const secondEmployer = 'Juniper Event Staffing';
+  const address = 'Sample district, Raleigh';
+  const budget = guestSample();
+  const transactions = budget.manualTransactions;
+  const paidCash = (name, label, type, amount, date, extra = {}) => ({
+    id: id(name), name: label, type, amount, date, affectsBalance: true, ...extra
+  });
+  const received = (name, employer, date, amount, taxBreakdown) => ({
+    id: id(name), name: employer, date, amount, status: 'received', ...(taxBreakdown ? {taxBreakdown} : {})
+  });
+
+  budget.paychecks[0].name = mainEmployer;
+  budget.paychecks.push(
+    {id:id('second-expected'),name:secondEmployer,date:relative(12),amount:410,status:'actual'},
+    {id:id('extra-shift'),name:secondEmployer,date:relative(16),amount:188,status:'potential'}
+  );
+  const checkDetails = {gross:230000,federal:16000,stateTax:7000,socialSecurity:14260,medicare:3335,other:4405};
+  const months = [-3,-2,-1,0];
+  const shifts = [];
+  for (const offset of months) {
+    const key = String(offset + 3);
+    const check = received('weekly-' + key,mainEmployer,monthDate(offset,3),1850,checkDetails);
+    budget.paychecks.push(check,received('event-' + key,secondEmployer,monthDate(offset,6),410 + 15 * offset));
+    if (offset < 0) budget.paychecks.push(received('weekly-late-' + key,mainEmployer,monthDate(offset,17),1850,checkDetails));
+    const recurring = [
+      ['rent','Apartment rent',950,'Housing',1],['market','Grocery market',134 + 8 * (offset + 3),'Groceries',3],
+      ['fuel','Fuel fill-up',44 + offset,'Fuel',4],['bus','Bus fare',12,'Transportation',4],['utility','Electric bill',145,'Utilities',5],
+      ['dining','Dinner with friends',38,'Dining',6],['music','Music subscription',12,'Subscriptions',7],
+      ['cinema','Cinema tickets',24,'Entertainment',8]
+    ];
+    if (offset < 0) recurring.push(
+      ['childcare','After-school care',450,'Childcare',12],['travel','Weekend family visit',175,'Travel',16],
+      ['internet','Internet and mobile',115,'Utilities',13],['medical','Medical and dental',175,'Health',14],
+      ['restock','Household groceries',220,'Groceries',18],['student','Student loan payment',260,'Debt',19],
+      ['car','Car payment',440,'Transportation',20],['insurance','Car insurance',180,'Insurance',21],
+      ['savings','Transfer to emergency savings',200,'Transfer',22]
+    );
+    for (const [keyName,label,amount,category,date] of recurring) {
+      transactions.push(paidCash(keyName+'-'+key,label,'expense',amount,monthDate(offset,date),{category}));
+    }
+    const shiftDates = Array.from({length:offset===0?Number(today.slice(-2)):28},(_,index)=>monthDate(offset,index+1));
+    for (const date of shiftDates) {
+      const weekday=new Date(date+'T00:00:00Z').getUTCDay();
+      if (weekday>0&&weekday<6) shifts.push({
+        id:id('shift-'+date),employer:mainEmployer,date,minutes:weekday===5?510:480
+      });
+    }
+    for(const date of [2,6])shifts.push({id:id('event-shift-'+key+'-'+date),employer:secondEmployer,date:monthDate(offset,date),minutes:540});
+  }
+  budget.taxHistory = [
+    {...received('historical','Northfield Community Co-op',relative(-118),1850,checkDetails),taxOnly:true}
+  ];
+  budget.taxFreelance = [{id:id('freelance'),client:'Oak Street Studio',date:relative(-17),gross:480,expenses:35}];
+  budget.taxBusinessExpenses = [{id:id('freelance-software'),name:'Layout software',date:relative(-14),amount:32,businessPercent:75,category:'Software'}];
+  budget.payrollPreferences = {
+    tax:{filing:'single',exemption:'standard',multiple:false,credits:'0',extra:'0'},
+    lastEmployer:mainEmployer,
+    employers:[
+      {name:mainEmployer,settings:{mode:'hourly',frequency:'biweekly',state:'NC',rate:'28.75',multiplier:'1.5'}},
+      {name:secondEmployer,settings:{mode:'hourly',frequency:'weekly',state:'NC',rate:'25.50',multiplier:'1.5'}}
+    ]
+  };
+  budget.bills.push(
+    {id:id('internet-bill'),name:'Home internet',amount:65,category:'Utilities',dueDate:relative(-2),frequency:'monthly'},
+    {id:id('card-bill'),name:'Everyday Rewards minimum',amount:45,category:'Debt',dueDate:relative(11),frequency:'monthly'}
+  );
+  budget.paidOccurrences = [id('internet-bill')+'|'+relative(-2)];
+  transactions.push(paidCash('internet-payment','Home internet','expense',65,relative(-2),{category:'Utilities'}));
+  transactions.push(paidCash('savings-transfer','Transfer to emergency savings','expense',200,relative(-8),{category:'Transfer'}));
+
+  const payment = paidCash('card-payment','Payment to Everyday Rewards','expense',75,relative(-15),
+    {source:'debt-payment',principal:6800,interest:700,fees:0,billKey:'',billAllocation:0});
+  transactions.push(payment);
+  const card = (key,name,balance,limit,apr,min,due) => ({
+    id:id(key),name,type:'Credit card',issuer:'Fictional Community Credit',frequency:'Monthly',balance,limit,apr,
+    payment:min,due:relative(due),promo:null,promoEnd:'',annual:0,history:[{date:today,balance}],events:[]
+  });
+  const rewards = card('card','Everyday Rewards',117200,480000,1999,4500,11);
+  rewards.events.push(payment);
+  rewards.history.unshift({date:relative(-30),balance:124000});
+  rewards.billId = id('card-bill');
+  const credit = {
+    accounts:[rewards,card('card-two','Transit Cash Back',42600,250000,2299,2800,21)],
+    assets:[{id:id('savings'),name:'Emergency savings',value:174000,type:'Savings'}],
+    scores:[{id:id('score'),date:relative(-10),bureau:'Experian',model:'FICO 8',score:723}],
+    snapshots:[]
+  };
+
+  const planned = (key,name,price,days,category,recurrence='once',selected=false) => ({
+    id:id(key),name,price,desired:relative(days),next:relative(days),category,recurrence,selected,
+    shipping:0,quantity:1,taxBps:0,prices:[],priority:'normal',notes:''
+  });
+  const planner = {plans:[
+    planned('weekly-groceries','Weekly groceries',9600,2,'Groceries','weekly',true),
+    planned('washer','Replacement washer',219900,13,'Household'),
+    planned('service','Oil change and tire rotation',12500,10,'Automotive'),
+    planned('boots','Work shoes',8495,16,'Clothing'),
+    planned('headphones','Wireless headphones',13900,19,'Electronics'),
+    planned('concert','Concert tickets',7800,23,'Entertainment')
+  ],completed:[
+    {id:id('kettle'),name:'Electric kettle',cost:4899,date:relative(-12),retailer:'Demo Home Market',
+      quantity:1,recorded:true,actualConfirmed:true}
+  ]};
+  transactions.push(paidCash('kettle','Electric kettle','expense',48.99,relative(-12),{source:'purchase-planner',category:'Household'}));
+
+  const purchase = (key,name,price,days,limit,expenseId='') => ({
+    id:id(key),name,price,date:relative(days),deadline:relative(limit),quantity:1,expenseId,
+    retailer:'Demo Home Market',payment:'Debit card',window:null,fee:0,evidence:'Unknown',returns:[],warranties:[]
+  });
+  const jacket = purchase('jacket','Rain jacket',6400,-10,4,id('jacket-expense'));
+  jacket.returns.push({id:id('jacket-return'),quantity:1,status:'Refund processing',expected:6400,shipping:0,receipts:[]});
+  const lamp = purchase('lamp','Desk lamp',3995,-21,-2,id('lamp-expense'));
+  const receipt = {id:id('lamp-refund'),amount:3995,date:relative(-4),method:'Original payment method',recorded:true};
+  lamp.returns.push({id:id('lamp-return'),quantity:1,status:'Refund received',expected:3995,shipping:0,receipts:[receipt]});
+  const pillow = purchase('pillow','Seat cushion',2900,-34,-4);
+  pillow.returns.push({id:id('pillow-return'),quantity:1,status:'Refund received',expected:2900,shipping:0,receipts:[
+    {id:id('pillow-credit'),amount:2900,date:relative(-12),method:'Store credit',recorded:false}
+  ]});
+  const kettle = {...purchase('kettle-return-book','Electric kettle',4899,-12,18,id('kettle')),plannerId:id('kettle')};
+  kettle.warranties.push({id:id('kettle-warranty'),type:'Manufacturer',start:kettle.date,end:relative(353),status:'No claim'});
+  const expired = purchase('expired','Bike storage rack',5700,-48,-18);
+  transactions.push(
+    paidCash('jacket-expense','Rain jacket','expense',64,jacket.date,{category:'Clothing'}),
+    paidCash('lamp-expense','Desk lamp','expense',39.95,lamp.date,{category:'Household'}),
+    {...paidCash('lamp-refund-cash','Desk lamp refund','income',39.95,receipt.date,
+      {source:'returns-refund',expenseId:lamp.expenseId,refundScope:lamp.id,refundReference:'',category:'Household'}),id:'return-refund:'+receipt.id}
+  );
+  const returns = {warningDays:14,purchases:[jacket,lamp,pillow,kettle,expired]};
+
+  const retailer = 'Demo Oak Market';
+  const products = [
+    ['oats','Rolled oats','Groceries','Oats',18,'oz',429],
+    ['oats-value','Store-brand oats','Groceries','Oats',18,'oz',319],
+    ['eggs','Large eggs','Groceries','Eggs',12,'each',395],
+    ['soap','Dish soap','Household','Dish soap',24,'fl oz',458],
+    ['shampoo','Daily shampoo','Other','Hair care',16,'fl oz',629]
+  ];
+  const shopping = {
+    products:products.map(([key,name,category,group,size,unit])=>({
+      id:id(key),name,category,group,size,unit,retailer,quantity:1,quality:'Standard',recurrence:'once',
+      favorite:key==='oats'?'Yes':'No'
+    })),
+    quotes:products.flatMap(([key,,, ,size,unit,price],i)=>[retailer,'Demo Juniper Grocery'].map((store,j)=>({
+      id:id(key+'-price-'+j),product:id(key),retailer:store,location:address,kind:'Advertised',size,unit,
+      price:price+j*34,date:relative(-j-1),order:i*2+j
+    }))),
+    lists:[{id:id('shopping-list'),name:'Weekly groceries and home supplies',location:address,coupon:0,tax:0,
+      shipping:0,fees:0,items:['oats','eggs','soap'].map(key=>({product:id(key),quantity:1,selected:'Yes'}))}],
+    budgets:{[today.slice(0,7)]:{Groceries:42000,Household:7500,Fuel:14000}},imports:[],preference:'Affordable package',
+    fuelTrip:{gallons:10,mpg:32,grade:'Regular',location:address,reference:329},
+    fuel:[]
+  };
+  const stations = [
+    {id:id('oak-fuel'),name:'Demo Oak Fuel',address:'101 Sample Avenue'},
+    {id:id('cedar-fuel'),name:'Demo Cedar Fuel',address:'200 Sample Boulevard'}
+  ].map(station=>({...station,state:'NC',city:'Raleigh',zip:'',favorite:true,archived:false}));
+  const reports = stations.flatMap((station,i)=> ['Regular','Premium'].flatMap((grade,j)=>[-12,-2].map((offset,k)=>{
+    const price=315+i*12+j*54+k*9,date=relative(offset);
+    shopping.fuel.push({id:id('fuel-'+i+'-'+j+'-'+k),station:station.name,location:address,grade,date,price,miles:i*5,order:k});
+    return {id:id('report-'+i+'-'+j+'-'+k),station:station.id,grade,category:'Unspecified',price:price*10,time:date+'T12:00:00Z'};
+  })));
+  shopping.fuelTravel = {stations,reports,purchases:[],activeVehicleId:id('vehicle'),vehicles:[
+    {id:id('vehicle'),year:2019,make:'Toyota',model:'Corolla',style:'Sedan',grade:'Regular',
+      capacity:13200,cityMpg:28000,highwayMpg:36000,combinedMpg:32000,epaId:'',source:'Manual'}
+  ]};
+  budget.travelPlans = [{
+    id:id('commute'),date:relative(4),origin:'Sample district',destination:mainEmployer,station:stations[0].id,
+    stationName:stations[0].name,grade:'Regular',category:'Unspecified',priceSource:'Sample manual observation',
+    direction:'round-trip',trips:10,outbound:11,returnMiles:11,additional:0,mpg:32,price:3.24,minutes:37,
+    net:1850,gross:2300,hours:80,grossHourly:28.75,tolls:{amount:0,basis:'trip'},
+    parking:{amount:3,basis:'trip'},other:{amount:0,basis:'period'},project:false,linked:[],actual:null
+  }];
+
+  // This is a reconciled balance snapshot. Historical transactions already appear in the balance.
+  budget.activity = [
+    {id:id('internet-activity'),time:relative(-2)+'T17:00:00Z',message:'Sample home internet bill paid'},
+    {id:id('refund-activity'),time:receipt.date+'T17:00:00Z',message:'Sample desk lamp refund recorded'}
+  ];
+  return {
+    budget,'purchase-planner-v1':planner,'returns-v1':returns,'credit-debt-v1':credit,'smart-shopping-v1':shopping,
+    'insights-shifts-v1':shifts,
+    ...(year===2026?{'tax-estimated-payments-2026':[{federal:0,state:0},{federal:0,state:0},{federal:0,state:0},{federal:5000,state:1000}]}:{})
+  };
+}
+
+async function guestReplaceWorkspace(withSample) {
+  const message = withSample ? 'Replace all current workspace records with fictional sample data?' :
+    'Clear all financial records in this guest workspace?';
+  if (!window.confirm(message+' A recovery checkpoint will be saved first.')) return;
+  try {
+    await guestRecovery.locked(()=>{
+      const current=guestRecovery.capture(localStorage);
+      if (current.budget!==guestBudgetRaw||guestBudgetBlocked) throw Error('The workspace changed. Reload before replacing records.');
+      const fixture=withSample?guestFullSample():{budget:guestEmpty()};
+      fixture.budget.theme=state.theme;
+      fixture.budget.widgetOrder=[...state.widgetOrder];
+      const target=Object.fromEntries(guestRecovery.keys.map(key=>[key,key==='activity-tab-collapsed'?current[key]:
+        Object.hasOwn(fixture,key)?JSON.stringify(fixture[key]):null]));
+      if (guestRecovery.restore(localStorage,current,target)) location.reload();
+    });
+  } catch (error) {
+    toast(error.message,true);
+  }
+}

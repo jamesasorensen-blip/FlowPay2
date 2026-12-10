@@ -102,7 +102,9 @@
       panel.append(history);
     }
     function products() {
-      body.append(button('Add product',()=>productEditor()),button('Import completed purchase',importCompletion),
+      const addProduct=button('Add product',()=>productEditor());
+      addProduct.classList.add('fp-primary');
+      body.append(addProduct,button('Import completed purchase',importCompletion),
         button('Price freshness',()=>edit('Price freshness',[
           ['days','Maximum price age (days)',['number',1,365,1],true]
         ],{days:freshnessDays()},data=>write({...book,freshnessDays:Number(data.days)}))));
@@ -124,6 +126,7 @@
         const products=book.products.filter(p=>[p.name,p.brand,p.variant,p.retailer,p.barcode].some(value=>String(value??'').toLowerCase().includes(search.trim().toLowerCase()))&&
           (!filter||(filter==='favorite'?p.favorite==='Yes':p.category===filter)));
         const quote=p=>latest(observe(p.id));
+        if(!products.length)rows.append(node('p',book.products.length?'No products match your search.':'Add a product to track its prices by store, then use it in a shopping list.','guest-empty-note'));
         products.sort((a,b)=>sort==='date'?(quote(b)?.date||'').localeCompare(quote(a)?.date||''):
           sort==='price'?(quote(a)?.price??Infinity)-(quote(b)?.price??Infinity):a.name.localeCompare(b.name));
         for(const product of products) {
@@ -136,10 +139,12 @@
           }
           panel.setAttribute('data-guest-action-card','');
           panel.append(button('Edit product',()=>productEditor(product)),button('Record price',()=>priceEditor(product)),button('Delete product',()=>remove('products',product)));
-          showObservations(panel,product,observe(product.id));
+          const history=node('details','','guest-projection-options');
+          history.append(node('summary','Price history'));
+          showObservations(history,product,observe(product.id));
+          panel.append(history);
           rows.append(panel);
         }
-        if(!products.length)rows.append(node('p','No matching products.'));
       }
       drawProducts();
     }

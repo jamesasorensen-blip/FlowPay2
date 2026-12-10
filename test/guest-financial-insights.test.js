@@ -81,6 +81,21 @@ test('missing history and expenses remain unknown rather than creating a zero or
   assert.equal(x.totals.savingsRate,null);
 });
 
+test('recorded spending distinguishes positive, zero, and negative remaining income', () => {
+  for (const [expense, remaining, rate] of [[300, 20000, .4], [500, 0, 0], [750, -25000, -.5]]) {
+    const rows = insightsRows({
+      paychecks: [paycheck('received', '2026-05-03', 500), paycheck('expected', '2026-05-22', 900, 'actual')],
+      manualTransactions: [manual('expense', '2026-05-04', expense)]
+    });
+    const {totals, income, expense: expenseChange} = insightsComparison(rows, '2026-05', '2026-05-10');
+    assert.equal(totals.remaining, remaining);
+    assert.equal(totals.savingsRate, rate);
+    assert.equal(totals.expected, 90000);
+    assert.equal(income, null);
+    assert.equal(expenseChange, null);
+  }
+});
+
 test('detail views reuse recorded cash and keep incomplete and uncategorized history explicit', () => {
   const rows = insightsRows({
     paychecks:[paycheck('a','2026-05-05',100),paycheck('b','2026-05-20',500),
