@@ -8,10 +8,18 @@
     "start": "node server.js",
     "test": "node --test",
     "build:guest": "node scripts/build-guest-demo.mjs",
-    "prestart": "npm run build:guest",
-    "pretest": "npm run build:guest"
+    "build:private-assets": "node scripts/build-private-banking-assets.cjs",
+    "prestart": "npm run build:guest && npm run build:private-assets -- --if-private",
+    "pretest": "npm run build:guest && npm run build:private-assets"
   },
   "dependencies": {
     "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@fortawesome/fontawesome-free": "6.4.0",
+    "@supabase/supabase-js": "2.120.0",
+    "chart.js": "4.6.3",
+    "postcss": "8.5.35",
+    "tailwindcss": "3.4.19"
   }
 }

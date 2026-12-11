@@ -1,8 +1,11 @@
 'use strict';
 const express = require('express');
 const path = require('path');
+const {accessSync} = require('node:fs');
+const configurePrivateBanking = require('./private-banking.cjs');
 
 const app = express();
+const privateBanking = configurePrivateBanking(process.env);
 app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
@@ -12,8 +15,38 @@ app.use((req, res, next) => {
   next();
 });
 
-// Legacy Plaid endpoints were unauthenticated and are permanently disabled.
-// The frontend uses the authenticated Cloudflare Worker API instead.
+if (privateBanking) {
+  const router = express.Router({caseSensitive: true, strict: true});
+  const assets = new Map([
+    ['/private-banking.js', 'scripts/private-banking.js'],
+    ['/private-banking-model.js', 'scripts/private-banking-model.js']
+  ]);
+  const vendorFiles = ['chart.js', 'supabase.js', 'css/tailwind.css', 'css/icons.css'];
+  for (const font of ['fa-brands-400', 'fa-regular-400', 'fa-solid-900', 'fa-v4compatibility']) {
+    for (const extension of ['woff2', 'ttf']) vendorFiles.push(`webfonts/${font}.${extension}`);
+  }
+  for (const file of vendorFiles) assets.set('/private-assets/' + file, '.private-banking-assets/' + file);
+  for (const file of assets.values()) accessSync(path.join(__dirname, file));
+  const hostname = new URL(privateBanking.frontend).hostname;
+
+  router.get('/healthz', (_req, res) => res.set('Cache-Control', 'no-store').sendStatus(204));
+  router.use((req, res, next) => {
+    if (req.hostname !== hostname) return res.sendStatus(404);
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    next();
+  });
+  router.get('/private-banking', (_req, res) => {
+    const {html, csp} = privateBanking.document();
+    res.set('Content-Security-Policy', csp).type('html').send(html);
+  });
+  for (const [route, file] of assets) {
+    router.get(route, (_req, res) => res.sendFile(path.join(__dirname, file), {dotfiles: 'allow'}));
+  }
+  app.use(router, (_req, res) => res.status(404).send('Not found'));
+}
+
+// Legacy Plaid endpoints are retired in the public deployment.
 app.use('/api', (_req, res) => res.status(410).json({ error: 'Legacy API retired' }));
 
 // Only explicitly approved frontend assets may be served from repository root.

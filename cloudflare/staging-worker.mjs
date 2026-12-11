@@ -1,5 +1,8 @@
 const PLAID_URL = "https://sandbox.plaid.com";
 const FLOWPAY_ORIGIN = "https://flowpay-6aay.onrender.com";
+async function bankingEnabled(env) {
+  return env.REAL_BANKING ? env.BANKING_POLICY.bankingEnabled(env) : env.PLAID_ENV === "sandbox";
+}
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 function json(data, status = 200, cors = {}) {
@@ -27,6 +30,8 @@ function parseJwtPart(value) {
 }
 let jwksCache = null;
 let jwksExpiry = 0;
+let jwksIssuer;
+const plaidVerificationKeys = new Map();
 async function authenticate(request, env) {
   const auth = request.headers.get("Authorization") || "";
   if (!auth.startsWith("Bearer ")) throw Error("Missing token");
@@ -62,9 +67,10 @@ async function authenticate(request, env) {
     const data = await response.json();
     if (!Array.isArray(data.keys)) throw Error("Invalid JWKS");
     jwksCache = data.keys;
+    jwksIssuer = issuer;
     jwksExpiry = Date.now() + 300000;
   }
-  if (!jwksCache || Date.now() >= jwksExpiry) {
+  if (!jwksCache || jwksIssuer !== issuer || Date.now() >= jwksExpiry) {
     await refreshKeys();
   }
   const matches = key =>
@@ -97,7 +103,7 @@ async function authenticate(request, env) {
   if (!valid) throw Error("Invalid signature");
   // Opt-in staging gate. Do not enable until existing users can enroll and
   // recover MFA; a JWT without verified AAL2 must not access financial data.
-  if (env.REQUIRE_AAL2 === "true" && claims.aal !== "aal2") {
+  if ((env.REAL_BANKING || env.REQUIRE_AAL2 === "true") && claims.aal !== "aal2") {
     throw Error("MFA verification required");
   }
   return {
@@ -147,11 +153,15 @@ async function decryptToken(row, env) {
   return decoder.decode(decrypted);
 }
 async function plaid(env, endpoint, body = {}) {
+  if (env.REAL_BANKING && !(await bankingEnabled(env))) throw Error("Production banking disabled");
   if (!env.PLAID_CLIENT_ID || !env.PLAID_SECRET) {
     throw Error("Plaid credentials missing");
   }
-  const response = await fetch(`${PLAID_URL}${endpoint}`, {
+  const origin = env.REAL_BANKING ? "https://production.plaid.com" : PLAID_URL;
+  const response = await fetch(`${origin}${endpoint}`, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(20_000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_id: env.PLAID_CLIENT_ID,
@@ -209,26 +219,36 @@ async function verifyPlaidWebhook(request, env) {
       now - claims.iat > 300 ||
       typeof claims.request_body_sha256 !== "string" ||
       !/^[0-9a-f]{64}$/i.test(claims.request_body_sha256)) return null;
-  const body = await request.text();
-  if (body.length > 65536) return null;
-  const response = await plaid(env, "/webhook_verification_key/get", { key_id: header.kid });
-  const jwk = response.key;
-  if (!jwk || jwk.kid !== header.kid || jwk.kty !== "EC" ||
-      jwk.crv !== "P-256" || jwk.alg !== "ES256") return null;
-  const key = await crypto.subtle.importKey("jwk", jwk,
-    { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  let body;
+  try { body = await readBody(request, 65536); }
+  catch { return null; }
+  const cacheId = `${env.PLAID_ENV}:${env.PLAID_CLIENT_ID}:${header.kid}`;
+  let cached = env.REAL_BANKING ? plaidVerificationKeys.get(cacheId) : null;
+  if (!cached || cached.expires <= now) {
+    const response = await plaid(env, "/webhook_verification_key/get", { key_id: header.kid });
+    const jwk = response.key;
+    if (!jwk || jwk.kid !== header.kid || jwk.kty !== "EC" || jwk.crv !== "P-256" ||
+        jwk.alg !== "ES256" || (jwk.expired_at != null && jwk.expired_at <= now)) return null;
+    const key = await crypto.subtle.importKey("jwk", jwk,
+      { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    cached = {key, expires: Math.min(now + 300, jwk.expired_at ?? Infinity)};
+    if (env.REAL_BANKING) {
+      if (plaidVerificationKeys.size >= 32) plaidVerificationKeys.delete(plaidVerificationKeys.keys().next().value);
+      plaidVerificationKeys.set(cacheId, cached);
+    }
+  }
   const verified = await crypto.subtle.verify(
-    { name: "ECDSA", hash: "SHA-256" }, key,
+    { name: "ECDSA", hash: "SHA-256" }, cached.key,
     b64decode(parts[2]), encoder.encode(parts[0] + "." + parts[1]));
   if (!verified) return null;
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(body)));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
   const hex = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
   // Fixed-length comparison to avoid short-circuiting on the first mismatch.
   const expected = claims.request_body_sha256.toLowerCase();
   let diff = 0;
   for (let i = 0; i < 64; i++) diff |= hex.charCodeAt(i) ^ expected.charCodeAt(i);
   if (diff !== 0) return null;
-  try { return JSON.parse(body); } catch { return null; }
+  try { return JSON.parse(decoder.decode(body)); } catch { return null; }
 }
 // Fingerprint the verified delivery token, rather than the body alone. Separate
 // updates can contain identical bodies and must still receive separate receipts.
@@ -265,8 +285,10 @@ export async function recordWebhookReceipt(env, event, verificationToken) {
        SELECT ?, 1 WHERE changes() = 1
        ON CONFLICT(connection_id) DO UPDATE SET generation = generation + 1`
     ).bind(connection.id));
-  } else if (event.webhook_type === "ITEM" && event.webhook_code === "ERROR" &&
-             event.error?.error_code === "ITEM_LOGIN_REQUIRED") {
+  } else if (event.webhook_type === "ITEM" && (
+    event.webhook_code === "ERROR" && event.error?.error_code === "ITEM_LOGIN_REQUIRED" ||
+    env.REAL_BANKING && ["PENDING_DISCONNECT","PENDING_EXPIRATION","USER_PERMISSION_REVOKED"].includes(event.webhook_code)
+  )) {
     statements.push(env.DB.prepare(
       `INSERT INTO plaid_sync_jobs (connection_id, generation, last_error_code)
        SELECT ?, 1, 'ITEM_LOGIN_REQUIRED' WHERE changes() = 1
@@ -319,7 +341,7 @@ async function hasBankConsent(env, userId, connectionId = null) {
   ).bind(userId, connectionId).first();
   return !!row;
 }
-async function saveAccounts(env, connectionId, accounts) {
+async function saveAccounts(env, connectionId, accounts, prepareOnly = false) {
   if (!Array.isArray(accounts)) throw Error("Invalid Plaid accounts response");
   const ids = new Set();
   for (const account of accounts) {
@@ -333,12 +355,12 @@ async function saveAccounts(env, connectionId, accounts) {
       throw Error("Plaid account ownership conflict");
     }
   }
-  for (const a of accounts) {
-    await env.DB.prepare(
+  const statements = accounts.map(a =>
+    env.DB.prepare(
       `INSERT INTO bank_accounts
        (id, connection_id, name, mask, type, subtype,
-        current_balance, available_balance, balance_updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        current_balance, available_balance, balance_updated_at${env.REAL_BANKING ? ", currency" : ""})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP${env.REAL_BANKING ? ", ?" : ""})
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          mask = excluded.mask,
@@ -347,6 +369,7 @@ async function saveAccounts(env, connectionId, accounts) {
          current_balance = excluded.current_balance,
          available_balance = excluded.available_balance,
          balance_updated_at = CURRENT_TIMESTAMP
+         ${env.REAL_BANKING ? ", currency = excluded.currency" : ""}
        WHERE bank_accounts.connection_id = excluded.connection_id`
     ).bind(
       a.account_id,
@@ -356,9 +379,12 @@ async function saveAccounts(env, connectionId, accounts) {
       a.type || null,
       a.subtype || null,
       a.balances?.current ?? null,
-      a.balances?.available ?? null
-    ).run();
-  }
+      a.balances?.available ?? null,
+      ...(env.REAL_BANKING ? [a.balances?.iso_currency_code ?? null] : [])
+    )
+  );
+  if (!prepareOnly && statements.length) await env.DB.batch(statements);
+  return statements;
 }
 function validPlaidDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -368,11 +394,10 @@ function validPlaidDate(value) {
     parsed.getUTCMonth() === month - 1 &&
     parsed.getUTCDate() === day;
 }
+function transactionCategory(tx) {
+  return tx.personal_finance_category?.primary || tx.category?.[0] || null;
+}
 function transactionStatement(env, tx) {
-  const category =
-    tx.personal_finance_category?.primary ||
-    tx.category?.[0] ||
-    null;
   return env.DB.prepare(
     `INSERT INTO bank_transactions
      (id, account_id, amount, transaction_date,
@@ -395,8 +420,38 @@ function transactionStatement(env, tx) {
     tx.merchant_name || null,
     tx.name || null,
     tx.pending ? 1 : 0,
-    category
+    transactionCategory(tx)
   );
+}
+function productionTransactionWrites(env, changes, removals, connectionId) {
+  const statements = [];
+  for (let start = 0; start < changes.length; start += 60) {
+    const rows = changes.slice(start, start + 60).map(tx => [
+      tx.transaction_id, tx.account_id, tx.amount, tx.date, tx.merchant_name || null,
+      tx.name || null, Number(!!tx.pending), transactionCategory(tx),
+      tx.pending_transaction_id ?? null, tx.iso_currency_code ?? null
+    ]);
+    statements.push(env.DB.prepare(
+      `INSERT INTO bank_transactions (id,account_id,amount,transaction_date,merchant_name,
+         description,pending,category,pending_transaction_id,currency)
+       SELECT value->>0,value->>1,value->>2,value->>3,value->>4,
+              value->>5,value->>6,value->>7,value->>8,value->>9
+       FROM json_each(?) WHERE 1
+       ON CONFLICT(id) DO UPDATE SET amount=excluded.amount, transaction_date=excluded.transaction_date,
+         merchant_name=excluded.merchant_name, description=excluded.description, pending=excluded.pending,
+         category=excluded.category, pending_transaction_id=excluded.pending_transaction_id,currency=excluded.currency
+       WHERE bank_transactions.account_id=excluded.account_id`
+    ).bind(JSON.stringify(rows)));
+  }
+  const removalOffset = statements.length;
+  for (let start = 0; start < removals.length; start += 100) {
+    const ids = removals.slice(start, start + 100).map(tx => tx.transaction_id);
+    statements.push(env.DB.prepare(
+      `DELETE FROM bank_transactions WHERE id IN (SELECT value FROM json_each(?))
+       AND account_id IN (SELECT id FROM bank_accounts WHERE connection_id=?)`
+    ).bind(JSON.stringify(ids), connectionId));
+  }
+  return {statements, removalOffset, removalCount: statements.length - removalOffset};
 }
 // Both manual refresh and webhook processing use the same per-connection lease.
 async function runConnectionSync(env, userId, connectionId, send = json) {
@@ -461,7 +516,7 @@ async function deferSyncJob(env, connectionId, leaseToken, attempts, code = "SYN
   ).bind(code, delay, code, connectionId, leaseToken).run();
 }
 export async function processSyncJobs(env) {
-  if (env.PLAID_ENV !== "sandbox" || !env.STAGING_TEST_USER_ID) return;
+  if (!(await bankingEnabled(env)) || !env.STAGING_TEST_USER_ID) return;
   const jobs = await env.DB.prepare(
     `SELECT j.connection_id FROM plaid_sync_jobs j
      JOIN bank_connections c ON c.id = j.connection_id
@@ -534,7 +589,7 @@ async function syncConnection(env, user, connection, leaseToken) {
     }
     if (page.added.length + page.modified.length + page.removed.length > 500 ||
         additions.length + modifications.length + removals.length +
-        page.added.length + page.modified.length + page.removed.length > 497) {
+        page.added.length + page.modified.length + page.removed.length > (env.REAL_BANKING ? 5000 : 497)) {
       return send({ error: "Transaction sync batch too large; no changes saved" }, 503);
     }
     // Reject a repeated cursor anywhere in this pagination attempt.
@@ -552,8 +607,12 @@ async function syncConnection(env, user, connection, leaseToken) {
   const accounts = await env.DB.prepare(
     "SELECT id FROM bank_accounts WHERE connection_id = ?"
   ).bind(connection.id).all();
+  const cachedAccounts = env.REAL_BANKING
+    ? (await plaid(env, "/accounts/get", {access_token: token})).accounts
+    : [];
+  const balanceStatements = await saveAccounts(env, connection.id, cachedAccounts, true);
   const accountIds = new Set(
-    (accounts.results || []).map(a => a.id)
+    [...(accounts.results || []).map(a => a.id), ...cachedAccounts.map(a => a.account_id)]
   );
   // Validate Plaid identifiers and required transaction fields before
   // building any statements; malformed payloads must not advance cursor.
@@ -602,12 +661,20 @@ async function syncConnection(env, user, connection, leaseToken) {
   }
   // Bound the atomic batch so unusually large syncs fail without
   // advancing the cursor or risking D1 statement/CPU limits.
-  const statementCount = additions.length + modifications.length + removals.length + 3;
-  if (statementCount > 500) {
-    return send({ error: "Transaction sync batch too large; no changes saved" }, 503);
-  }
   // D1 batch executes these statements in a single transaction. The
   // cursor is advanced only if every transaction change succeeds.
+  const writes = env.REAL_BANKING ? productionTransactionWrites(env, incoming, removals, connection.id) : {
+    statements: [
+      ...additions.map(tx => transactionStatement(env, tx)),
+      ...modifications.map(tx => transactionStatement(env, tx)),
+      ...removals.map(tx => env.DB.prepare(
+        `DELETE FROM bank_transactions WHERE id = ?
+         AND account_id IN (SELECT id FROM bank_accounts WHERE connection_id = ?)`
+      ).bind(tx.transaction_id, connection.id))
+    ],
+    removalOffset: incoming.length,
+    removalCount: removals.length
+  };
   const statements = [
     env.DB.prepare(
       `INSERT OR REPLACE INTO plaid_sync_commit_fence (id)
@@ -621,15 +688,8 @@ async function syncConnection(env, user, connection, leaseToken) {
              AND (u.connection_id IS NULL OR u.connection_id = c.id))
        ) THEN 1 ELSE 0 END`
     ).bind(connection.id, leaseToken, user.id, initialCursor),
-    ...additions.map(tx => transactionStatement(env, tx)),
-    ...modifications.map(tx => transactionStatement(env, tx)),
-    ...removals.map(tx => env.DB.prepare(
-      `DELETE FROM bank_transactions
-       WHERE id = ?
-         AND account_id IN (
-           SELECT id FROM bank_accounts WHERE connection_id = ?
-         )`
-    ).bind(tx.transaction_id, connection.id)),
+    ...balanceStatements,
+    ...writes.statements,
     env.DB.prepare(
       `UPDATE bank_connections
        SET sync_cursor = ?, last_synced_at = CURRENT_TIMESTAMP
@@ -641,11 +701,15 @@ async function syncConnection(env, user, connection, leaseToken) {
        VALUES (?, ?, ?, ?, ?)`
     ).bind(crypto.randomUUID(), user.id, "transactions_synced", "bank_connection", connection.id)
   ];
+  const statementCount = statements.length;
+  if (statementCount > 500) {
+    return send({ error: "Transaction sync batch too large; no changes saved" }, 503);
+  }
   const results = await env.DB.batch(statements);
   added = additions.length;
   modified = modifications.length;
-  removed = results.slice(1 + additions.length + modifications.length,
-    1 + additions.length + modifications.length + removals.length)
+  const removalOffset = 1 + balanceStatements.length + writes.removalOffset;
+  removed = results.slice(removalOffset, removalOffset + writes.removalCount)
     .reduce((total, result) => total + (result.meta?.changes || 0), 0);
   return send({
     success: true,
@@ -658,18 +722,33 @@ async function syncConnection(env, user, connection, leaseToken) {
 }
 
 async function readJson(request, maxBytes = 4096) {
-  const raw = await request.text();
-  if (encoder.encode(raw).byteLength > maxBytes) {
-    const error = Error("Payload too large");
-    error.status = 413;
-    throw error;
-  }
+  const raw = await readBody(request, maxBytes);
   try {
-    return JSON.parse(raw);
+    return JSON.parse(decoder.decode(raw));
   } catch {
     const error = Error("Invalid JSON");
     error.status = 400;
     throw error;
+  }
+}
+async function readBody(request, maxBytes) {
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const bytes = new Uint8Array(maxBytes);
+  let length = 0;
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) return bytes.subarray(0,length);
+      if (length + value.byteLength > maxBytes) {
+        void reader.cancel().catch(() => {});
+        throw Object.assign(Error("Payload too large"), {status: 413});
+      }
+      bytes.set(value,length);
+      length += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
   }
 }
 export default {
@@ -681,10 +760,11 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin");
-    const allowed = origin === FLOWPAY_ORIGIN;
+    const frontend = env.REAL_BANKING ? env.BANKING_FRONTEND_ORIGIN : FLOWPAY_ORIGIN;
+    const allowed = origin === frontend && !!origin;
     const cors = allowed
       ? {
-          "Access-Control-Allow-Origin": FLOWPAY_ORIGIN,
+          "Access-Control-Allow-Origin": frontend,
           "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type, Authorization",
           "Vary": "Origin"
@@ -714,8 +794,9 @@ export default {
       "/consent/withdraw",
       "/my-data"
     ];
+    if (env.REAL_BANKING) endpoints.push("/banking-usage", "/live-balance", "/paid-requests");
     if (url.pathname === "/" && request.method === "GET") {
-      if (env.PLAID_ENV !== "sandbox") {
+      if (env.REAL_BANKING || env.PLAID_ENV !== "sandbox") {
         return send({ error: "Sandbox only" }, 403);
       }
       return send({
@@ -726,8 +807,11 @@ export default {
         endpoints: ["/", ...endpoints]
       });
     }
-    if (env.PLAID_ENV !== "sandbox") {
-      return send({ error: "Sandbox only" }, 403);
+    const productionEnabled = env.REAL_BANKING && await bankingEnabled(env);
+    const localOnly = ["/me", "/user-data", "/bank-accounts", "/bank-transactions",
+      "/banking-usage", "/paid-requests", "/consent", "/diagnostics/sync-status"].includes(url.pathname);
+    if (env.REAL_BANKING ? !productionEnabled && !localOnly : env.PLAID_ENV !== "sandbox") {
+      return send({ error: env.REAL_BANKING ? "Banking unavailable" : "Sandbox only" }, 403);
     }
     if (url.pathname === "/plaid-webhook") {
       if (request.method !== "POST") return send({ error: "Method not allowed" }, 405);
@@ -766,13 +850,25 @@ export default {
         error: "Staging access restricted"
       }, 403);
     }
+    if (env.REAL_BANKING && !(await env.BANKING_POLICY.hasBankingDatabase(env))) {
+      return send({error: "Private banking database unavailable"}, 503);
+    }
     if (url.pathname === "/me" && request.method === "GET") {
-      return send({ success: true, user });
+      return send({ success: true, user, ...(env.REAL_BANKING ? {workspace:"full-guest-staging-private-banking"} : {}) });
     }
     if (!env.DB) {
       return send({ error: "Database unavailable" }, 503);
     }
     try {
+      if (env.REAL_BANKING) {
+        if (url.pathname.startsWith("/diagnostics/") && url.pathname !== "/diagnostics/sync-status" ||
+            url.pathname === "/test-plaid") return send({error: "Endpoint not found"}, 404);
+        const result = await env.BANKING_POLICY.handleBankingAdmin({
+          env, path: url.pathname, request, allowed, send, user, readJson, productionEnabled,
+          getConnection, hasBankConsent, decryptToken, plaid
+        });
+        if (result) return result;
+      }
       // CONSENT: READ
       if (url.pathname === "/consent" && request.method === "GET") {
         const rows = await env.DB.prepare(
@@ -861,7 +957,10 @@ export default {
         }
         const token = await decryptToken(connection, env);
         try {
-          await plaid(env, "/item/remove", { access_token: token });
+          const result = await plaid(env, "/item/remove", { access_token: token });
+          if (env.REAL_BANKING && result.removed !== true) {
+            return send({error: "Plaid did not confirm removal. Try disconnecting again."}, 502);
+          }
         } catch (error) {
           if (error.code !== "INVALID_ACCESS_TOKEN") throw error;
         }
@@ -1062,13 +1161,23 @@ export default {
         if (!(await hasBankConsent(env, user.id, connection?.id))) {
           return send({ error: "Bank connection consent required" }, 403);
         }
-        const redirectUri = configuredPlaidUrl(env.PLAID_OAUTH_REDIRECT_URI, FLOWPAY_ORIGIN, "/");
+        if (env.REAL_BANKING) await encryptionKey(env);
+        const redirectUri = configuredPlaidUrl(env.PLAID_REDIRECT_URI || env.PLAID_OAUTH_REDIRECT_URI, frontend, env.REAL_BANKING ? "/private-banking" : "/");
         const webhookUri = configuredPlaidUrl(env.PLAID_WEBHOOK_URL, new URL(request.url).origin, "/plaid-webhook");
         const result = await plaid(env, "/link/token/create", {
           client_name: "FlowPay",
           language: "en",
           country_codes: ["US"],
-          ...(connection ? {access_token: await decryptToken(connection, env)} : {products: ["transactions"]}),
+          ...(connection ? {access_token: await decryptToken(connection, env)} : {
+            products: ["transactions"],
+            ...(env.REAL_BANKING ? {
+              transactions: {days_requested: 30},
+              account_filters: {
+                depository: {account_subtypes: ["checking", "savings"]},
+                credit: {account_subtypes: ["credit card"]}
+              }
+            } : {})
+          }),
           user: { client_user_id: user.id },
           ...(redirectUri ? { redirect_uri: redirectUri } : {}),
           ...(webhookUri ? { webhook: webhookUri } : {})
@@ -1141,6 +1250,12 @@ export default {
           return send({ error: "Bank connection consent required" }, 403);
         }
         await encryptionKey(env);
+        if (env.REAL_BANKING) {
+          const digest = await crypto.subtle.digest("SHA-256", encoder.encode(body.public_token));
+          if (!(await env.BANKING_POLICY.reserveAction(env, b64encode(new Uint8Array(digest)), "exchange", 300))) {
+            return send({error: "This bank connection is already being processed"}, 409);
+          }
+        }
         const exchanged = await plaid(
           env,
           "/item/public_token/exchange",
@@ -1157,7 +1272,8 @@ export default {
             already_connected: true
           });
         }
-        const accounts = await plaid(env, "/accounts/get", {
+        // Persist the Item before any follow-up request, so it remains removable.
+        const accounts = env.REAL_BANKING ? null : await plaid(env, "/accounts/get", {
           access_token: exchanged.access_token
         });
         const encrypted = await encryptToken(exchanged.access_token, env);
@@ -1178,6 +1294,32 @@ export default {
           encrypted.encrypted,
           encrypted.iv
         ).run();
+        if (env.REAL_BANKING) {
+          const item = await plaid(env, "/item/get", {access_token: exchanged.access_token});
+          const institutionId = item.item?.institution_id;
+          if (!institutionId) return send({error: "Institution could not be verified. Disconnect this Item and retry."}, 502);
+          try {
+            await env.DB.prepare("UPDATE bank_connections SET institution_id=? WHERE id=?")
+              .bind(institutionId, connectionId).run();
+          } catch (error) {
+            const duplicate = await env.DB.prepare(
+              "SELECT id FROM bank_connections WHERE user_id=? AND institution_id=?"
+            ).bind(user.id, institutionId).first();
+            if (!duplicate) throw error;
+            try {
+              const removal = await plaid(env, "/item/remove", {access_token: exchanged.access_token});
+              if (removal.removed !== true) throw Error("Removal not confirmed");
+            } catch (removalError) {
+              if (removalError.code !== "INVALID_ACCESS_TOKEN") {
+                return send({error: "Duplicate Item needs removal. Disconnect the new connection."}, 502);
+              }
+            }
+            await env.DB.prepare("DELETE FROM bank_connections WHERE id=?").bind(connectionId).run();
+            return send({success: true, connection_id: duplicate.id, already_connected: true});
+          }
+          const sync = await runConnectionSync(env, user.id, connectionId);
+          return send({success: true, connection_id: connectionId, sync_complete: sync.ok});
+        }
         await saveAccounts(env, connectionId, accounts.accounts || []);
         await audit(env, user.id, "bank_connected", "bank_connection", connectionId);
         return send({
@@ -1245,7 +1387,7 @@ export default {
       }
       // BANK ACCOUNTS
       if (url.pathname === "/bank-accounts" && request.method === "GET") {
-        const refresh = url.searchParams.get("refresh") === "true";
+        const refresh = !env.REAL_BANKING && url.searchParams.get("refresh") === "true";
         if (refresh) {
           const connections = await env.DB.prepare(
             "SELECT * FROM bank_connections WHERE user_id = ?"
@@ -1267,7 +1409,7 @@ export default {
         const rows = await env.DB.prepare(
           `SELECT a.id, a.name, a.mask, a.type, a.subtype,
                   a.current_balance, a.available_balance,
-                  a.balance_updated_at,
+                  a.balance_updated_at,${env.REAL_BANKING ? " a.currency," : ""}
                   c.id AS connection_id, c.institution_name
            FROM bank_accounts a
            JOIN bank_connections c ON c.id = a.connection_id
@@ -1312,24 +1454,32 @@ export default {
         if (!(await hasBankConsent(env, user.id, connection.id))) {
           return send({ error: "Bank connection consent required" }, 403);
         }
+        if (env.REAL_BANKING && !(await env.BANKING_POLICY.reserveAction(env, connection.id, "refresh", 60))) {
+          return send({error: "Please wait one minute between refreshes"}, 429);
+        }
         return runConnectionSync(env, user.id, connection.id, send);
 
       }
       // TRANSACTION HISTORY
       if (url.pathname === "/bank-transactions" &&
           request.method === "GET") {
+        const beforeDate = env.REAL_BANKING ? url.searchParams.get("before_date") : null;
+        const beforeId = env.REAL_BANKING ? url.searchParams.get("before_id") : null;
+        if ((beforeDate || beforeId) && (!validPlaidDate(beforeDate) || !beforeId || beforeId.length > 256)) {
+          return send({error: "Invalid transaction cursor"}, 400);
+        }
         const rows = await env.DB.prepare(
           `SELECT t.id, t.account_id, t.amount,
-                  t.transaction_date, t.merchant_name,
+                  t.transaction_date, t.merchant_name,${env.REAL_BANKING ? " t.pending_transaction_id, t.currency," : ""}
                   t.description, t.pending, t.category,
                   a.name AS account_name, c.institution_name
            FROM bank_transactions t
            JOIN bank_accounts a ON a.id = t.account_id
            JOIN bank_connections c ON c.id = a.connection_id
-           WHERE c.user_id = ?
+           WHERE c.user_id = ? ${beforeDate ? "AND (t.transaction_date,t.id) < (?,?)" : ""}
            ORDER BY t.transaction_date DESC, t.id DESC
            LIMIT 200`
-        ).bind(user.id).all();
+        ).bind(user.id, ...(beforeDate ? [beforeDate, beforeId] : [])).all();
         return send({
           success: true,
           transactions: rows.results || []

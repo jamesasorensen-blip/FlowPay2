@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker, { validPlaidWebhookEvent, recordWebhookReceipt, processSyncJobs } from '../staging-worker.mjs';
+import realWorker from '../production-banking-worker.mjs';
 
 // Entirely local: generated signing keys, synthetic users, in-memory SQLite.
 const A = '11111111-1111-4111-8111-111111111111';
@@ -19,9 +20,10 @@ async function token(id, aal) {
 }
 const tokens = { [A]: await token(A), [B]: await token(B) };
 const aal2Token = await token(A, 'aal2');
-function fixture() {
+function fixture(production = false) {
   const sql = new DatabaseSync(':memory:');
-  sql.exec(`
+  if (production) sql.exec(readFileSync(new URL('../production-banking-schema.sql', import.meta.url), 'utf8'));
+  else sql.exec(`
     CREATE TABLE users(id TEXT PRIMARY KEY);
     CREATE TABLE user_data(user_id TEXT PRIMARY KEY, data_json TEXT, revision INTEGER, updated_at TEXT);
     CREATE TABLE bank_connections(id TEXT PRIMARY KEY,user_id TEXT,item_id TEXT,encrypted_access_token TEXT,token_iv TEXT,institution_name TEXT,created_at TEXT,sync_cursor TEXT,last_synced_at TEXT);
@@ -35,23 +37,27 @@ function fixture() {
   sql.exec(readFileSync(new URL('../migrations/0003_sync_reconnect_state.sql', import.meta.url), 'utf8'));
   for (const [uid, cid, label] of [[A, CA, 'A'], [B, CB, 'B']]) {
     sql.prepare('INSERT INTO users VALUES (?)').run(uid);
-    sql.prepare('INSERT INTO user_data VALUES (?,?,1,NULL)').run(uid, JSON.stringify({owner:label}));
-    sql.prepare('INSERT INTO bank_connections (id,user_id,item_id,encrypted_access_token,token_iv,institution_name,created_at) VALUES (?,?,?,NULL,NULL,?,NULL)').run(cid,uid,'item-'+label,'Bank '+label);
-    sql.prepare("INSERT INTO bank_accounts VALUES (?,?,?,'0000','depository','checking',100,100,NULL)").run('account-'+label,cid,'Account '+label);
-    sql.prepare("INSERT INTO bank_transactions VALUES (?,?,1,'2026-01-01',?,NULL,0,NULL)").run('tx-'+label,'account-'+label,'Merchant '+label);
+    sql.prepare('INSERT INTO user_data (user_id,data_json,revision) VALUES (?,?,1)').run(uid, JSON.stringify({owner:label}));
+    sql.prepare('INSERT INTO bank_connections (id,user_id,item_id,encrypted_access_token,token_iv,institution_name) VALUES (?,?,?,?,?,?)').run(cid,uid,'item-'+label,'placeholder','placeholder','Bank '+label);
+    sql.prepare("INSERT INTO bank_accounts (id,connection_id,name,mask,type,subtype,current_balance,available_balance) VALUES (?,?,?,'0000','depository','checking',100,100)").run('account-'+label,cid,'Account '+label);
+    sql.prepare("INSERT INTO bank_transactions (id,account_id,amount,transaction_date,merchant_name,pending) VALUES (?,?,1,'2026-01-01',?,0)").run('tx-'+label,'account-'+label,'Merchant '+label);
     sql.prepare("INSERT INTO user_consents VALUES (?,?,'bank_connection','test','2026-01-01',NULL,NULL)").run('consent-'+label,uid);
   }
   const db = { prepare(query) { let values=[]; return {
     bind(...args) { values=args; return this; },
     async first() { return sql.prepare(query).get(...values) ?? null; },
     async all() { return {results:sql.prepare(query).all(...values)}; },
-    async run() { return {meta:sql.prepare(query).run(...values)}; }
+    async run() { return {meta:sql.prepare(query).run(...values)}; },
+    async batchResult() {
+      const stmt = sql.prepare(query);
+      return stmt.columns().length ? {results:stmt.all(...values)} : {meta:stmt.run(...values)};
+    }
   }; }, async batch(items) {
     // Model D1's transactional batch behavior, including rollback on failure.
     sql.exec('BEGIN');
     try {
       const results = [];
-      for (const statement of items) results.push(await statement.run());
+      for (const statement of items) results.push(await statement.batchResult());
       sql.exec('COMMIT');
       return results;
     } catch (error) {
@@ -64,13 +70,30 @@ function fixture() {
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async (url, options) => {
     if (String(url)===issuer+'/.well-known/jwks.json') return Response.json({keys:[jwk]});
+    if (production && String(url).startsWith('https://production.plaid.com/') && plaidResponder) {
+      return plaidResponder(JSON.parse(options.body), new URL(url).pathname);
+    }
     if (['https://sandbox.plaid.com/transactions/sync', 'https://sandbox.plaid.com/accounts/get', 'https://sandbox.plaid.com/link/token/create', 'https://sandbox.plaid.com/item/get'].includes(String(url)) && plaidResponder) {
       return plaidResponder(JSON.parse(options.body), String(url));
     }
     externalCalls++;
     throw Error('External network call blocked');
   };
+  const realEnv = {
+    BANKING_DB: db, SUPABASE_URL:'https://local-test.supabase.co', BANKING_OWNER_ID:A,
+    PLAID_ENV:'production', PLAID_CLIENT_ID:'test', PLAID_SECRET:'test', TOKEN_ENCRYPTION_KEY:'00'.repeat(32),
+    BANKING_FRONTEND_ORIGIN:'https://guest-staging.test', ENABLE_PRODUCTION_BANKING:'true',
+    PLAID_WEBHOOK_URL:'https://worker.test/plaid-webhook', PLAID_REDIRECT_URI:'https://guest-staging.test/private-banking'
+  };
   return { sql, db, setPlaidResponder(fn) { plaidResponder = fn; }, externalCalls:()=>externalCalls, close() { globalThis.fetch=originalFetch; sql.close(); },
+    async real(path, method='GET', body, bearer=aal2Token, extra={}, headers={}) {
+      const response = await realWorker.fetch(new Request('https://worker.test'+path, {
+        method, headers:{Origin:realEnv.BANKING_FRONTEND_ORIGIN, Authorization:'Bearer '+bearer,
+          'Content-Type':'application/json', ...headers},
+        ...(body === undefined ? {} : {body:JSON.stringify(body)})
+      }), {...realEnv, ...extra});
+      return {status:response.status, body:await response.json()};
+    },
     async call(uid,path,method='GET',body,allowedUser=uid,requireAal2=false,overrideToken, config={}) {
       const response=await worker.fetch(new Request('https://worker.test'+path, {method, headers:{Origin:'https://flowpay-6aay.onrender.com',Authorization:'Bearer '+(overrideToken || tokens[uid]),'Content-Type':'application/json'}, ...(body===undefined?{}:{body:JSON.stringify(body)})}),
         {DB:db,SUPABASE_URL:'https://local-test.supabase.co',PLAID_ENV:'sandbox',STAGING_TEST_USER_ID:allowedUser,REQUIRE_AAL2:requireAal2?'true':'false',TOKEN_ENCRYPTION_KEY:'00'.repeat(32),PLAID_CLIENT_ID:'test',PLAID_SECRET:'test',...config});
@@ -205,6 +228,195 @@ test('actual sync route commits a valid Plaid page and advances its cursor', asy
     assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,'cursor-1');
     assert.equal(f.sql.prepare("SELECT amount FROM bank_transactions WHERE id='new-plaid-tx'").get().amount,17.5);
     assert.equal(f.sql.prepare("SELECT COUNT(*) AS n FROM security_audit_log WHERE action='transactions_synced'").get().n,1);
+  } finally { f.close(); }
+});
+
+test('private production banking requires owner MFA and rejects guest access before any Plaid calls', async () => {
+  const f = fixture(true);
+  try {
+    const other = await token(B,'aal2');
+    for (const [route,method,data] of [
+      ['/user-data','GET'], ['/bank-accounts','GET'], ['/bank-transactions','GET'], ['/banking-usage','GET'],
+      ['/paid-requests','POST',{enabled:true}], ['/live-balance','POST',{}], ['/link-token','POST',{}],
+      ['/exchange-token','POST',{}], ['/sync-transactions','POST',{}]
+    ]) {
+      assert.equal((await f.real(route,method,data,'guest')).status,401);
+      assert.equal((await f.real(route,method,data,tokens[A])).status,401);
+      assert.equal((await f.real(route,method,data,other)).status,403);
+    }
+    assert.equal((await f.real('/bank-transactions')).body.transactions[0].id,'tx-A');
+    assert.equal((await f.real('/user-data')).body.data.owner,'A');
+    const disabled = {ENABLE_PRODUCTION_BANKING:'false'};
+    assert.equal((await f.real('/link-token','POST',{},aal2Token,disabled)).status,403);
+    assert.equal((await f.real('/user-data','GET',undefined,aal2Token,disabled)).status,200);
+    assert.equal((await f.real('/user-data','GET',undefined,aal2Token,{BANKING_DB:null})).status,503);
+    assert.equal(f.externalCalls(),0);
+  } finally { f.close(); }
+});
+
+test('mocked Production sync handles pending-to-posted, modifications, removals and cursor updates', async () => {
+  const f = fixture(true);
+  try {
+    await enableSyntheticPlaid(f);
+    const cursors = [];
+    const tx = (id, amount, extra={}) => ({transaction_id:id, account_id:'account-A',
+      amount,date:'2026-12-03',name:'Corner Store',iso_currency_code:'USD',...extra});
+    f.setPlaidResponder((body,path) => {
+      if (path === '/accounts/get') return Response.json({accounts:[{
+        account_id:'account-A',type:'depository',subtype:'checking',name:'Checking',
+        balances:{current:84,available:80,iso_currency_code:'USD'}
+      }]});
+      assert.equal(path,'/transactions/sync');
+      cursors.push(body.cursor);
+      if (!body.cursor) return Response.json({added:[tx('pending',16,{pending:true})],
+        modified:[],removed:[],has_more:false,next_cursor:'first'});
+      if (body.cursor === 'first') return Response.json({
+        added:[tx('posted',17,{pending_transaction_id:'pending'})],modified:[tx('tx-A',3)],
+        removed:[{transaction_id:'pending'}],has_more:true,next_cursor:'partial'});
+      return Response.json({added:[],modified:[],removed:[{transaction_id:'tx-A'}],has_more:false,next_cursor:'second'});
+    });
+    const sync = () => f.real('/sync-transactions','POST',{connection_id:CA});
+    assert.equal((await sync()).status,200);
+    assert.equal((await sync()).status,429);
+    f.sql.exec('DELETE FROM real_banking_cooldowns');
+    const twice = await sync();
+    assert.equal(twice.status,200,JSON.stringify(twice.body));
+    assert.equal(twice.body.removed,2);
+    assert.deepEqual(cursors,['','first','partial']);
+    const {body:{transactions}} = await f.real('/bank-transactions');
+    assert.deepEqual(transactions.map(t => [t.id,t.amount,t.pending_transaction_id]),[['posted',17,'pending']]);
+    assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,'second');
+    assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM bank_transaction_changes WHERE account_id='account-A'").get().n,3);
+  } finally { f.close(); }
+});
+
+test('paid requests require explicit confirmation and enforce atomic Item, global, cooldown and disable controls', async () => {
+  const f = fixture(true);
+  try {
+    await enableSyntheticPlaid(f);
+    const C2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    f.sql.prepare(`INSERT INTO bank_connections(id,user_id,item_id,encrypted_access_token,token_iv)
+      SELECT ?,user_id,'item-A2',encrypted_access_token,token_iv FROM bank_connections WHERE id=?`).run(C2,CA);
+    let paid = 0;
+    f.setPlaidResponder((_,path) => {
+      assert.equal(path,'/accounts/balance/get');
+      paid++;
+      return Response.json({accounts:[]});
+    });
+    const env = {ENABLE_LIVE_BALANCE:'true',LIVE_BALANCE_ITEM_MONTHLY_LIMIT:'2',
+      LIVE_BALANCE_GLOBAL_MONTHLY_LIMIT:'2',LIVE_BALANCE_COOLDOWN_SECONDS:'3600'};
+    const live = (id=CA,confirmed=true,settings=env) =>
+      f.real('/live-balance','POST',{connection_id:id,confirmed},aal2Token,settings);
+    assert.equal((await live(CA,true,{})).status,403);
+    assert.equal((await live()).status,429);
+    const toggle = enabled => f.real('/paid-requests','POST',{enabled},aal2Token,env);
+    assert.equal((await toggle(true)).status,200);
+    assert.equal((await live(CA,false)).status,400);
+    for (const path of ['/me','/user-data','/bank-accounts?refresh=true','/bank-transactions','/banking-usage']) {
+      assert.equal((await f.real(path,'GET',undefined,aal2Token,env)).status,200);
+    }
+    assert.equal(paid,0);
+    const parallel = await Promise.all([live(),live()]);
+    assert.deepEqual(parallel.map(r=>r.status).sort(),[200,429]);
+    f.sql.exec('UPDATE real_live_balance_requests SET requested_at=unixepoch()-3601');
+    assert.equal((await live(CA,true,{...env,LIVE_BALANCE_ITEM_MONTHLY_LIMIT:'1',LIVE_BALANCE_COOLDOWN_SECONDS:'1'})).status,429);
+    assert.equal((await live(C2)).status,200);
+    f.sql.exec('UPDATE real_live_balance_requests SET requested_at=unixepoch()-3601');
+    assert.equal((await live(C2,true,{...env,LIVE_BALANCE_COOLDOWN_SECONDS:'1'})).status,429);
+    assert.equal((await toggle(false)).status,200);
+    assert.equal((await live(C2,true,{...env,LIVE_BALANCE_GLOBAL_MONTHLY_LIMIT:'10'})).status,429);
+    assert.equal(paid,2);
+  } finally { f.close(); }
+});
+
+test('duplicate institution is removed and disconnect calls item/remove before deleting stored data', async () => {
+  const f = fixture(true);
+  try {
+    await enableSyntheticPlaid(f);
+    f.sql.prepare("UPDATE bank_connections SET institution_id='ins_1' WHERE id=?").run(CA);
+    const removed = [];
+    f.setPlaidResponder((body,path) => {
+      if (path === '/item/public_token/exchange') return Response.json({item_id:'new-item',access_token:'new-access'});
+      if (path === '/item/get') return Response.json({item:{institution_id:'ins_1'}});
+      assert.equal(path,'/item/remove');
+      removed.push(body.access_token);
+      return Response.json({removed:true});
+    });
+    const request = () => f.real('/exchange-token','POST',{public_token:'public-duplicate'});
+    const result = await request();
+    assert.equal(result.status,200,JSON.stringify(result.body));
+    assert.equal(result.body.already_connected,true);
+    assert.equal(result.body.connection_id,CA);
+    assert.equal((await request()).status,409);
+    assert.equal((await f.real('/bank-connections/'+CA,'DELETE')).status,200);
+    assert.deepEqual(removed,['new-access','synthetic-access-token']);
+    assert.equal((await f.real('/bank-transactions')).body.transactions.length,0);
+    assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM bank_balance_observations WHERE account_id=?').get('account-A').n,0);
+  } finally { f.close(); }
+});
+
+test('new private Link uses Transactions only and bootstraps a removable, encrypted Item', async () => {
+  const f = fixture(true);
+  try {
+    const endpoints = [];
+    f.setPlaidResponder((body,path) => {
+      endpoints.push(path);
+      switch (path) {
+        case '/link/token/create':
+          assert.deepEqual(body.products,['transactions']);
+          assert.equal(body.transactions.days_requested,30);
+          assert.equal(body.webhook,'https://worker.test/plaid-webhook');
+          assert.equal(body.redirect_uri,'https://guest-staging.test/private-banking');
+          assert.equal(body.user.client_user_id,A);
+          return Response.json({link_token:'mock-link',expiration:'2030-01-01'});
+        case '/item/public_token/exchange':
+          return Response.json({item_id:'linked-item',access_token:'sensitive-mock'});
+        case '/item/get':
+          assert.equal(body.access_token,'sensitive-mock');
+          return Response.json({item:{institution_id:'ins_2'}});
+        case '/transactions/sync':
+          assert.equal(body.cursor,'');
+          return Response.json({added:[{transaction_id:'linked-tx', account_id:'linked-account',
+            amount:12.30, date:'2026-12-04', name:'Store', iso_currency_code:'USD'}],
+            modified:[], removed:[], has_more:false, next_cursor:'linked-cursor'});
+        case '/accounts/get':
+          return Response.json({accounts:[{account_id:'linked-account',name:'Linked checking',
+            type:'depository',subtype:'checking',balances:{iso_currency_code:'USD',current:168.70}}]});
+        default:
+          throw Error('Unexpected Plaid call '+path);
+      }
+    });
+    assert.equal((await f.real('/link-token','POST',{})).body.link_token,'mock-link');
+    const linked = await f.real('/exchange-token','POST',{public_token:'public-new'});
+    assert.equal(linked.status,200);
+    assert.equal(linked.body.sync_complete,true);
+    assert.doesNotMatch(JSON.stringify(linked.body),/sensitive-mock|linked-item/);
+    const stored = f.sql.prepare('SELECT * FROM bank_connections WHERE id=?').get(linked.body.connection_id);
+    assert.notEqual(stored.encrypted_access_token,'sensitive-mock');
+    assert.equal(stored.sync_cursor,'linked-cursor');
+    assert.equal((await f.real('/bank-accounts')).body.accounts.find(x=>x.id==='linked-account').current_balance,168.70);
+    assert.deepEqual(endpoints,['/link/token/create','/item/public_token/exchange','/item/get','/transactions/sync','/accounts/get']);
+  } finally { f.close(); }
+});
+
+test('private webhook verifies the original body and deduplicates a signed delivery', async () => {
+  const f = fixture(true);
+  try {
+    f.setPlaidResponder((_,path) => {
+      assert.equal(path,'/webhook_verification_key/get');
+      return Response.json({key:jwk});
+    });
+    const event = {webhook_type:'TRANSACTIONS',webhook_code:'SYNC_UPDATES_AVAILABLE',item_id:'item-A'};
+    const request_body_sha256 = Buffer.from(await crypto.subtle.digest('SHA-256',
+      Buffer.from(JSON.stringify(event)))).toString('hex');
+    const text = enc({alg:'ES256',kid:jwk.kid})+'.'+enc({iat:Math.floor(Date.now()/1000),request_body_sha256});
+    const signature = Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,
+      Buffer.from(text))).toString('base64url');
+    const headers = {'Plaid-Verification':text+'.'+signature};
+    assert.equal((await f.real('/plaid-webhook','POST',{...event,item_id:'item-B'},'',{},headers)).status,401);
+    for (let i=0; i<2; i++) assert.equal((await f.real('/plaid-webhook','POST',event,'',{},headers)).status,200);
+    assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM plaid_webhook_receipts').get().n,1);
+    assert.equal(f.sql.prepare('SELECT generation FROM plaid_sync_jobs WHERE connection_id=?').get(CA).generation,1);
   } finally { f.close(); }
 });
 

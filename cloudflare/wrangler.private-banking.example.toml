@@ -1,0 +1,25 @@
+name = "flowpay-full-guest-staging-banking"
+main = "production-banking-worker.mjs"
+compatibility_date = "2026-11-08"
+workers_dev = true
+preview_urls = false
+
+[vars]
+PLAID_ENV = "production"
+ENABLE_PRODUCTION_BANKING = "false"
+ENABLE_LIVE_BALANCE = "false"
+BANKING_FRONTEND_ORIGIN = "https://YOUR-PRIVATE-BANKING-WEB-SERVICE.onrender.com"
+SUPABASE_URL = "https://YOUR-STAGING-PROJECT.supabase.co"
+PLAID_REDIRECT_URI = "https://YOUR-PRIVATE-BANKING-WEB-SERVICE.onrender.com/private-banking"
+PLAID_WEBHOOK_URL = "https://flowpay-full-guest-staging-banking.YOUR-SUBDOMAIN.workers.dev/plaid-webhook"
+LIVE_BALANCE_ITEM_MONTHLY_LIMIT = "2"
+LIVE_BALANCE_GLOBAL_MONTHLY_LIMIT = "5"
+LIVE_BALANCE_COOLDOWN_SECONDS = "3600"
+
+[[d1_databases]]
+binding = "BANKING_DB"
+database_name = "flowpay-full-guest-staging-banking"
+database_id = "REPLACE_WITH_NEW_PRIVATE_D1_ID"
+
+[triggers]
+crons = ["*/5 * * * *"]

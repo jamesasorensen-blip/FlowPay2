@@ -1,0 +1,551 @@
+'use strict';
+(function () {
+  const config = privateBankingConfig;
+  const model = privateBankingModel;
+  const dbKey = 'flowpay-private-banking-auth';
+  const oauthKey = 'flowpay-private-banking-link';
+  const auth = window.supabase.createClient(config.auth, config.publishableKey, {
+    auth: {storage: sessionStorage, storageKey: dbKey, detectSessionInUrl: false}
+  }).auth;
+  const root = document.createElement('section');
+  root.id = 'private-banking';
+  root.innerHTML = `
+    <header class="bank-actions"><h1>Private banking</h1><button type="button" class="fp-ui-btn" id="private-logout" hidden>Sign out</button></header>
+    <p role="status" aria-live="polite" id="private-status"></p>
+    <form id="private-login">
+      <label>Email <input type="email" name="email" autocomplete="username" required></label>
+      <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="fp-ui-btn fp-primary">Sign in</button>
+    </form>
+    <form id="private-mfa" hidden>
+      <p id="private-mfa-setup"></p>
+      <label>Authenticator code <input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
+      <button class="fp-ui-btn fp-primary">Verify</button>
+    </form>
+    <div id="private-content" hidden>
+      <p id="private-estimate"></p>
+      <details open><summary>Bank connections</summary>
+        <div class="bank-actions">
+          <label><input type="checkbox" id="private-consent"> Allow FlowPay to securely store balances and transactions from the accounts I select.</label>
+          <button type="button" class="fp-ui-btn fp-primary" id="private-connect">Connect a bank</button>
+        </div>
+        <div id="private-items"></div>
+        <div id="private-accounts"></div>
+      </details>
+      <details><summary>Bank transactions and reconciliation</summary><div id="private-transactions"></div></details>
+      <details><summary>Reconciliation history</summary><div id="private-history"></div></details>
+      <details><summary>Plaid usage</summary><div id="private-usage"></div></details>
+    </div>`;
+  document.body.prepend(root);
+  const field = id => root.querySelector('#private-' + id);
+  const status = message => { field('status').textContent = message; };
+  const btn = (parent, label, handler) => {
+    const node = document.createElement('button');
+    node.className = 'fp-ui-btn';
+    node.type = 'button';
+    node.textContent = label;
+    node.onclick = handler;
+    parent.append(node);
+    return node;
+  };
+  const line = (parent, content) => {
+    const node = document.createElement('p');
+    node.textContent = content;
+    parent.append(node);
+    return node;
+  };
+  let ready = false, busy = false, revision = 0, factorId;
+  let dirty = false, writing = false, conflict = false, saveTimer;
+  let accounts = [], transactions = new Map(), usage, visibleCount = 40, lastRead = 0;
+  let consent = false;
+  let sessionGeneration = 0;
+
+  async function api(path, method = 'GET', data) {
+    const {data: {session}} = await auth.getSession();
+    if (!session) throw Error('Sign in to continue.');
+    const response = await fetch(config.api + path, {
+      method, cache: 'no-store', redirect: 'error',
+      headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json'},
+      ...(data === undefined ? {} : {body: JSON.stringify(data)})
+    });
+    const body = await response.json();
+    if (!response.ok) throw Object.assign(Error(body.error || 'Banking request failed.'), {httpStatus: response.status});
+    return body;
+  }
+  function resetView() {
+    ready = false;
+    sessionGeneration++;
+    clearTimeout(saveTimer);
+    delete document.documentElement.dataset.bankingAuthorized;
+    field('content').hidden = true;
+    privateStorage.clear();
+    privateTabStorage.clear();
+    transactions.clear();
+    accounts = [];
+    state = guestEmpty();
+  }
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    root.setAttribute('aria-busy','true');
+    try { await action(); }
+    catch (error) { status(error.message || 'Unable to complete this request.'); }
+    finally { busy = false; root.removeAttribute('aria-busy'); }
+  }
+  function persistSoon(key) {
+    if (!ready || conflict || /:(autosave-backup|journal|writer-lock)$/.test(key)) return;
+    dirty = true;
+    const badge = document.getElementById('guest-save-status');
+    if (badge) badge.textContent = 'Saving private workspace';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flush, 300);
+  }
+  window.privateBudgetChanged = persistSoon;
+  async function flush() {
+    if (!ready || !dirty || writing || conflict) return;
+    writing = true;
+    dirty = false;
+    const generation = sessionGeneration;
+    try {
+      const records = Object.fromEntries(Object.entries(privateStorage.snapshot()).filter(([key]) =>
+        /^flowpay_guest_v2:/.test(key) && !/:(autosave-backup|journal|writer-lock|snapshots)$/.test(key)));
+      const result = await api('/user-data', 'PUT', {revision, data:{records}});
+      if (generation !== sessionGeneration) return;
+      revision = result.revision;
+      document.getElementById('guest-save-status').textContent = 'Saved to private workspace';
+    } catch (error) {
+      if (generation !== sessionGeneration) return;
+      dirty = true;
+      conflict = error.httpStatus === 409;
+      const badge = document.getElementById('guest-save-status');
+      badge.textContent = conflict ? 'Unsaved changes. Another tab changed this workspace.' : 'Unsaved changes. Retry saving.';
+      status(badge.textContent);
+      retries.hidden = false;
+    } finally { writing = false; }
+    if (dirty && !conflict && retries.hidden) persistSoon('budget');
+  }
+  const retries = btn(root, 'Retry saving', () => {
+    if (conflict) { status('This tab has unsaved edits. Review them before reloading the workspace.'); return; }
+    retries.hidden = true;
+    void flush();
+  });
+  retries.hidden = true;
+  window.addEventListener('beforeunload', event => {
+    if (dirty || writing) { event.preventDefault(); event.returnValue = ''; }
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+
+  async function authorize() {
+    const {data: {session}} = await auth.getSession();
+    if (!session) return;
+    field('login').hidden = true;
+    field('logout').hidden = false;
+    const levels = await auth.mfa.getAuthenticatorAssuranceLevel();
+    if (levels.error) throw levels.error;
+    if (levels.data.currentLevel !== 'aal2') {
+      const {data, error} = await auth.mfa.listFactors();
+      if (error) throw error;
+      factorId = data.totp[0]?.id;
+      if (!factorId) {
+        const factor = await auth.mfa.enroll({factorType:'totp', friendlyName:'FlowPay banking ' + Date.now()});
+        if (factor.error) throw factor.error;
+        factorId = factor.data.id;
+        field('mfa-setup').textContent = 'Add a time-based account in your authenticator and enter this setup key: ' + factor.data.totp.secret;
+      }
+      field('mfa').hidden = false;
+      return;
+    }
+    field('mfa').hidden = true;
+    field('mfa-setup').textContent = '';
+    const generation = sessionGeneration;
+    const identity = await api('/me');
+    if (identity.workspace !== 'full-guest-staging-private-banking') throw Error('Private banking service could not be verified.');
+    const saved = await api('/user-data');
+    if (generation !== sessionGeneration) return;
+    revision = saved.revision;
+    privateStorage.hydrate(saved.data?.records || {});
+    loadGuestBudget();
+    document.dispatchEvent(new Event('guest-budget-loaded'));
+    ready = true;
+    document.documentElement.dataset.bankingAuthorized = 'true';
+    field('content').hidden = false;
+    document.getElementById('guest-save-status').textContent = 'Private workspace ready';
+    reorder();
+    render();
+    renderGuestActivity();
+    status('Private workspace ready.');
+    try { await readBank(); }
+    finally {
+      if (new URLSearchParams(location.search).has('oauth_state_id')) setTimeout(() => void run(resumeLink),0);
+    }
+  }
+  field('login').onsubmit = event => {
+    event.preventDefault();
+    void run(async () => {
+      const form = event.currentTarget || field('login');
+      const {error} = await auth.signInWithPassword({email: form.elements.email.value, password: form.elements.password.value});
+      form.reset();
+      if (error) throw error;
+      await authorize();
+    });
+  };
+  field('mfa').onsubmit = event => {
+    event.preventDefault();
+    void run(async () => {
+      const form = field('mfa');
+      const {error} = await auth.mfa.challengeAndVerify({factorId, code: form.elements.code.value});
+      form.reset();
+      if (error) throw error;
+      await authorize();
+    });
+  };
+  field('logout').onclick = () => {
+    if ((dirty || writing) && !confirm('Changes are still unsaved. Sign out and discard them?')) return;
+    resetView();
+    sessionStorage.removeItem(oauthKey);
+    void auth.signOut({scope:'local'}).finally(() => {
+      sessionStorage.removeItem(dbKey);
+      location.replace('/private-banking');
+    });
+  };
+  auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_OUT' && ready) {
+      resetView();
+      location.replace('/private-banking');
+    }
+  });
+
+  async function readBank() {
+    const generation = sessionGeneration;
+    const [accountData, usageData, permission] = await Promise.all([
+      api('/bank-accounts'), api('/banking-usage'), api('/consent')
+    ]);
+    const all = new Map();
+    let cursor = '';
+    for (;;) {
+      const page = (await api('/bank-transactions' + cursor)).transactions;
+      for (const tx of page) all.set(tx.id, tx);
+      if (page.length < 200) break;
+      const last = page.at(-1);
+      const next = '?' + new URLSearchParams({before_date:last.transaction_date, before_id:last.id});
+      if (cursor === next) throw Error('Transaction history could not be loaded.');
+      cursor = next;
+    }
+    if (generation !== sessionGeneration || !ready) return;
+    lastRead = Date.now();
+    accounts = accountData.accounts;
+    usage = usageData;
+    transactions = all;
+    consent = permission.consents.some(x => x.consent_type === 'bank_connection' && !x.withdrawn_at);
+    field('consent').parentElement.hidden = consent;
+    const matches = model.automaticMatches(state, [...all.values()]);
+    if (matches.length) {
+      appendDecisions(matches);
+    } else {
+      render();
+      drawBank();
+    }
+  }
+  const refreshStored = () => {
+    if (ready && !busy && !document.hidden && Date.now() - lastRead > 30_000) void run(readBank);
+  };
+  window.addEventListener('focus', refreshStored);
+  document.addEventListener('visibilitychange', refreshStored);
+  // Reads FlowPay's database only, so an open dashboard can reflect new webhook imports.
+  setInterval(refreshStored, 120_000);
+
+  function saveDecision(entry) { appendDecisions([entry]); }
+  function appendDecisions(entries) {
+    const before = structuredClone(state);
+    const at = new Date().toISOString();
+    state.bankDecisions = [...(state.bankDecisions || []), ...entries.map(entry => ({...entry, at}))];
+    if (!change()) { state = before; return; }
+    drawBank();
+  }
+  window.privateObserveBalance = () => {
+    const at = new Date().toISOString();
+    delete state.bankAnchor;
+    state.manualBalanceAt = at;
+    (state.manualBalanceObservations ||= []).push({at, amount: state.balance, accountId: state.bankAccountId || null});
+  };
+  window.privateTagManualTransaction = row => { if (state.bankAccountId) row.bankAccountId = state.bankAccountId; };
+  window.privateEstimatedBalance = () => model.cashEstimate(state, transactions);
+  window.privateBalanceSource = () => state.bankAnchor ? 'Estimate from a saved bank balance' :
+    state.manualBalanceAt ? 'Estimate from your manual balance' : 'Estimated from manual records';
+  const activeDecisions = function* (budget = state) {
+    for (const [id, entry] of model.latest(budget.bankDecisions)) {
+      const tx = transactions.get(id);
+      if (model.validDecision(entry, tx, budget)) yield [entry, tx];
+    }
+  };
+  window.privatePaycheckReceived = p => [...activeDecisions()].some(([entry]) =>
+    entry.kind === 'paycheck' && entry.target === String(p.id));
+  window.privateReceivedPaycheck = p => [...activeDecisions()].find(([entry]) =>
+    entry.kind === 'paycheck' && entry.target === String(p.id))?.[1];
+  window.privateBillAllocations = (exact, months, budget) => {
+    for (const [entry, tx] of activeDecisions(budget)) {
+      if (entry.kind !== 'bill') continue;
+      const cycle = entry.target.slice(0,-3), amount = model.cents(tx.amount);
+      exact.set(entry.target,(exact.get(entry.target) || 0) + amount);
+      months.set(cycle,(months.get(cycle) || 0) + amount);
+    }
+  };
+
+  let plaidScript;
+  function loadPlaidLink() {
+    if (window.Plaid?.create) return Promise.resolve();
+    plaidScript ??= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+      script.onload = () => window.Plaid?.create ? resolve() : reject(Error('Plaid Link is unavailable.'));
+      script.onerror = () => reject(Error('Plaid Link could not load.'));
+      document.head.append(script);
+    }).catch(error => {
+      plaidScript = null;
+      throw error;
+    });
+    return plaidScript;
+  }
+
+  async function openLink(connection) {
+    if (!usage?.banking_enabled) throw Error('Bank connections are disabled.');
+    await loadPlaidLink();
+    if (!consent && !connection) {
+      if (!field('consent').checked) throw Error('Review and select the bank data permission.');
+      await api('/consent','POST',{agreed:true,consent_type:'bank_connection',policy_version:'private-banking-v1'});
+      consent = true;
+    }
+    const link = await api('/link-token','POST', connection ? {connection_id:connection} : {});
+    sessionStorage.setItem(oauthKey, JSON.stringify({linkToken:link.link_token, connection, expires:link.expiration}));
+    showLink(link.link_token, connection);
+  }
+  async function resumeLink() {
+    if (!usage?.banking_enabled) return;
+    const saved = JSON.parse(sessionStorage.getItem(oauthKey) || 'null');
+    if (!saved || Date.parse(saved.expires) <= Date.now()) return status('Bank session expired. Start the connection again.');
+    await loadPlaidLink();
+    showLink(saved.linkToken, saved.connection, location.href);
+  }
+  function showLink(token, connection, receivedRedirectUri) {
+    const generation = sessionGeneration;
+    let handler;
+    const close = () => {
+      sessionStorage.removeItem(oauthKey);
+      if (receivedRedirectUri) history.replaceState(null,'','/private-banking');
+      handler?.destroy();
+    };
+    handler = window.Plaid.create({
+      token, ...(receivedRedirectUri ? {receivedRedirectUri} : {}),
+      onSuccess(publicToken, metadata) {
+        close();
+        if (generation !== sessionGeneration || !ready) return;
+        void run(async () => {
+          if (connection) await api('/reconnect-complete','POST',{connection_id:connection});
+          else await api('/exchange-token','POST',{public_token:publicToken,institution_name:metadata.institution?.name});
+          await readBank();
+          status(connection ? 'Bank sign-in updated.' : 'Bank connected. Transaction history may take time to arrive.');
+        });
+      },
+      onExit(error) { close(); if (error) status('Bank sign-in ended. Try again when ready.'); }
+    });
+    handler.open();
+  }
+  field('connect').onclick = () => void run(() => openLink());
+
+  window.privateUpdateEstimate = () => {
+    if (!ready) return;
+    const latest = model.latest(state.bankDecisions);
+    const unresolved = [...latest].filter(([id, entry]) => entry.kind !== 'undo' &&
+      !model.validDecision(entry, transactions.get(id), state)).length;
+    const unreviewed = [...transactions.values()].filter(tx => tx.account_id === state.bankAccountId &&
+      !tx.pending && tx.currency === 'USD' && !model.validDecision(latest.get(tx.id), tx, state)).length;
+    field('estimate').textContent = 'Estimated current balance ' + money(effectiveBalance()) +
+      ' · Daily Safe to Spend estimate ' + money(safeBreakdown().safe) +
+      (state.manualBalanceAt ? ' · Manual observation ' + new Date(state.manualBalanceAt).toLocaleString() : '') +
+      (unresolved ? ' · ' + unresolved + ' changed or unavailable matches to review' : '') +
+      (unreviewed ? ' · '+unreviewed+' posted transactions to review' : '');
+  };
+  function drawBank() {
+    if (!ready || !usage) return;
+    window.privateUpdateEstimate();
+    const latest = model.latest(state.bankDecisions);
+    const selected = accounts.find(a => a.id === state.bankAccountId);
+    field('connect').disabled = !usage.banking_enabled;
+    const list = field('items');
+    list.replaceChildren();
+    if (!usage.banking_enabled) line(list,'Bank connections are disabled. Manual budgeting is available.');
+    else if (!usage.items.length) line(list,'No connected banks.');
+    for (const item of usage.items) {
+      const row = document.createElement('article');
+      list.append(row);
+      line(row, item.institution_name || 'Connected institution');
+      line(row, !item.verified_institution ? 'Institution needs verification. Disconnect this connection before linking again.' :
+        item.last_error_code === 'ITEM_LOGIN_REQUIRED' ? 'Bank sign-in required' :
+        item.sync_pending ? 'Waiting for available updates' : item.last_synced_at ? 'Connected' : 'Waiting for first sync');
+      line(row, 'Last successful sync ' + (item.last_synced_at || 'pending'));
+      const actions = document.createElement('div');
+      actions.className = 'bank-actions';
+      row.append(actions);
+      btn(actions,'Refresh available bank data', () => void run(async () => {
+        await api('/sync-transactions','POST',{connection_id:item.id});
+        await readBank();
+        status('Available bank data refreshed.');
+      })).disabled = !usage.banking_enabled;
+      btn(actions,'Reconnect', () => void run(() => openLink(item.id))).disabled = !usage.banking_enabled;
+      btn(actions,'Disconnect', () => void run(async () => {
+        if (!confirm('Disconnect this bank and remove its imported records?')) return;
+        await api('/bank-connections/'+item.id,'DELETE');
+        await readBank();
+        status('Bank disconnected.');
+      })).disabled = !usage.banking_enabled;
+      if (usage.live_enabled) btn(actions,'Request live bank balance', () => void run(async () => {
+        if (!confirm('Request a fresh balance for up to $0.10? This may leave transaction history unchanged.')) return;
+        const result = await api('/live-balance','POST',{connection_id:item.id,confirmed:true});
+        await readBank();
+        status('Fresh balance · '+result.balances.map(a => a.name+': '+format(a.current,a.currency)).join(' · '));
+      }));
+    }
+    drawAccounts(selected);
+    drawTransactions(latest);
+    drawUsage();
+    const history = field('history');
+    history.replaceChildren();
+    for (const entry of [...(state.bankDecisions || [])].reverse().slice(0,50)) {
+      const tx = transactions.get(entry.bankId);
+      line(history, new Date(entry.at).toLocaleString() + ' · ' +
+        (tx?.merchant_name || tx?.description || 'Bank transaction') + ' · ' +
+        ({manual:'Matched to manual entry',paycheck:'Matched to paycheck',bill:'Matched to bill',
+          separate:'Kept separate',undo:'Match undone',review:'Returned to review'}[entry.kind] || 'Reviewed'));
+    }
+    if (!history.childElementCount) line(history,'No reconciliation history yet.');
+  }
+  function format(value, currencyCode) {
+    if (value == null) return 'Unavailable';
+    return currencyCode === 'USD' ? money(value) : [value, currencyCode || 'currency unavailable'].join(' ');
+  }
+  function drawAccounts(selected) {
+    const box = field('accounts');
+    box.replaceChildren();
+    for (const a of accounts) {
+      const row = document.createElement('article');
+      const label = a.name + (a.mask ? ' ••'+a.mask : '') + ' · ' + (a.subtype || a.type || 'Account');
+      box.append(row);
+      line(row,label);
+      line(row,'Bank-reported current ' + format(a.current_balance,a.currency) +
+        ' · available ' + format(a.available_balance,a.currency));
+      line(row,'Stored from Plaid ' + a.balance_updated_at + ' UTC');
+      if (selected?.id === a.id && state.bankAnchor && a.current_balance != null &&
+          model.cents(a.current_balance) !== model.cents(effectiveBalance())) {
+        line(row,'The stored bank balance differs from your estimate. Review which transactions it includes.');
+      }
+      if (a.type !== 'depository' || a.currency !== 'USD') continue;
+      if (selected?.id === a.id) line(row,'Selected for this budget.');
+      else btn(row,'Use for reconciliation', () => {
+        if (state.bankAccountId && !confirm('Switch the reconciliation account? Review open entries before changing accounts.')) return;
+      if (state.bankAnchor) state.balance = effectiveBalance();
+        delete state.bankAnchor;
+        state.bankAccountId = a.id;
+        change(); drawBank();
+      });
+      if (selected?.id === a.id && a.current_balance != null) btn(row,'Use reported balance as starting point', () => {
+        if (!confirm('Use this stored balance as the new starting point? Review purchases and deposits that the bank may still need to include.')) return;
+        const at = new Date().toISOString();
+        state.bankAnchor = {amount:a.current_balance, manualBalance:state.balance, at, accountId:a.id, retrievedAt:a.balance_updated_at};
+        for (const tx of state.manualTransactions || []) tx.affectsBalance = false;
+        for (const p of state.paychecks) p.affectsBalance = false;
+        (state.bankAnchorHistory ||= []).push(state.bankAnchor);
+        change(); drawBank();
+      });
+    }
+  }
+  function drawUsage() {
+    const box = field('usage');
+    box.replaceChildren();
+    line(box, usage.items.length + ' active Items · ' + money(usage.estimated_active_transactions_cents / 100) + ' estimated monthly Transactions cost');
+    line(box, usage.live_requests + ' live requests reserved this UTC month · ' + money(usage.estimated_balance_cents / 100) + ' estimated maximum cost for these requests');
+    line(box, 'Limits: ' + usage.limits.item + ' per Item, ' + usage.limits.global + ' total per month, ' + usage.limits.cooldown_seconds + ' seconds between requests per Item.');
+    line(box, usage.last_webhook ? 'Latest verified webhook '+usage.last_webhook.received_at+' UTC · '+usage.last_webhook.webhook_code : 'No verified webhook received.');
+    const errors = usage.items.filter(item => item.last_error_code);
+    for (const item of errors) line(box,(item.institution_name || 'Institution') + ' · ' + item.last_error_code);
+    line(box,'These estimates are separate from your Plaid invoice.');
+    if (usage.live_configured) btn(box,usage.live_enabled ? 'Disable paid requests' : 'Enable paid requests', () => void run(async () => {
+      await api('/paid-requests','POST',{enabled:!usage.live_enabled});
+      await readBank();
+    }));
+    if (!usage.live_enabled) line(box,'Paid balance requests are disabled.');
+  }
+  function drawTransactions(latest) {
+    const box = field('transactions');
+    box.replaceChildren();
+    for (const [id, entry] of latest) {
+      if (transactions.has(id) || entry.kind === 'undo') continue;
+      const row = document.createElement('article');
+      box.append(row);
+      line(row,'A previously reconciled transaction is unavailable or was removed. Its adjustment is paused.');
+      btn(row,'Dismiss old match', () => saveDecision({bankId:id,kind:'undo'}));
+    }
+    for (const tx of [...transactions.values()].slice(0,visibleCount)) {
+      const row = document.createElement('article');
+      box.append(row);
+      line(row,(tx.merchant_name || tx.description || 'Transaction') + ' · ' + format(-tx.amount,tx.currency) +
+        ' · ' + tx.transaction_date + (tx.pending ? ' · Pending' : ' · Posted'));
+      const entry = latest.get(tx.id);
+      if (model.validDecision(entry,tx,state)) {
+        line(row,entry.kind === 'separate' ? 'Kept separate' : 'Matched to '+entry.kind);
+        btn(row,'Undo', () => saveDecision({bankId:tx.id,kind:'undo'}));
+      } else if (!tx.pending && tx.currency === 'USD' && tx.account_id === state.bankAccountId) {
+        if (entry && entry.kind !== 'undo') line(row,'Transaction changed. Review this match again.');
+        const controls = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Review transaction';
+        controls.append(summary);
+        row.append(controls);
+        controls.addEventListener('toggle', () => {
+          if (controls.open && !controls.querySelector('select')) reconciliationForm(controls,tx,latest);
+        });
+      }
+    }
+    if (transactions.size > visibleCount) btn(box,'Show older transactions', () => {
+      visibleCount += 40; drawTransactions(latest);
+    });
+    if (!transactions.size) line(box,'No transactions imported yet.');
+  }
+  function reconciliationForm(box, tx, latest) {
+    const form = document.createElement('form');
+    form.innerHTML = '<label>Record <select name="target" required></select></label><label>Effect on this estimate <select name="cash" required><option value="">Choose an option</option><option value="included">Already included in the balance</option><option value="apply">Apply the amount to the balance</option></select></label><button class="fp-ui-btn">Confirm</button>';
+    box.append(form);
+    const option = (kind,id,label) => form.elements.target.add(new Option(label, kind + ':' + id));
+    option('separate','','Keep as a separate bank transaction');
+    const used = (kind,id) => [...latest].some(([bankId, entry]) => entry.kind === kind &&
+      entry.target === String(id) && model.validDecision(entry, transactions.get(bankId), state));
+    for (const row of state.manualTransactions || []) {
+      if (row.bankAccountId && row.bankAccountId !== tx.account_id || used('manual',row.id) ||
+          row.type !== (tx.amount > 0 ? 'expense' : 'income') || model.cents(row.amount) !== Math.abs(model.cents(tx.amount))) continue;
+      option('manual',row.id,row.name+' · '+row.date+' · manual');
+    }
+    if (tx.amount < 0) {
+      for (const p of state.paychecks) if (!p.taxOnly && !used('paycheck',p.id)) {
+        option('paycheck',p.id,p.name+' · '+p.date+' · '+money(p.amount)+' paycheck');
+      }
+    } else {
+      for (const o of billsBetween(plusDays(tx.transaction_date,-31),plusDays(tx.transaction_date,31))) {
+        if (!isPaid(o)) option('bill',o.key,o.bill.name+' · '+o.date+' · '+money(guestBillRemaining(o)/100)+' remains');
+      }
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      const [kind,target] = form.elements.target.value.split(/:(.*)/s);
+      let cash = form.elements.cash.value;
+      if (kind === 'manual') {
+        const manual = state.manualTransactions.find(row => String(row.id) === target);
+        manual.bankAccountId = tx.account_id;
+        cash = 'included';
+      }
+      if (kind === 'paycheck' && state.paychecks.some(p => String(p.id) === target && p.status === 'received')) cash = 'included';
+      const manual = kind === 'manual' ? state.manualTransactions.find(row => String(row.id) === target) : null;
+      saveDecision({bankId:tx.id, signature:model.signature(tx), kind, target, cash, amount:tx.amount,
+        ...(manual ? {manualSignature:model.manualSignature(manual)} : {})});
+    };
+  }
+  document.addEventListener('DOMContentLoaded', () => void run(authorize));
+})();
