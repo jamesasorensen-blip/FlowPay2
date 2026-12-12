@@ -166,7 +166,7 @@ async function plaid(env, endpoint, body = {}) {
   const origin = env.REAL_BANKING ? "https://production.plaid.com" : PLAID_URL;
   const response = await fetch(`${origin}${endpoint}`, {
     method: "POST",
-    redirect: "error",
+    redirect: env.REAL_BANKING ? "manual" : "error",
     signal: AbortSignal.timeout(20_000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -175,6 +175,9 @@ async function plaid(env, endpoint, body = {}) {
       ...body
     })
   });
+  if (env.REAL_BANKING && response.status >= 300 && response.status < 400) {
+    throw Error("Plaid redirect rejected");
+  }
   const result = await response.json();
   if (!response.ok) {
     const error = Error("Plaid request failed");

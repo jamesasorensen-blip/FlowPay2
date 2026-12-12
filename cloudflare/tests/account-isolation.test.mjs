@@ -86,9 +86,11 @@ function fixture(production = false) {
     if (production && String(url)==='https://local-test.supabase.co/rest/v1/rpc/flowpay_banking_session_is_active') {
       assert.equal(options.headers.apikey,'sb_publishable_fixture');
       assert.match(options.headers.Authorization,/^Bearer ey/);
+      assert.equal(options.redirect,'manual');
       return sessionResponder();
     }
     if (production && String(url).startsWith('https://production.plaid.com/') && plaidResponder) {
+      assert.equal(options.redirect,'manual');
       return plaidResponder(JSON.parse(options.body), new URL(url).pathname);
     }
     if (['https://sandbox.plaid.com/transactions/sync', 'https://sandbox.plaid.com/accounts/get', 'https://sandbox.plaid.com/link/token/create', 'https://sandbox.plaid.com/item/get'].includes(String(url)) && plaidResponder) {
@@ -335,7 +337,7 @@ test('provider revocation and session-check outages fail closed for previously i
   try {
     assert.equal((await f.real('/user-data')).status,200);
     for (const reply of [() => Response.json(false), () => Response.json(null), () => Response.json(true,{status:503}),
-      () => { throw Error('offline'); }]) {
+      () => Response.redirect('https://other.example',307), () => { throw Error('offline'); }]) {
       f.setSessionResponder(reply);
       assert.equal((await f.real('/user-data')).body.code,'BANKING_SESSION_INVALID');
       assert.equal((await f.real('/bank-accounts')).status,401);
@@ -493,6 +495,16 @@ test('duplicate institution is removed and disconnect calls item/remove before d
     assert.deepEqual(removed,['new-access','synthetic-access-token']);
     assert.equal((await f.real('/bank-transactions')).body.transactions.length,0);
     assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM bank_balance_observations WHERE account_id=?').get('account-A').n,0);
+  } finally { f.close(); }
+});
+
+test('private Plaid Link rejects an upstream redirect', async () => {
+  const f = fixture(true);
+  try {
+    f.setPlaidResponder(() => Response.redirect('https://other.example', 307));
+    const response = await f.real('/link-token', 'POST', {});
+    assert.equal(response.status, 500);
+    assert.equal(response.body.link_token, undefined);
   } finally { f.close(); }
 });
 

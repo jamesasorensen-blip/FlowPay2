@@ -38,19 +38,38 @@ export async function bankingAccessState(env, sessionId = '') {
 
 export async function bankSessionIsActive(request, env) {
   const key = env.BANKING_SUPABASE_PUBLISHABLE_KEY;
-  if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key || '')) return false;
+  if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key || '')) {
+    console.warn('Banking session verification: publishable key missing or invalid');
+    return false;
+  }
   try {
     const response = await fetch(env.SUPABASE_URL.replace(/\/$/, '') +
       '/rest/v1/rpc/flowpay_banking_session_is_active', {
       method: 'POST',
-      redirect: 'error',
+      // Workers with older compatibility dates reject redirect: 'error'.
+      // Manual mode keeps the bearer token on the configured origin.
+      redirect: 'manual',
       signal: AbortSignal.timeout(5000),
       headers: {apikey: key, Authorization: request.headers.get('Authorization'),
         'Content-Type': 'application/json', 'Cache-Control': 'no-store'},
       body: '{}'
     });
-    return response.ok && await response.json() === true;
-  } catch {
+    if (!response.ok) {
+      console.warn('Banking session verification: upstream HTTP error', response.status);
+      return false;
+    }
+    const active = await response.json();
+    if (active !== true) {
+      console.warn(active === false
+        ? 'Banking session verification: session inactive'
+        : 'Banking session verification: unexpected upstream response');
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.warn(error?.name === 'TimeoutError' || error?.name === 'AbortError'
+      ? 'Banking session verification: request timed out or was aborted'
+      : 'Banking session verification: request or response processing failed');
     return false;
   }
 }
