@@ -8,14 +8,20 @@ import realWorker from '../production-banking-worker.mjs';
 // Entirely local: generated signing keys, synthetic users, in-memory SQLite.
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
+const SESSION = '33333333-3333-4333-8333-333333333333';
+const OTHER_SESSION = '44444444-4444-4444-8444-444444444444';
 const CA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const CB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const issuer = 'https://local-test.supabase.co/auth/v1';
 const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
 const jwk = { ...await crypto.subtle.exportKey('jwk', keys.publicKey), kid: 'local-test', alg: 'ES256', use: 'sig' };
 const enc = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-async function token(id, aal) {
-  const text = enc({alg: 'ES256', kid: 'local-test'}) + '.' + enc({sub: id, iss: issuer, aud: 'authenticated', role: 'authenticated', ...(aal ? {aal} : {}), exp: Math.floor(Date.now()/1000)+600});
+async function token(id, aal, claims = {}) {
+  const now = Math.floor(Date.now()/1000);
+  const text = enc({alg: 'ES256', kid: 'local-test'}) + '.' + enc({sub: id, iss: issuer, aud: 'authenticated',
+    role: 'authenticated', is_anonymous:false, session_id:SESSION, iat:now, exp:now+600,
+    amr:[{method:'password',timestamp:now-1},...(aal === 'aal2' ? [{method:'totp',timestamp:now}] : [])],
+    ...(aal ? {aal} : {}), ...claims});
   return text + '.' + Buffer.from(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, keys.privateKey, new TextEncoder().encode(text))).toString('base64url');
 }
 const tokens = { [A]: await token(A), [B]: await token(B) };
@@ -35,6 +41,12 @@ function fixture(production = false) {
   sql.exec(readFileSync(new URL('../migrations/0001_webhook_receipts.sql', import.meta.url), 'utf8'));
   sql.exec(readFileSync(new URL('../migrations/0002_webhook_sync_jobs.sql', import.meta.url), 'utf8'));
   sql.exec(readFileSync(new URL('../migrations/0003_sync_reconnect_state.sql', import.meta.url), 'utf8'));
+  if (production) {
+    sql.exec(readFileSync(new URL('../migrations/0004_private_banking_access.sql', import.meta.url), 'utf8'));
+    assert.equal(sql.prepare('SELECT enabled FROM private_banking_access').get().enabled,0);
+    sql.exec('UPDATE private_banking_access SET enabled=1, ends_at=unixepoch()+7200');
+    sql.prepare('INSERT INTO private_banking_sessions VALUES (?, ?, unixepoch()+3600, NULL)').run(A,SESSION);
+  }
   for (const [uid, cid, label] of [[A, CA, 'A'], [B, CB, 'B']]) {
     sql.prepare('INSERT INTO users VALUES (?)').run(uid);
     sql.prepare('INSERT INTO user_data (user_id,data_json,revision) VALUES (?,?,1)').run(uid, JSON.stringify({owner:label}));
@@ -43,7 +55,7 @@ function fixture(production = false) {
     sql.prepare("INSERT INTO bank_transactions (id,account_id,amount,transaction_date,merchant_name,pending) VALUES (?,?,1,'2026-01-01',?,0)").run('tx-'+label,'account-'+label,'Merchant '+label);
     sql.prepare("INSERT INTO user_consents VALUES (?,?,'bank_connection','test','2026-01-01',NULL,NULL)").run('consent-'+label,uid);
   }
-  const db = { prepare(query) { let values=[]; return {
+  const db = { withSession(mode) { assert.equal(mode,'first-primary'); return this; }, prepare(query) { let values=[]; return {
     bind(...args) { values=args; return this; },
     async first() { return sql.prepare(query).get(...values) ?? null; },
     async all() { return {results:sql.prepare(query).all(...values)}; },
@@ -67,9 +79,15 @@ function fixture(production = false) {
   } };
   let externalCalls=0;
   let plaidResponder = null;
+  let sessionResponder = () => Response.json(true);
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async (url, options) => {
     if (String(url)===issuer+'/.well-known/jwks.json') return Response.json({keys:[jwk]});
+    if (production && String(url)==='https://local-test.supabase.co/rest/v1/rpc/flowpay_banking_session_is_active') {
+      assert.equal(options.headers.apikey,'sb_publishable_fixture');
+      assert.match(options.headers.Authorization,/^Bearer ey/);
+      return sessionResponder();
+    }
     if (production && String(url).startsWith('https://production.plaid.com/') && plaidResponder) {
       return plaidResponder(JSON.parse(options.body), new URL(url).pathname);
     }
@@ -81,11 +99,14 @@ function fixture(production = false) {
   };
   const realEnv = {
     BANKING_DB: db, SUPABASE_URL:'https://local-test.supabase.co', BANKING_OWNER_ID:A,
+    BANKING_STAGING_USER_ID:B, BANKING_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture',
     PLAID_ENV:'production', PLAID_CLIENT_ID:'test', PLAID_SECRET:'test', TOKEN_ENCRYPTION_KEY:'00'.repeat(32),
     BANKING_FRONTEND_ORIGIN:'https://guest-staging.test', ENABLE_PRODUCTION_BANKING:'true',
     PLAID_WEBHOOK_URL:'https://worker.test/plaid-webhook', PLAID_REDIRECT_URI:'https://guest-staging.test/private-banking'
   };
-  return { sql, db, setPlaidResponder(fn) { plaidResponder = fn; }, externalCalls:()=>externalCalls, close() { globalThis.fetch=originalFetch; sql.close(); },
+  return { sql, db, setPlaidResponder(fn) { plaidResponder = fn; },
+    setSessionResponder(fn) { sessionResponder = fn; }, externalCalls:()=>externalCalls,
+    close() { globalThis.fetch=originalFetch; sql.close(); },
     async real(path, method='GET', body, bearer=aal2Token, extra={}, headers={}) {
       const response = await realWorker.fetch(new Request('https://worker.test'+path, {
         method, headers:{Origin:realEnv.BANKING_FRONTEND_ORIGIN, Authorization:'Bearer '+bearer,
@@ -251,6 +272,126 @@ test('private production banking requires owner MFA and rejects guest access bef
     assert.equal((await f.real('/user-data','GET',undefined,aal2Token,disabled)).status,200);
     assert.equal((await f.real('/user-data','GET',undefined,aal2Token,{BANKING_DB:null})).status,503);
     assert.equal(f.externalCalls(),0);
+  } finally { f.close(); }
+});
+
+test('banking accepts only signed owner password and TOTP sessions with valid JWT claims', async () => {
+  const f = fixture(true);
+  try {
+    const timestamp = Math.floor(Date.now()/1000);
+    for (const overrides of [
+      {amr:[{method:'password',timestamp},{method:'otp',timestamp}]},
+      {amr:[{method:'recovery',timestamp},{method:'totp',timestamp}]},
+      {amr:'totp'}, {session_id:'missing'}, {iss:'https://wrong.supabase.co/auth/v1'},
+      {aud:'wrong'}, {exp:timestamp-1}, {is_anonymous:true}
+    ]) {
+      assert.equal((await f.real('/user-data','GET',undefined,await token(A,'aal2',overrides))).status,401);
+    }
+    const [header,payload,signature] = aal2Token.split('.');
+    const forgedSignature = (signature[0] === 'a' ? 'b' : 'a') + signature.slice(1);
+    assert.equal((await f.real('/user-data','GET',undefined,[header,payload,forgedSignature].join('.'))).status,401);
+    assert.equal((await f.real('/user-data','GET',undefined,aal2Token,{BANKING_STAGING_USER_ID:A})).status,503);
+    assert.equal((await f.real('/user-data','GET',undefined,aal2Token,{BANKING_STAGING_USER_ID:undefined})).status,503);
+    assert.equal((await f.real('/user-data')).status,200);
+    assert.equal(f.externalCalls(),0);
+  } finally { f.close(); }
+});
+
+test('enrollment opens only for the configured owner and never admits AAL1 to financial data', async () => {
+  const f = fixture(true);
+  try {
+    const owner = await token(A,'aal1');
+    const stagingUser = await token(B,'aal1');
+    assert.equal((await f.real('/banking-enrollment','GET',undefined,owner)).status,403);
+    f.sql.exec('UPDATE private_banking_access SET enrollment_ends_at=unixepoch()+60');
+    assert.equal((await f.real('/banking-enrollment','GET',undefined,owner)).status,200);
+    assert.equal((await f.real('/banking-enrollment','GET',undefined,stagingUser)).status,403);
+    const recovery = await token(A,'aal1',{amr:[{method:'recovery',timestamp:Math.floor(Date.now()/1000)}]});
+    assert.equal((await f.real('/banking-enrollment','GET',undefined,recovery)).status,401);
+    assert.equal((await f.real('/user-data','GET',undefined,owner)).status,401);
+    assert.equal((await f.real('/banking-session','POST',{},owner)).status,401);
+  } finally { f.close(); }
+});
+
+test('D1 approval is scoped to one session and revocation rejects both original and refreshed JWTs', async () => {
+  const f = fixture(true);
+  try {
+    const separate = await token(A,'aal2',{session_id:OTHER_SESSION});
+    assert.deepEqual((await f.real('/banking-session','GET',undefined,separate)).body,
+      {session_id:OTHER_SESSION,approved:false});
+    assert.equal((await f.real('/user-data','GET',undefined,separate)).status,403);
+    assert.equal((await f.real('/banking-session','POST',{},aal2Token,{}, {Origin:'https://other.test'})).status,403);
+    assert.equal((await f.real('/banking-session','POST',{session_id:OTHER_SESSION})).status,200);
+    const renewed = await token(A,'aal2',{exp:Math.floor(Date.now()/1000)+1200});
+    for (const bearer of [aal2Token, renewed]) {
+      assert.equal((await f.real('/user-data','GET',undefined,bearer)).body.code,'BANKING_SESSION_REVOKED');
+    }
+    assert.equal((await f.real('/banking-session','GET',undefined,separate)).body.approved,false);
+  } finally { f.close(); }
+});
+
+test('provider revocation and session-check outages fail closed for previously issued JWTs', async () => {
+  const f = fixture(true);
+  try {
+    assert.equal((await f.real('/user-data')).status,200);
+    for (const reply of [() => Response.json(false), () => Response.json(null), () => Response.json(true,{status:503}),
+      () => { throw Error('offline'); }]) {
+      f.setSessionResponder(reply);
+      assert.equal((await f.real('/user-data')).body.code,'BANKING_SESSION_INVALID');
+      assert.equal((await f.real('/bank-accounts')).status,401);
+    }
+  } finally { f.close(); }
+});
+
+test('closing access during the live session check prevents stored data from being returned', async () => {
+  const f = fixture(true);
+  try {
+    f.setSessionResponder(() => {
+      f.sql.exec('UPDATE private_banking_access SET enabled=0');
+      return Response.json(true);
+    });
+    const result = await f.real('/user-data');
+    assert.equal(result.status,503);
+    assert.equal(result.body.code,'BANKING_ACCESS_CLOSED');
+    assert.equal(Object.hasOwn(result.body,'data'),false);
+  } finally { f.close(); }
+});
+
+test('emergency cutoff blocks stored data and intake independently of flags and reopening does not restore sessions', async () => {
+  const f = fixture(true);
+  try {
+    assert.equal((await f.real('/user-data')).status,200);
+    f.sql.exec('UPDATE private_banking_access SET enabled=0');
+    for (const settings of [{},{ENABLE_PRODUCTION_BANKING:'false',ENABLE_LIVE_BALANCE:'false'}]) {
+      for (const route of ['/me','/user-data','/bank-transactions','/bank-accounts','/consent','/banking-usage']) {
+        const result = await f.real(route,'GET',undefined,aal2Token,settings);
+        assert.equal(result.body.code,'BANKING_ACCESS_CLOSED',route);
+      }
+    }
+    assert.equal((await f.real('/plaid-webhook','POST',{})).status,403);
+    assert.equal(f.externalCalls(),0);
+    f.sql.exec('UPDATE private_banking_access SET enabled=1');
+    assert.equal((await f.real('/user-data')).body.code,'BANKING_SESSION_REVOKED');
+    f.sql.exec('UPDATE private_banking_access SET ends_at=unixepoch()-1');
+    assert.equal((await f.real('/user-data')).body.code,'BANKING_ACCESS_CLOSED');
+  } finally { f.close(); }
+});
+
+test('emergency cutoff fences a transaction sync already waiting on Plaid', async () => {
+  const f = fixture(true);
+  try {
+    await enableSyntheticPlaid(f);
+    f.setPlaidResponder((_, path) => {
+      if (path === '/transactions/sync') return Response.json({
+        added:[],modified:[],removed:[],has_more:false,next_cursor:'must-not-commit'
+      });
+      assert.equal(path,'/accounts/get');
+      f.sql.exec('UPDATE private_banking_access SET enabled=0');
+      return Response.json({accounts:[]});
+    });
+    const result = await f.real('/sync-transactions','POST',{connection_id:CA});
+    assert.equal(result.body.code,'BANKING_ACCESS_CLOSED');
+    assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,null);
   } finally { f.close(); }
 });
 

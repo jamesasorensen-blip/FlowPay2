@@ -11,22 +11,23 @@ database. Render serves the frontend and public configuration.
 
 ## 1. Set up Supabase Auth
 
-1. Create a dedicated staging Supabase project for the private owner login.
-   In **Authentication → Sign In / Providers**, enable email/password and turn
-   off public sign-ups. In **Authentication → Users**, add and confirm the
-   owner's email account. Copy its user UUID.
-2. In **Authentication → Multi-Factor** enable TOTP enrollment and verification.
-   Use an asymmetric JWT signing key such as ES256 and confirm its public key
-   is in the project's `/auth/v1/.well-known/jwks.json`. MFA is required on every
-   private banking API request. On first sign-in, the private page displays a
-   setup key for the owner's authenticator.
-3. Under **Authentication → URL Configuration**, set **Site URL** to
-   `PRIVATE_BANKING_ORIGIN`. The current email/password sign-in does not require
-   an additional Supabase redirect URL. Plaid's callback is configured in Plaid.
-   Copy the project URL and publishable key. Supabase needs no financial tables,
-   migrations, service-role key, or storage bucket.
-   A short access-token lifetime, such as 15 minutes, limits how long an
-   issued token remains usable after session revocation.
+1. In the existing **FlowPay Staging** Supabase project, open **Authentication
+   → Users → Add user → Create new user**. Use a separate email address you
+   control and a unique password from a password manager. Confirm the address
+   after verifying ownership. Use this account only on the dedicated private
+   banking Web Service. Record its UUID for `BANKING_OWNER_ID` and the existing
+   staging tester UUID for `BANKING_STAGING_USER_ID`. They must be different.
+2. Confirm email/password sign-in, TOTP enrollment and verification, and an
+   asymmetric JWT signing key such as ES256. Its public key should appear at
+   `/auth/v1/.well-known/jwks.json`. Preserve the shared project's Site URL,
+   existing redirects, providers, and sign-up settings. Plaid's callback is
+   configured separately.
+3. After deployment authorization, apply only
+   `supabase/migrations/20261212005510_flowpay_banking_session_check.sql` in
+   the **FlowPay Staging** SQL Editor. The Worker calls this boolean function
+   with the owner's bearer token and the Staging publishable key. The function
+   checks only the caller's own Auth session and verified TOTP enrollment.
+   No Supabase financial tables, service-role key, or new project are needed.
 
 [Supabase MFA setup](https://supabase.com/docs/guides/auth/auth-mfa/totp) · [Supabase JWT signing keys](https://supabase.com/docs/guides/auth/signing-keys)
 
@@ -42,14 +43,15 @@ Copy-Item cloudflare/wrangler.private-banking.example.toml cloudflare/wrangler.p
 ```
 
 Set these values in the ignored local Wrangler file. Keep the secrets in
-Cloudflare's secret bindings. Run the four SQL files in order once on a fresh
-database.
+Cloudflare's secret bindings. Run the five SQL files in order once on a fresh
+database. For the existing private database, follow section 5.
 
 | Worker setting | Value |
 | --- | --- |
 | `BANKING_DB` | Dedicated private-banking D1 database name and ID |
 | `BANKING_FRONTEND_ORIGIN` | `PRIVATE_BANKING_ORIGIN` |
-| `SUPABASE_URL` | Dedicated Supabase project's HTTPS origin |
+| `SUPABASE_URL` | Existing FlowPay Staging project's HTTPS origin |
+| `BANKING_SUPABASE_PUBLISHABLE_KEY` | Same FlowPay Staging publishable key as the private frontend |
 | `PLAID_REDIRECT_URI` | `PRIVATE_BANKING_ORIGIN` plus `/private-banking` |
 | `PLAID_WEBHOOK_URL` | Private Worker HTTPS origin plus `/plaid-webhook` |
 | `PLAID_ENV` | `production` |
@@ -65,6 +67,7 @@ npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/prod
 npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0001_webhook_receipts.sql
 npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0002_webhook_sync_jobs.sql
 npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0003_sync_reconnect_state.sql
+npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0004_private_banking_access.sql
 npx wrangler deploy --config $cfg
 ```
 
@@ -76,6 +79,7 @@ remain connected.
 
 ```powershell
 npx wrangler secret put BANKING_OWNER_ID --config $cfg
+npx wrangler secret put BANKING_STAGING_USER_ID --config $cfg
 npx wrangler secret put TOKEN_ENCRYPTION_KEY --config $cfg
 npx wrangler secret put PLAID_CLIENT_ID --config $cfg
 npx wrangler secret put PLAID_SECRET --config $cfg
@@ -137,7 +141,8 @@ the build. Complete these checks before enabling banking.
   identity, if available in the same project, receives 403.
 - The owner can sign in with MFA at `/private-banking`, save a manual balance,
   reload, and see it restored. Bank connection controls remain disabled.
-- As owner, the Worker's `/link-token` returns 403 while the enable flag is
+- After the enrollment and approval steps in section 5, the Worker's
+  `/link-token` returns 403 while the enable flag is
   false. The public guest workspace still shows no bank data.
 
 [Render environment settings](https://render.com/docs/configure-environment-variables) · [Deploy a specific Render commit](https://render.com/docs/deploys#deploying-a-specific-commit)
@@ -149,7 +154,109 @@ Link while bank connections are enabled. The private fuel tool links to the
 weekly EIA price reference instead of embedding a third-party ticker. Manual
 prices and travel calculations remain available. [Plaid Link Web SDK and CSP](https://plaid.com/docs/link/web/)
 
-## 5. Later, after explicit authorization, connect the owner's bank
+## 5. Enroll the owner, approve one session, and test the cutoff
+
+For the already initialized private D1 database, apply only
+`0004_private_banking_access.sql` after verifying it is absent. It starts
+private financial access closed. Deploy the Worker with both Plaid enable
+flags false. Set `BANKING_SUPABASE_PUBLISHABLE_KEY` to the FlowPay Staging
+publishable key in the ignored Wrangler config. Keep both UUIDs in Worker
+secret bindings. Never use a Supabase service-role key in Render or Wrangler.
+
+Run the following against the private `BANKING_DB` only after deployment
+authorization. The first command allows the owner to enroll TOTP for ten
+minutes while financial access stays closed.
+
+```powershell
+$cfg = 'cloudflare/wrangler.private-banking.local.toml'
+npx wrangler d1 execute BANKING_DB --config $cfg --remote --command "UPDATE private_banking_access SET enrollment_ends_at=unixepoch()+600 WHERE id=1"
+```
+
+At the dedicated Web Service, sign in with the new banking credentials.
+Enter the setup key in your authenticator and complete the TOTP challenge.
+Keep a backup of the authenticator separately from the password. Close
+enrollment and open access for the testing window. Both Plaid switches
+remain off.
+
+```powershell
+npx wrangler d1 execute BANKING_DB --config $cfg --remote --command "UPDATE private_banking_access SET enrollment_ends_at=0,enabled=1,ends_at=unixepoch('now','+30 days') WHERE id=1"
+```
+
+Reload the private page in the same tab. After password and TOTP
+verification, it displays a banking session ID. Approve only the ID you see
+in your own tab. Paste UUIDs only at the prompts, never a JWT or password.
+
+```powershell
+$bankOwner = [guid]::ParseExact((Read-Host 'Banking owner UUID'),'D').ToString()
+$bankSession = [guid]::ParseExact((Read-Host 'Banking session ID from your own tab'),'D').ToString()
+npx wrangler d1 execute BANKING_DB --config $cfg --remote --command "INSERT INTO private_banking_sessions (owner_id,session_id,expires_at) VALUES ('$bankOwner','$bankSession',unixepoch()+43200)"
+```
+
+Select **Check session approval**. The approval applies to this session for
+up to 12 hours and never extends past the trial cutoff. Test that a guest,
+an existing staging user with MFA, the owner before TOTP, and an unapproved
+owner session cannot load stored data. Verify that sign-out prevents another
+request with the same previously issued token. Independently test revocation
+of the Supabase session while its JWT is still valid. Use browser developer
+tools in your own secure session and keep tokens out of logs and shell
+history.
+
+Close access immediately from a trusted Cloudflare admin session using:
+
+```powershell
+npx wrangler d1 execute BANKING_DB --config $cfg --remote --command "UPDATE private_banking_access SET enabled=0,enrollment_ends_at=0 WHERE id=1"
+```
+
+The cutoff blocks private API reads and writes and pauses Plaid webhook
+processing and queued sync. It also revokes all D1 approvals. Before
+reopening, verify an already authenticated tab cannot read stored data.
+Reopen within the original trial window with `enabled=1` and approve a new
+password-plus-TOTP session. The previously approved session stays revoked.
+To revoke only one session, use:
+
+```powershell
+npx wrangler d1 execute BANKING_DB --config $cfg --remote --command "UPDATE private_banking_sessions SET revoked_at=unixepoch() WHERE owner_id='$bankOwner' AND session_id='$bankSession'"
+```
+
+### Recover without bypassing MFA
+
+Close D1 access first and keep it closed throughout recovery. For a forgotten
+password, use a trusted Supabase administrator to reset only the banking user's
+password via `supabase.auth.admin.updateUserById(ownerId, {password: newPassword})`
+from a trusted administrative environment, or a verified recovery flow that
+completes the reset for that user. The private page does not consume recovery
+links. Preserve the existing TOTP factor. Sign in again with the new password
+and the existing authenticator when ready.
+
+For a lost device, restore the protected TOTP backup. If the factor may be
+compromised or no backup exists, verify the owner's identity through a
+separate trusted admin channel. Revoke the banking user's existing Supabase
+sessions and remove only the lost factor with
+`supabase.auth.admin.mfa.deleteFactor({userId: ownerId, id: factorId})`. Supabase
+signs out all active sessions when a verified factor is removed.
+With financial access still closed, reopen the ten-minute enrollment window
+and verify a fresh TOTP factor. Close enrollment, revoke any sessions used for
+recovery, and use a fresh password and TOTP sign-in before approving a new
+session. If ownership or admin integrity cannot be verified, keep access closed.
+
+### Shared issuer risks
+
+The ordinary Staging application can authenticate the banking-only user
+if its credentials are entered there or the identity is linked to a provider
+used there. Its browser origin cannot read the private page's tab storage
+directly. The legacy application can retain its own bearer token and route
+password recovery through the shared Site URL. Never enter banking credentials
+or a TOTP code in the legacy app. The dedicated Worker rejects the configured
+Staging tester UUID and requires a separately approved banking session. This
+does not protect a bearer token stolen from an already approved session until
+it is revoked. Staging project administrators, signing keys, recovery mailboxes,
+and privileged Auth configuration remain part of the banking trust boundary.
+The cutoff cannot retract previously delivered data or cancel an outbound
+request Plaid already accepted.
+
+[Supabase TOTP](https://supabase.com/docs/guides/auth/auth-mfa/totp) · [Supabase sessions](https://supabase.com/docs/guides/auth/sessions) · [Admin password update](https://supabase.com/docs/reference/javascript/auth-admin-updateuserbyid) · [Admin factor removal](https://supabase.com/docs/reference/javascript/auth-admin-deletefactor) · [Cloudflare D1 primary reads](https://developers.cloudflare.com/d1/best-practices/read-replication/)
+
+## 6. Later, after explicit authorization, connect the owner's bank
 
 1. After the staging checks above, change `ENABLE_PRODUCTION_BANKING` to
    `true` in the dedicated Worker config and deploy it. Keep

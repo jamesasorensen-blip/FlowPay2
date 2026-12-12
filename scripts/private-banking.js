@@ -22,6 +22,8 @@
       <label>Authenticator code <input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
       <button class="fp-ui-btn fp-primary">Verify</button>
     </form>
+    <p id="private-session-reference" hidden></p>
+    <button type="button" class="fp-ui-btn" id="private-check-session" hidden>Check session approval</button>
     <div id="private-content" hidden>
       <p id="private-estimate"></p>
       <details open><summary>Bank connections</summary>
@@ -69,7 +71,11 @@
       ...(data === undefined ? {} : {body: JSON.stringify(data)})
     });
     const body = await response.json();
-    if (!response.ok) throw Object.assign(Error(body.error || 'Banking request failed.'), {httpStatus: response.status});
+    if (!response.ok) {
+      if (ready && (response.status === 401 ||
+          ['BANKING_ACCESS_CLOSED','BANKING_SESSION_APPROVAL_REQUIRED'].includes(body.code))) resetView();
+      throw Object.assign(Error(body.error || 'Banking request failed.'), {httpStatus: response.status});
+    }
     return body;
   }
   function resetView() {
@@ -82,6 +88,8 @@
     privateTabStorage.clear();
     transactions.clear();
     accounts = [];
+    dirty = false;
+    conflict = false;
     state = guestEmpty();
   }
   async function run(action) {
@@ -142,11 +150,14 @@
     field('logout').hidden = false;
     const levels = await auth.mfa.getAuthenticatorAssuranceLevel();
     if (levels.error) throw levels.error;
-    if (levels.data.currentLevel !== 'aal2') {
+    const methods = levels.data.currentAuthenticationMethods || [];
+    if (!methods.some(entry => entry.method === 'password')) throw Error('Sign out and sign in with the banking password.');
+    if (levels.data.currentLevel !== 'aal2' || !methods.some(entry => entry.method === 'totp')) {
       const {data, error} = await auth.mfa.listFactors();
       if (error) throw error;
       factorId = data.totp[0]?.id;
       if (!factorId) {
+        await api('/banking-enrollment');
         const factor = await auth.mfa.enroll({factorType:'totp', friendlyName:'FlowPay banking ' + Date.now()});
         if (factor.error) throw factor.error;
         factorId = factor.data.id;
@@ -158,6 +169,18 @@
     field('mfa').hidden = true;
     field('mfa-setup').textContent = '';
     const generation = sessionGeneration;
+    const admission = await api('/banking-session');
+    if (generation !== sessionGeneration) return;
+    if (!admission.approved) {
+      field('session-reference').textContent = 'Banking session ID: ' + admission.session_id;
+      field('session-reference').hidden = false;
+      field('check-session').hidden = false;
+      status('Approve this session in the private banking database, then check again.');
+      return;
+    }
+    field('session-reference').hidden = true;
+    field('session-reference').textContent = '';
+    field('check-session').hidden = true;
     const identity = await api('/me');
     if (identity.workspace !== 'full-guest-staging-private-banking') throw Error('Private banking service could not be verified.');
     const saved = await api('/user-data');
@@ -179,6 +202,7 @@
       if (new URLSearchParams(location.search).has('oauth_state_id')) setTimeout(() => void run(resumeLink),0);
     }
   }
+  field('check-session').onclick = () => void run(authorize);
   field('login').onsubmit = event => {
     event.preventDefault();
     void run(async () => {
@@ -199,15 +223,30 @@
       await authorize();
     });
   };
-  field('logout').onclick = () => {
+  field('logout').onclick = () => void run(async () => {
     if ((dirty || writing) && !confirm('Changes are still unsaved. Sign out and discard them?')) return;
     resetView();
     sessionStorage.removeItem(oauthKey);
-    void auth.signOut({scope:'local'}).finally(() => {
-      sessionStorage.removeItem(dbKey);
-      location.replace('/private-banking');
-    });
-  };
+    let revoked = false;
+    try {
+      await api('/banking-session','POST');
+      revoked = true;
+    } catch { /* Supabase sign-out provides a separate server-side revocation path. */ }
+    let signedOut = false;
+    try {
+      const {error} = await auth.signOut({scope:'local'});
+      signedOut = !error;
+    } catch { /* The D1 revocation may already have succeeded. */ }
+    sessionStorage.removeItem(dbKey);
+    if (!revoked && !signedOut) {
+      field('login').hidden = false;
+      field('logout').hidden = true;
+      field('session-reference').hidden = true;
+      field('check-session').hidden = true;
+      throw Error('Local data cleared. Close access in the private banking database to revoke this session.');
+    }
+    location.replace('/private-banking');
+  });
   auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_OUT' && ready) {
       resetView();

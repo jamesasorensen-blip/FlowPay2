@@ -32,7 +32,7 @@ let jwksCache = null;
 let jwksExpiry = 0;
 let jwksIssuer;
 const plaidVerificationKeys = new Map();
-async function authenticate(request, env) {
+async function authenticate(request, env, enrolling = false) {
   const auth = request.headers.get("Authorization") || "";
   if (!auth.startsWith("Bearer ")) throw Error("Missing token");
   const parts = auth.slice(7).trim().split(".");
@@ -54,7 +54,7 @@ async function authenticate(request, env) {
     !audiences.includes("authenticated") ||
     claims.role !== "authenticated" ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claims.sub || "") ||
-    typeof claims.exp !== "number" ||
+    !Number.isSafeInteger(claims.exp) ||
     claims.exp <= now ||
     (typeof claims.nbf === "number" && claims.nbf > now) ||
     (typeof claims.iat === "number" && claims.iat > now + 60)
@@ -101,14 +101,16 @@ async function authenticate(request, env) {
     encoder.encode(`${headerPart}.${payloadPart}`)
   );
   if (!valid) throw Error("Invalid signature");
+  const sessionId = env.REAL_BANKING ? env.BANKING_ACCESS.verifyBankingClaims(claims, now, enrolling) : null;
   // Opt-in staging gate. Do not enable until existing users can enroll and
   // recover MFA; a JWT without verified AAL2 must not access financial data.
-  if ((env.REAL_BANKING || env.REQUIRE_AAL2 === "true") && claims.aal !== "aal2") {
+  if (!env.REAL_BANKING && env.REQUIRE_AAL2 === "true" && claims.aal !== "aal2") {
     throw Error("MFA verification required");
   }
   return {
     id: claims.sub,
-    email: claims.email || null
+    email: claims.email || null,
+    sessionId
   };
 }
 function getKeyBytes(value) {
@@ -154,6 +156,10 @@ async function decryptToken(row, env) {
 }
 async function plaid(env, endpoint, body = {}) {
   if (env.REAL_BANKING && !(await bankingEnabled(env))) throw Error("Production banking disabled");
+  if (env.bankingSession &&
+      !(await env.BANKING_ACCESS.bankingAccessState(env, env.bankingSession))?.session_approved) {
+    throw Error("Banking session unavailable");
+  }
   if (!env.PLAID_CLIENT_ID || !env.PLAID_SECRET) {
     throw Error("Plaid credentials missing");
   }
@@ -686,8 +692,13 @@ async function syncConnection(env, user, connection, leaseToken) {
            AND EXISTS (SELECT 1 FROM user_consents u WHERE u.user_id = c.user_id
              AND u.consent_type = 'bank_connection' AND u.withdrawn_at IS NULL
              AND (u.connection_id IS NULL OR u.connection_id = c.id))
+           ${env.REAL_BANKING ? `AND EXISTS (SELECT 1 FROM private_banking_access a
+             WHERE a.id=1 AND a.enabled=1 AND a.ends_at > unixepoch())` : ""}
+           ${env.bankingSession ? `AND EXISTS (SELECT 1 FROM private_banking_sessions s
+             WHERE s.owner_id=c.user_id AND s.session_id=? AND s.revoked_at IS NULL
+               AND s.expires_at > unixepoch())` : ""}
        ) THEN 1 ELSE 0 END`
-    ).bind(connection.id, leaseToken, user.id, initialCursor),
+    ).bind(connection.id, leaseToken, user.id, initialCursor, ...(env.bankingSession ? [env.bankingSession] : [])),
     ...balanceStatements,
     ...writes.statements,
     env.DB.prepare(
@@ -794,7 +805,7 @@ export default {
       "/consent/withdraw",
       "/my-data"
     ];
-    if (env.REAL_BANKING) endpoints.push("/banking-usage", "/live-balance", "/paid-requests");
+    if (env.REAL_BANKING) endpoints.push("/banking-usage", "/live-balance", "/paid-requests", "/banking-session", "/banking-enrollment");
     if (url.pathname === "/" && request.method === "GET") {
       if (env.REAL_BANKING || env.PLAID_ENV !== "sandbox") {
         return send({ error: "Sandbox only" }, 403);
@@ -809,9 +820,11 @@ export default {
     }
     const productionEnabled = env.REAL_BANKING && await bankingEnabled(env);
     const localOnly = ["/me", "/user-data", "/bank-accounts", "/bank-transactions",
-      "/banking-usage", "/paid-requests", "/consent", "/diagnostics/sync-status"].includes(url.pathname);
+      "/banking-usage", "/paid-requests", "/consent", "/diagnostics/sync-status",
+      "/banking-session", "/banking-enrollment"].includes(url.pathname);
     if (env.REAL_BANKING ? !productionEnabled && !localOnly : env.PLAID_ENV !== "sandbox") {
-      return send({ error: env.REAL_BANKING ? "Banking unavailable" : "Sandbox only" }, 403);
+      return send({ error: env.REAL_BANKING ? "Banking unavailable" : "Sandbox only",
+        ...(env.REAL_BANKING ? {code:"BANKING_UNAVAILABLE"} : {}) }, 403);
     }
     if (url.pathname === "/plaid-webhook") {
       if (request.method !== "POST") return send({ error: "Method not allowed" }, 405);
@@ -835,12 +848,14 @@ export default {
     if (!endpoints.includes(url.pathname) && !connectionMatch) {
       return send({ error: "Endpoint not found" }, 404);
     }
-    let user;
+    const enrolling = env.REAL_BANKING && url.pathname === "/banking-enrollment" && request.method === "GET";
+    let identity;
     try {
-      user = await authenticate(request, env);
+      identity = await authenticate(request, env, enrolling);
     } catch {
       return send({ success: false, error: "Unauthorized" }, 401);
     }
+    const {sessionId, ...user} = identity;
     if (
       !env.STAGING_TEST_USER_ID ||
       user.id !== env.STAGING_TEST_USER_ID
@@ -850,8 +865,56 @@ export default {
         error: "Staging access restricted"
       }, 403);
     }
-    if (env.REAL_BANKING && !(await env.BANKING_POLICY.hasBankingDatabase(env))) {
-      return send({error: "Private banking database unavailable"}, 503);
+    if (env.REAL_BANKING) {
+      const access = env.BANKING_ACCESS;
+      const sessionRoute = url.pathname === "/banking-session";
+      if (!access.bankingOwnerConfigured(env)) {
+        return send({error:"Private banking access is closed",code:"BANKING_ACCESS_CLOSED"},503);
+      }
+      if (sessionRoute && request.method === "POST") {
+        if (!allowed) return send({error:"Origin not allowed"},403);
+        try {
+          await access.revokeBankingSession(env, sessionId);
+          return send({success:true});
+        } catch {
+          return send({error:"Session revocation unavailable"},503);
+        }
+      }
+      const state = await access.bankingAccessState(env, sessionId);
+      if (enrolling) {
+        return allowed && state?.enrollment_open
+          ? send({allowed:true})
+          : send({error:"Banking authenticator enrollment is closed"},403);
+      }
+      if (!state?.access_open) {
+        return send({error:"Private banking access is closed",code:"BANKING_ACCESS_CLOSED"},503);
+      }
+      if (state.session_revoked) {
+        return send({error:"This banking session was revoked",code:"BANKING_SESSION_REVOKED"},401);
+      }
+      if (!state.session_approved && !(sessionRoute && request.method === "GET")) {
+        return send({error:"This banking session needs separate approval",code:"BANKING_SESSION_APPROVAL_REQUIRED"},403);
+      }
+      if (!(await access.bankSessionIsActive(request, env))) {
+        return send({error:"The banking sign-in session could not be verified",code:"BANKING_SESSION_INVALID"},401);
+      }
+      const latest = await access.bankingAccessState(env, sessionId);
+      if (!latest?.access_open) {
+        return send({error:"Private banking access is closed",code:"BANKING_ACCESS_CLOSED"},503);
+      }
+      if (latest.session_revoked) {
+        return send({error:"This banking session was revoked",code:"BANKING_SESSION_REVOKED"},401);
+      }
+      if (sessionRoute && request.method === "GET") {
+        return send({session_id:sessionId,approved:!!latest.session_approved});
+      }
+      if (!latest.session_approved) {
+        return send({error:"This banking session needs separate approval",code:"BANKING_SESSION_APPROVAL_REQUIRED"},403);
+      }
+      if (!(await env.BANKING_POLICY.hasBankingDatabase(env))) {
+        return send({error:"Private banking database unavailable"},503);
+      }
+      env.bankingSession = sessionId;
     }
     if (url.pathname === "/me" && request.method === "GET") {
       return send({ success: true, user, ...(env.REAL_BANKING ? {workspace:"full-guest-staging-private-banking"} : {}) });

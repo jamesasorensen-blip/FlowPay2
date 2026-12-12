@@ -11,6 +11,7 @@ export async function bankingEnabled(env) {
   if (env.PLAID_ENV !== "production" || env.ENABLE_PRODUCTION_BANKING !== "true" ||
       !env.DB || !env.STAGING_TEST_USER_ID || !env.SUPABASE_URL ||
       !env.PLAID_CLIENT_ID || !env.PLAID_SECRET || !env.TOKEN_ENCRYPTION_KEY) return false;
+  if (!(await env.BANKING_ACCESS.bankingAccessState(env))?.access_open) return false;
   try {
     const frontend = new URL(env.BANKING_FRONTEND_ORIGIN);
     const redirect = new URL(env.PLAID_REDIRECT_URI);
