@@ -52,6 +52,15 @@
       rows.push({date: entry.date, cents, kind: entry.type, category: entry.category,
         transactionId: id, description: entry.name});
     }
+    if(budget.statementTransactions?.length){
+      const acceptedPayroll=new Set(guestStatements.payrollRows(budget).map(row=>row.id));
+      for(const tx of budget.statementTransactions){
+        if(tx.kind==='transfer'||(tx.kind==='payroll'&&!acceptedPayroll.has(tx.id)))continue;
+        const label=guestStatements.choices(tx.signedCents>0).find(([key])=>key===tx.kind)?.[1];
+        rows.push({date:tx.date,cents:Math.abs(tx.signedCents),kind:tx.signedCents>0?'income':'expense',description:tx.description,
+          employer:tx.kind==='payroll'?tx.employer:tx.signedCents>0?label:undefined,category:label});
+      }
+    }
     return rows;
   }
 
@@ -271,6 +280,9 @@
     month.value = day().slice(5, 7);
     month.addEventListener('change', renderInsights);
     year.addEventListener('change', renderInsights);
+    document.addEventListener('guest-statement-updated',()=>{
+      if(!view.classList.contains('hidden'))renderInsights();
+    });
     const originalSwitch = switchPage;
     switchPage = function (page) {
       originalSwitch(page);

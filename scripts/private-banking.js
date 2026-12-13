@@ -102,6 +102,13 @@
     catch (error) { status(error.message || 'Unable to complete this request.'); }
     finally { busy = false; root.removeAttribute('aria-busy'); }
   }
+  window.privateStatementImportFits = () => {
+    const key = 'flowpay_guest_v2:budget';
+    const records = Object.fromEntries(Object.entries(privateStorage.snapshot()).filter(([name]) =>
+      !/:(autosave-backup|journal|writer-lock)$/.test(name)));
+    records[key] = JSON.stringify(state);
+    return new TextEncoder().encode(JSON.stringify({records})).byteLength <= 480 * 1024;
+  };
   function persistSoon(key) {
     if (!ready || conflict || /:(autosave-backup|journal|writer-lock)$/.test(key)) return;
     dirty = true;

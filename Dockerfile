@@ -19,6 +19,7 @@ COPY scripts/station-logos/*.svg ./scripts/station-logos/
 COPY scripts/guest-recovery-*.txt ./scripts/
 COPY scripts/guest-financial-accuracy.txt ./scripts/
 COPY scripts/guest-financial-definitions.txt scripts/guest-card-mouse-actions.txt scripts/guest-bill-form.txt ./scripts/
+COPY scripts/guest-statement-model.txt scripts/guest-statement-ui.txt scripts/guest-statement.css ./scripts/
 RUN npm run build:guest && npm run build:private-assets
 
 FROM node:24-alpine

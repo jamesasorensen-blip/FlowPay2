@@ -74,6 +74,8 @@ const guestRecovery=(()=>{
         for(const field of ['bills','paychecks','manualTransactions','paidOccurrences','taxHistory','taxFreelance','taxBusinessExpenses','activity']){
           if(value[field]!==undefined&&!Array.isArray(value[field]))fail('Invalid budget list.');
         }
+        if(value.statementTransactions!==undefined&&(!Array.isArray(value.statementTransactions)||
+          value.statementTransactions.length>guestStatements.limit||!value.statementTransactions.every(guestStatements.objectIsValid)))fail('Invalid statement transactions.');
         for(const tx of value.manualTransactions||[]) {
           if(!object(tx)||!identity(tx.id)||!date(tx.date)||typeof tx.amount!=='number'||tx.amount<=0||
             !['income','expense'].includes(tx.type))fail('Invalid manual transaction.');
