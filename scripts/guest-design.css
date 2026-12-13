@@ -114,6 +114,60 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+#financial-calendar-grid [data-calendar-date] {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: 0.2rem;
+}
+
+.guest-calendar-day-heading,
+.guest-calendar-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.2rem;
+  align-items: baseline;
+  inline-size: 100%;
+}
+
+.guest-calendar-entry-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.guest-calendar-entry-amount,
+.guest-calendar-balance {
+  font-variant-numeric: tabular-nums;
+}
+
+.guest-calendar-balance {
+  color: var(--guest-positive);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.guest-calendar-closing {
+  margin-block-start: auto;
+  border-block-start: 1px solid var(--guest-border, #cbd5e1);
+  inline-size: 100%;
+  font-weight: 700;
+}
+
+.guest-calendar-potential,
+.guest-calendar-more {
+  font-size: 0.625rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .guest-calendar-day-heading,
+  .guest-calendar-entry { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .guest-calendar-entry-amount,
+  .guest-calendar-balance { font-size: 0.625rem; overflow-wrap: anywhere; }
+  .guest-calendar-day-heading .guest-calendar-balance { text-align: start; }
+}
+
 #financial-calendar-grid .text-rose-500 {
   color: var(--guest-negative);
 }
