@@ -19,7 +19,9 @@ if (privateBanking) {
   const router = express.Router({caseSensitive: true, strict: true});
   const assets = new Map([
     ['/private-banking.js', 'scripts/private-banking.js'],
-    ['/private-banking-model.js', 'scripts/private-banking-model.js']
+    ['/private-banking-model.js', 'scripts/private-banking-model.js'],
+    ['/private-assets/capital-one.svg', 'scripts/debt-logos/capital-one.svg'],
+    ['/private-assets/upstart.png', 'scripts/debt-logos/upstart.png']
   ]);
   const vendorFiles = ['chart.js', 'supabase.js', 'css/tailwind.css', 'css/icons.css'];
   for (const font of ['fa-brands-400', 'fa-regular-400', 'fa-solid-900', 'fa-v4compatibility']) {

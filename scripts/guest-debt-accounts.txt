@@ -70,7 +70,9 @@
       const candidates=book.accounts.filter(card=>connectedIds.has(card.bankCardId) && !card.archived && !card.billId && !card.bankDetailsEdited && !card.events.length);
       for (const a of book.accounts) {
         const capitalOne=window.privateCreditCards && isCard(a) && /^capital one\b/i.test(a.issuer||'');
-        const design=capitalOne && a.name.match(/\b(quicksilver|platinum)\b/i)?.[1].toLowerCase();
+        const upstart=window.privateCreditCards && !isCard(a) &&
+          [a.issuer,a.name].some(value=>/^upstart\b/i.test(value||''));
+        const design=upstart?'upstart':capitalOne && a.name.match(/\b(quicksilver|platinum)\b/i)?.[1].toLowerCase();
         const terms=[a.apr==null?'APR unknown':(a.apr/100).toFixed(2)+'% APR',
           a.promoEnd?(a.promo/100).toFixed(2)+'% promotional APR until '+date(a.promoEnd):''];
         let item;
@@ -79,21 +81,32 @@
           const summary=tag('div','','private-credit-summary private-credit-'+design);
           const identity=tag('div','','private-credit-identity');
           const title=tag('div','','private-credit-title');
-          title.append(tag('p',a.issuer),tag('h3',a.name));
+          const logo=tag('img','','private-credit-brand'+(capitalOne?' private-credit-brand-capital':''));
+          logo.alt=upstart?'Upstart':'Capital One';
+          logo.src=upstart?'/private-assets/upstart.png':'/private-assets/capital-one.svg';
+          title.append(logo,tag('h3',upstart&&/^upstart$/i.test(a.name.trim())?a.type:a.name));
           identity.append(title);
           if(a.lastFour)identity.append(tag('span','Ending in '+a.lastFour,'private-credit-mask'));
           const balance=tag('div','','private-credit-balance');
-          balance.append(tag('p',a.balance<0?'Card credit:':'Current balance:'),tag('strong',dollars(Math.abs(a.balance))));
+          balance.append(tag('p',upstart?'Remaining principal:':a.balance<0?'Card credit:':'Current balance:'),tag('strong',dollars(Math.abs(a.balance))));
           const details=tag('dl','','private-credit-details');
           const fields=[
             ['APR:',a.apr==null?'Unknown':(a.apr/100).toFixed(2)+'%'],
-            ['Limit:',dollars(a.limit)],
-            ['Available credit:',dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))],
-            ['Utilization:',percent(utilization([a]))],
-            ['Annual fee:',a.annual===0?'None':dollars(a.annual)],
+            ...(upstart?[
+              ['Original principal:',dollars(a.original)],
+              ['Payoff progress:',percent(a.original?Math.max(0,1-a.balance/a.original):null)],
+              ['Opened:',a.origination?date(a.origination):'Unknown'],
+              ['Matures:',a.maturity?date(a.maturity):'Unknown']
+            ]:[
+              ['Limit:',dollars(a.limit)],
+              ['Available credit:',dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))],
+              ['Utilization:',percent(utilization([a]))],
+              ['Annual fee:',a.annual===0?'None':dollars(a.annual)]
+            ]),
             ['Scheduled payment:',a.payment==null?'Unknown':dollars(a.payment)+' '+a.frequency.toLowerCase()],
             ['Due date:',a.due?date(a.due):'Unknown']
           ];
+          if(upstart&&a.frequency!=='Monthly')fields.push(['Monthly equivalent:',dollars(monthly(a))]);
           if(a.promoEnd)fields.push(['Promotional APR:',(a.promo/100).toFixed(2)+'% until '+date(a.promoEnd)]);
           if(a.closing)fields.push(['Statement closes:',date(a.closing)]);
           for(const [label,value] of fields){

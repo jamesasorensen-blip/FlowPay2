@@ -24,6 +24,7 @@ RUN npm run build:guest && npm run build:private-assets
 
 FROM node:24-alpine
 WORKDIR /app
+COPY scripts/debt-logos/ ./scripts/debt-logos/
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY --from=build /app/index.html /app/guest-demo.html /app/guest-fuel-averages.html /app/manifest.json /app/icon-192.png /app/icon-512.png /app/server.js /app/private-banking.cjs ./

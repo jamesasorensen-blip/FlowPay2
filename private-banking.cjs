@@ -57,6 +57,9 @@ function configurePrivateBanking(env) {
     }
     .private-credit-quicksilver {background:linear-gradient(125deg,#3e4a55,#2e3946)}
     .private-credit-platinum {background:linear-gradient(125deg,#14243e,#243c5d)}
+    .private-credit-upstart {background:linear-gradient(125deg,#222929,#00807b);border-color:#00b1ac}
+    .private-credit-brand {display:block;width:auto;height:2rem;margin-bottom:.35rem;object-fit:contain}
+    .private-credit-brand-capital {background:#fff;padding:.2rem .45rem;border-radius:.3rem}
     .private-credit-identity {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1rem}
     .private-credit-title {min-width:0}
     .private-credit-title p,.private-credit-balance p {font-size:.875rem;color:#e2e8f0}
