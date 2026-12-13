@@ -75,6 +75,55 @@ function projected(start,end,includePaycheck=guestIncomeProjection){
 function unpaidMonth(month){
  return billsBetween(month+'-01',plusDays(plusMonths(month+'-01',1),-1)).filter(o=>!isPaid(o));
 }
+function renderCalendar(){
+ const grid=$('financial-calendar-grid');
+ grid.innerHTML='';
+ const [year,month]=calendarMonth.split('-').map(Number);
+ const offset=new Date(year,month-1,1).getDay();
+ const days=new Date(year,month,0).getDate();
+ const today=day(), first=calendarMonth+'-01', end=calendarMonth+'-'+days;
+ const historyStart=first<today?first:today;
+ const projection=new Map(projected(today,end).series.map(row=>[row.date,row]));
+ const conditional=potentialIncomeThrough(end)>0
+  ?new Map(projected(today,end,p=>guestIncomeProjection(p)||p.status==='potential').series.map(row=>[row.date,row.balance]))
+  :null;
+ const events={};
+ for(const {bill,date} of billsBetween(historyStart,end)){
+  (events[date]??=[]).push({name:bill.name,value:'-'+money(bill.amount),tone:'text-rose-500'});
+ }
+ for(const paycheck of state.paychecks){
+  if(paycheck.date>=historyStart&&paycheck.date<=end){
+   (events[paycheck.date]??=[]).push({name:paycheck.name,value:'+'+money(paycheck.amount),tone:'text-emerald-600'});
+  }
+ }
+ for(let i=0;i<offset;i++)grid.append(document.createElement('div'));
+ for(let date=1;date<=days;date++){
+  const key=calendarMonth+'-'+String(date).padStart(2,'0');
+  const row=projection.get(key);
+  const openingValue=row?(guestCents(row.balance)-guestCents(row.in)+guestCents(row.out))/100:null;
+  const opening=openingValue===null?'—':money(openingValue);
+  const balanceTone=value=>value<0?' text-rose-500':'';
+  const closing=row&&(row.in||row.out)
+   ?`<div class="guest-calendar-balance guest-calendar-closing${balanceTone(row.balance)}" aria-label="Closing balance ${money(row.balance)}">${money(row.balance)}</div>`
+   :'';
+  const entries=events[key]??[];
+  const items=entries.slice(0,2).map(({name,value,tone})=>
+   `<div class="guest-calendar-entry ${tone}"><span class="guest-calendar-entry-name" title="${esc(name)}">${esc(name)}</span><span class="guest-calendar-entry-amount">${value}</span></div>`
+  ).join('');
+  const more=entries.length>2?`<div class="guest-calendar-more">+${entries.length-2} more</div>`:'';
+  const potential=conditional?.has(key)&&potentialIncomeThrough(key)>0
+   ?safeBreakdown(key,conditional.get(key),true).safe
+   :null;
+  const potentialLine=potential===null?'':`<div class="guest-calendar-potential ${potential<0?'text-rose-500':'text-emerald-600'}">Potential safe: ${potentialSafeLabel(potential)}</div>`;
+  const cell=document.createElement('button');
+  cell.type='button';
+  cell.dataset.calendarDate=key;
+  cell.className=`text-left border rounded-lg p-1 sm:p-2 text-[10px] sm:text-xs bg-white dark:bg-slate-800 min-h-[80px] sm:min-h-[105px] ${key===today?'ring-2 ring-indigo-500':''}`;
+  cell.innerHTML=`<div class="guest-calendar-day-heading"><strong>${date}</strong><div class="guest-calendar-balance${balanceTone(openingValue)}" aria-label="${row?'Opening balance '+opening:'Opening balance unavailable'}">${opening}</div></div>${items}${more}${potentialLine}${closing}`;
+  if(showPast===false&&key<today)cell.classList.add('opacity-40');
+  grid.append(cell);
+ }
+}
 function nextPayDate(asOf=day(),settled=false){
  const paychecks=state.paychecks.filter(p=>guestIncomeProjection(p)&&(settled?p.date>asOf:p.date>=asOf));
  return paychecks.sort((a,b)=>a.date.localeCompare(b.date))[0]?.date||plusDays(asOf,30);
