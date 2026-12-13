@@ -7,6 +7,12 @@ function initGuestPaychecks(){
  shell.id='guest-upcoming-paychecks';
  shell.className='rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 my-4';
  shell.innerHTML='<div class="flex items-center justify-between gap-3 mb-3"><h2 id="guest-pay-schedule-heading" tabindex="-1" class="font-bold text-lg">Upcoming Paychecks</h2><button type="button" id="guest-pay-open" class="fp-ui-btn">Manage paychecks</button></div><p id="guest-pay-saved" role="status" class="text-sm font-medium"></p><div id="guest-pay-list" class="space-y-2"></div><p id="guest-pay-projection" class="text-xs text-slate-500 dark:text-slate-300 mt-3"></p>';
+ const total=typeof privateBankingConfig==='undefined'?null:document.createElement('p');
+ if(total){
+  total.className='private-paycheck-total';
+  total.hidden=true;
+  shell.querySelector('#guest-pay-list').after(total);
+ }
  const modal=document.createElement('dialog');
  modal.id='guest-pay-modal';
  modal.className='guest-dialog';
@@ -132,6 +138,11 @@ function initGuestPaychecks(){
   for(const p of pays){const row=document.createElement('div');row.className='flex justify-between items-center gap-2 border-b border-slate-200 dark:border-slate-700 py-2';
    const details=document.createElement('div');details.className='min-w-0';const name=document.createElement('div');name.className='font-semibold break-words';name.textContent=escText(p.name);const meta=document.createElement('div');meta.className='text-xs text-slate-500 dark:text-slate-300';meta.append(document.createTextNode(p.date+' · '));if(p.date<day()){const overdue=document.createElement('span');overdue.className='text-red-600 dark:text-red-400 font-semibold';overdue.textContent=p.status==='actual'?'Overdue · Excluded from confirmed cash':'Past planned date';meta.append(overdue,document.createTextNode(' · '));}meta.append(document.createTextNode(p===nextExpected?'Next expected':p.status==='potential'?'Potential':'Actual (expected)'));details.append(name,meta);
    const edit=document.createElement('button');edit.type='button';edit.className='fp-ui-btn shrink-0';edit.replaceChildren();const amountLabel=document.createElement('span');amountLabel.className='text-emerald-600 dark:text-emerald-400 font-bold';amountLabel.textContent=money(p.amount);edit.append(amountLabel,document.createTextNode(' · Edit'));edit.addEventListener('click',()=>open(p));const actions=document.createElement('div');actions.className='flex flex-wrap justify-end gap-2';actions.append(edit);if(p.status==='actual'){const received=document.createElement('button');received.type='button';received.className='fp-ui-btn fp-primary';received.textContent=p.date<day()?'Reconcile deposit':'Mark Received';received.addEventListener('click',()=>{const current=state.paychecks.find(q=>String(q.id)===String(p.id));if(current?.status==='actual'){receive(current.id);$('receive-paycheck-date').value=current.date<day()?'':day();}});actions.append(received);}row.append(details,actions);list.append(row)}
+  if(total){
+   const totalCents=pays.reduce((sum,pay)=>sum+Math.round(pay.amount*100),0);
+   total.textContent='Total: '+money(totalCents/100);
+   total.hidden=pays.length===0;
+  }
   const end=plusDays(today,Number(window.flowpayChartDays)||60);
   const summary=guestExpectedCashSummary(today,end);
   const projection=document.getElementById('guest-pay-projection');

@@ -49,6 +49,8 @@ function configurePrivateBanking(env) {
     #private-banking article {border-top:1px solid #94a3b8;padding:1rem 0}
     #private-banking button {min-height:44px}
     #private-banking h1 {font-size:1.5rem;font-weight:700}
+    .private-paycheck-total {margin:.5rem 0 0;text-align:end;font-size:1.375rem;font-weight:700;font-variant-numeric:tabular-nums;color:#166534}
+    .dark .private-paycheck-total {color:#6ee7b7}
     .private-paycheck-shortcut {display:inline-flex;align-items:center;gap:.45rem}
     .private-paycheck-shortcut svg {inline-size:1.4rem;block-size:1.4rem;flex:none}
     .private-paycheck-shortcut .fa-calculator {color:#16866a}
