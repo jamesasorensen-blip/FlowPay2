@@ -65,6 +65,13 @@ function configurePrivateBanking(env) {
       padding:.15rem .55rem;border:1px solid #9caebf;border-radius:.45rem;
       font-size:.75rem;color:#f1f5f9;font-variant-numeric:tabular-nums;
     }
+    .private-credit-amounts {display:flex;align-items:start;flex-wrap:wrap;gap:1rem 2rem}
+    .private-credit-details {
+      display:grid;flex:1 1 19rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));
+      gap:.65rem 1.25rem;margin:0;font-size:1rem;color:#fff;
+    }
+    .private-credit-detail dd {margin:0;font-weight:700;font-variant-numeric:tabular-nums}
+    .private-credit-balance p {font-size:1rem;color:#fff}
     .private-credit-balance strong {
       display:block;font-size:clamp(1.65rem,4vw,2.5rem);font-weight:600;
       line-height:1.15;font-variant-numeric:tabular-nums;

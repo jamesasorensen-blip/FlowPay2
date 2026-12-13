@@ -83,24 +83,43 @@
           identity.append(title);
           if(a.lastFour)identity.append(tag('span','Ending in '+a.lastFour,'private-credit-mask'));
           const balance=tag('div','','private-credit-balance');
-          balance.append(tag('p',a.balance<0?'Card credit':'Current balance'),tag('strong',dollars(Math.abs(a.balance))));
-          summary.append(identity,balance);
-          item.append(summary,tag('p',terms.filter(Boolean).join(' ? ')));
+          balance.append(tag('p',a.balance<0?'Card credit:':'Current balance:'),tag('strong',dollars(Math.abs(a.balance))));
+          const details=tag('dl','','private-credit-details');
+          const fields=[
+            ['APR:',a.apr==null?'Unknown':(a.apr/100).toFixed(2)+'%'],
+            ['Limit:',dollars(a.limit)],
+            ['Available credit:',dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))],
+            ['Utilization:',percent(utilization([a]))],
+            ['Annual fee:',a.annual===0?'None':dollars(a.annual)],
+            ['Scheduled payment:',a.payment==null?'Unknown':dollars(a.payment)+' '+a.frequency.toLowerCase()],
+            ['Due date:',a.due?date(a.due):'Unknown']
+          ];
+          if(a.promoEnd)fields.push(['Promotional APR:',(a.promo/100).toFixed(2)+'% until '+date(a.promoEnd)]);
+          if(a.closing)fields.push(['Statement closes:',date(a.closing)]);
+          for(const [label,value] of fields){
+            const detail=tag('div','','private-credit-detail');
+            detail.append(tag('dt',label),tag('dd',value));
+            details.append(detail);
+          }
+          const amounts=tag('div','','private-credit-amounts');
+          amounts.append(balance,details);
+          summary.append(identity,amounts);
+          item.append(summary);
         }else{
           item=box(a.name,[a.type,a.issuer,a.lastFour?'???? '+a.lastFour:'',
             a.balance<0?dollars(-a.balance)+' card credit':dollars(a.balance)+' outstanding',...terms].filter(Boolean).join(' ? '));
         }
-        item.append(tag('p',isCard(a)?'Limit '+dollars(a.limit)+' · Available credit '+dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))+
+        if(!design)item.append(tag('p',isCard(a)?'Limit '+dollars(a.limit)+' · Available credit '+dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))+
           ' · Utilization '+percent(utilization([a]))+' · Annual fee '+dollars(a.annual)+(a.closing?' · Statement closes '+date(a.closing):''):
           'Original principal '+dollars(a.original)+' · Payoff progress '+percent(a.original?Math.max(0,1-a.balance/a.original):null)+
           (a.origination?' · Opened '+date(a.origination):'')+(a.maturity?' · Matures '+date(a.maturity):'')));
-        if(a.bankCardId) item.append(tag('p',
+        if(!design&&a.bankCardId) item.append(tag('p',
           (connectedIds.has(a.bankCardId)?'Connected card':'Disconnected card / last saved balance')+
           (a.bankBalanceAt?' (balance stored '+date(a.bankBalanceAt.slice(0,10))+')':''),'text-sm'));
         const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
-        item.append(tag('p','Scheduled payment: '+dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
-          (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold '+(a.due<day()?'guest-record-overdue':'guest-record-pending'):''),
-          button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)));
+        if(!design)item.append(tag('p','Scheduled payment: '+dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
+          (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold '+(a.due<day()?'guest-record-overdue':'guest-record-pending'):''));
+        item.append(button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)));
         if(!a.bankCardId)item.append(button('Record payment',()=>recordPayment(a)));
         if (isCard(a)&&!a.archived&&!a.bankCardId&&candidates.length) {
           item.append(button('Match connected card',()=>linkConnectedCard(a,candidates)));
