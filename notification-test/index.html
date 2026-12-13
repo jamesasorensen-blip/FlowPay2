@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self' https://flowpay-private-banking-staging.onrender.com; base-uri 'none'; form-action 'none'">
+<title>FlowPay notification test</title>
+<link rel="stylesheet" href="style.css">
+<script src="notify.js" defer></script>
+</head>
+<body>
+<main>
+<h1>FlowPay notification test</h1>
+<p id="environment"></p>
+<p>These alerts use fictional amounts. Tap a test, then lock your phone within 8 seconds.</p>
+<button id="enable" type="button" disabled>Enable notifications</button>
+<div id="tests" hidden>
+<button data-alert="test" type="button">Send test notification</button>
+<button data-alert="deposit" type="button">Test a deposit</button>
+<button data-alert="bill" type="button">Test a bill reminder</button>
+<button data-alert="purchase" type="button">Test a debit purchase</button>
+<button id="disable" type="button">Disable test notifications</button>
+</div>
+<p id="status" role="status">Checking notification support…</p>
+<section id="opened" hidden><h2>Notification opened</h2><p id="example"></p></section>
+</main>
+</body>
+</html>

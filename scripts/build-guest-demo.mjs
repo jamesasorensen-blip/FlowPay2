@@ -502,7 +502,10 @@ for(const id of decimalEntryFields){
   html=replaceOnce(html,`id="${id}"`,`id="${id}" inputmode="decimal"`);
 }
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
-mkdirSync(new URL('../guest-preview/',import.meta.url),{recursive:true});
+mkdirSync(new URL('../guest-preview/notification-test/',import.meta.url),{recursive:true});
+for(const file of ['index.html','style.css','notify.js','worker.js','alerts.js']){
+ copyFileSync(new URL('../notification-test/'+file,import.meta.url),new URL('../guest-preview/notification-test/'+file,import.meta.url));
+}
 copyFileSync(new URL('../guest-fuel-averages.html',import.meta.url),new URL('../guest-preview/guest-fuel-averages.html',import.meta.url));
 console.log('Built isolated guest workspace from original FlowPay layout.');
 
