@@ -446,18 +446,19 @@ body #fp-dock {
   display: flex;
   min-block-size: 3.75rem;
   box-shadow: none;
+  background: #111a2f;
 }
 
-@media (min-width: 768px) {
-  body #fp-dock { position: static; }
+html {
+  scroll-padding-block-end: var(--guest-dock-height, calc(4.75rem + env(safe-area-inset-bottom)));
 }
 
-@media (max-width: 767px) {
-  html { scroll-padding-block-end: calc(4.75rem + env(safe-area-inset-bottom)); }
-  body:has(#fp-dock) { padding-block-end: calc(4.75rem + env(safe-area-inset-bottom)); }
-  #fp-dock button { min-block-size: 44px; }
-  body #fp-dock { background: #111a2f; }
+body:has(#fp-dock) {
+  padding-block-end: var(--guest-dock-height, calc(4.75rem + env(safe-area-inset-bottom)));
 }
+
+#fp-dock button { min-block-size: 44px; min-inline-size: 0; }
+#guest-dock-calculator i { color: #86efac; }
 
 @media (max-width: 639px) {
   #view-dashboard #metrics-grid { grid-template-columns: minmax(0, 1fr); }
