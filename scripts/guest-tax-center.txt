@@ -6,7 +6,10 @@ function guestTaxBreakdown(p){
  if(t.gross-tax-t.other!==Math.round(Number(p.amount)*100))return null;
  return {...t,tax,afterTax:t.gross-tax};
 }
-function guestTaxRecords(s){return [...(s.paychecks||[]),...(s.taxHistory||[])];}
+function guestTaxRecords(s){
+ const statement=s.statementTransactions?.length?guestStatements.payrollRows(s).map(guestStatements.paycheck):[];
+ return [...(s.paychecks||[]),...(s.taxHistory||[]),...statement];
+}
 function guestTaxTotals(paychecks,year,month,today){
  const result={count:0,complete:0,net:0,gross:0,federal:0,stateTax:0,socialSecurity:0,medicare:0,other:0,tax:0,afterTax:0};
  for(const p of paychecks){if(p.status!=='received'||typeof p.date!=='string'||p.date>today||!p.date.startsWith(year+'-')||(month&&p.date.slice(5,7)!==month))continue;
@@ -91,6 +94,7 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
    const edit=action(complete?'Edit tax details':'Add tax details',()=>openEdit(p.id));
    edit.setAttribute('aria-label',edit.textContent+' for '+p.name+', '+guestFormatDate(p.date));
    row.append(identity,text('strong',money(p.amount),'guest-tax-row-amount'),edit);
+   if(p.statement)identity.append(text('p','Bank statement deposit'));
    if(p.taxOnly)row.append(action('Manage historical entry',()=>openHistory(p)));
    list.append(row);
   }
@@ -100,7 +104,7 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
  function openEdit(key){id=key;const p=guestTaxRecords(state).find(x=>String(x.id)===String(id));if(!p)return;editor.querySelector('[data-net]').textContent='Recorded take-home pay: '+money(p.amount)+'. Enter zero explicitly where applicable.';editor.querySelector('[role=alert]').textContent='';const t=guestTaxBreakdown(p);for(const [k] of fields)inputs[k].value=t?(t[k]/100).toFixed(2):'';editor.showModal();}
  editor.querySelector('[data-cancel]').onclick=()=>editor.close();
  editor.querySelector('[data-save]').onclick=()=>{const p=guestTaxRecords(state).find(x=>String(x.id)===String(id)&&x.status==='received');if(!p)return;const t={};for(const [k] of fields){const v=inputs[k].value;if(!/^\d+(\.\d{1,2})?$/.test(v)||!Number.isSafeInteger(Math.round(Number(v)*100))){editor.querySelector('[role=alert]').textContent='Enter a valid nonnegative amount for every field.';return;}t[k]=Math.round(Number(v)*100);}
- if(!guestTaxBreakdown({...p,taxBreakdown:t})){editor.querySelector('[role=alert]').textContent='Gross pay minus taxes and other deductions must equal recorded take-home pay.';return;}const before=structuredClone(state);p.taxBreakdown=t;if(!guestPersistPayChange(before))return;editor.close();refresh();};
+ if(!guestTaxBreakdown({...p,taxBreakdown:t})){editor.querySelector('[role=alert]').textContent='Gross pay minus taxes and other deductions must equal recorded take-home pay.';return;}const before=structuredClone(state);if(p.statement){state.statementTransactions.find(row=>row.id===p.id).taxBreakdown=t;}else p.taxBreakdown=t;if(!guestPersistPayChange(before))return;editor.close();refresh();};
  const add=document.createElement('button');add.type='button';add.className='fp-ui-btn';add.textContent='Add historical paycheck';dialog.querySelector('[data-tax-tools]').append(add);
  const history=document.createElement('dialog');history.className=dialog.className;history.style.cssText=dialog.style.cssText;history.innerHTML='<h2 class="font-bold text-lg">Historical paycheck (tax only)</h2><p>Does not change your bank balance. Add tax details after saving.</p><label class="block">Employer<input data-name class="block w-full p-2 rounded bg-slate-100 dark:bg-slate-700" maxlength="120"></label><label class="block">Payment date<input data-date type="date" class="block w-full p-2 rounded bg-slate-100 dark:bg-slate-700"></label><label class="block">Take-home pay ($)<input data-amount type="number" min="0.01" step="0.01" class="block w-full p-2 rounded bg-slate-100 dark:bg-slate-700"></label><p role="alert" class="text-red-500"></p><button data-save type="button" class="fp-ui-btn fp-primary">Save</button> <button data-delete type="button" class="fp-ui-btn">Delete</button> <button data-cancel type="button" class="fp-ui-btn">Cancel</button>';document.body.append(history);
  const h=k=>history.querySelector('[data-'+k+']');let historicalId=null;
@@ -143,4 +147,11 @@ add.onclick=()=>openHistory();h('cancel').onclick=()=>history.close();
  h('save').onclick=()=>{const name=h('name').value.trim(),date=h('date').value,amount=Number(h('amount').value),cents=Math.round(amount*100),error=history.querySelector('[role=alert]');if(!name||name.length>120||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>day()||!h('date').validity.valid||!h('amount').validity.valid||!Number.isSafeInteger(cents)||cents<=0){error.textContent='Enter a valid employer, received date and positive amount.';return;}if(guestTaxRecords(state).some(p=>p.status==='received'&&p.id!==historicalId&&p.date===date&&Math.round(p.amount*100)===cents)&&!window.confirm('A received paycheck with this date and amount already exists. Save another?'))return;const before=structuredClone(state);const old=(state.taxHistory||[]).find(p=>p.id===historicalId);const p={...old,id:old?.id??crypto.randomUUID(),name,date,amount:cents/100,status:'received',taxOnly:true};if(old&&old.amount!==p.amount)delete p.taxBreakdown;state.taxHistory=[...(state.taxHistory||[]).filter(x=>x.id!==historicalId),p];if(!guestPersistPayChange(before))return;history.close();button.onclick();year.value=date.slice(0,4);month.value='';refresh();};
  h('delete').onclick=()=>{if(!historicalId||!window.confirm('Delete this tax-only paycheck?'))return;const before=structuredClone(state);state.taxHistory=(state.taxHistory||[]).filter(p=>p.id!==historicalId);if(!guestPersistPayChange(before))return;history.close();refresh();};
  button.onclick=()=>{year.replaceChildren();const current=day().slice(0,4);for(const y of [...new Set([current,...guestTaxRecords(state).map(p=>String(p.date).slice(0,4)).filter(y=>/^\d{4}$/.test(y))])].sort().reverse())year.add(new Option(y,y));year.value=current;refresh();if(!dialog.open)dialog.showModal();};year.onchange=month.onchange=refresh;
+ document.addEventListener('guest-statement-updated',()=>{
+  if(!dialog.open)return;
+  const current=year.value, period=month.value;
+  button.onclick();
+  if([...year.options].some(option=>option.value===current))year.value=current;
+  month.value=period;refresh();
+ });
 }),{once:true});

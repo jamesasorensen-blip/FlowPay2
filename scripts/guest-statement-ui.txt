@@ -1,0 +1,174 @@
+document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
+ const model=guestStatements;
+ const make=(tag,label='')=>Object.assign(document.createElement(tag),{textContent:label});
+ const dialog=make('dialog');
+ dialog.id='guest-statement-dialog';dialog.className='guest-statement-dialog';
+ dialog.setAttribute('aria-labelledby','guest-statement-heading');
+ dialog.innerHTML=`
+ <h2 id="guest-statement-heading">Import bank transactions</h2>
+ <p>Choose an itemized bank CSV. Select the amount direction shown by your bank and review the suggestions before saving.</p>
+ <p>PDF statements and summary totals need an itemized CSV export. Payroll deposits show take-home amounts only.</p>
+ <label>Bank CSV <input data-file type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values"></label>
+ <div data-columns hidden>
+  <label>Signed amounts <select data-sign><option value="1">Positive amounts are deposits</option><option value="-1">Positive amounts are expenses</option></select></label>
+  <button class="fp-ui-btn" data-preview>Review transactions</button>
+ </div>
+ <p role="status" data-status></p>
+ <div class="guest-statement-actions" data-review hidden>
+  <button class="fp-ui-btn" data-mode>View saved imports</button>
+  <label>Find transaction <input data-search type="search"></label>
+ </div>
+ <div data-rows></div>
+ <div class="guest-statement-actions">
+  <button class="fp-ui-btn" data-prev hidden>Previous</button><button class="fp-ui-btn" data-next hidden>Next</button>
+  <button class="fp-ui-btn fp-primary" data-save hidden>Save selected records</button>
+  <button class="fp-ui-btn" data-close>Close</button>
+ </div>`;
+ document.body.append(dialog);
+ const el=key=>dialog.querySelector('[data-'+key+']');
+ const status=message=>{el('status').textContent=message;};
+ const slot=el('columns'), mappingControls={};
+ const fieldNames={date:'Date',description:'Description',amount:'Signed amount',debit:'Debit',credit:'Credit',type:'Bank type or direction'};
+ for(const [key,label] of Object.entries(fieldNames)){
+  const wrapper=make('label',label), select=make('select');
+  wrapper.append(select);slot.prepend(wrapper);mappingControls[key]=select;
+ }
+ let file, candidates=[], savedMode=true, page=0, revision=0;
+ const stored=()=>state.statementTransactions??[];
+ function openDialog(){
+  revision++;file=null;candidates=[];savedMode=true;page=0;
+  el('file').value='';el('search').value='';slot.hidden=true;
+  status('Import an itemized CSV or review your saved records.');
+  draw();dialog.showModal();
+ }
+ function addButton(host,labels){
+  const button=make('button',labels);button.type='button';button.className='fp-ui-btn';button.onclick=openDialog;host.append(button);
+ }
+ const insights=document.querySelector('#view-financial-insights .insight-heading');
+ const tax=document.querySelector('#guest-tax-center [data-tax-tools]');
+ if(insights)addButton(insights,'Import bank CSV');
+ if(tax)addButton(tax,'Import bank CSV');
+
+ el('file').onchange=async()=>{
+  const selected=el('file').files[0], sequence=++revision;
+  if(!selected)return;
+  file=null;candidates=[];page=0;savedMode=true;slot.hidden=true;draw();
+  try{
+   if(selected.size>2_000_000)throw Error('Choose a bank CSV under 2 MB.');
+   const next=model.open(await selected.text());
+   if(sequence!==revision||!dialog.open)return;
+   file=next;
+   for(const [key,input] of Object.entries(mappingControls)){
+    input.replaceChildren(new Option('Not used','-1'),...file.columns.map((label,i)=>new Option(label||'Column '+(i+1),String(i))));
+    input.value=String(file.mapping[key]);
+   }
+   slot.hidden=false;status('Check the detected columns, then review the transactions.');
+  }catch(error){if(sequence===revision)status(error.message);}
+ };
+ el('preview').onclick=()=>{
+  if(!file)return;
+  try{
+   const mapping=Object.fromEntries(Object.entries(mappingControls).map(([key,input])=>[key,Number(input.value)]));
+   const result=model.parse(file,mapping,day(),Number(el('sign').value));
+   const seen=new Set();
+   candidates=result.valid.map(row=>{
+    const key=model.fingerprint(row), duplicate=seen.has(key)||model.duplicate(row,state);
+    seen.add(key);
+    return {...row,selected:!duplicate,duplicate,employer:(row.employer??'').slice(0,120)};
+   });
+   savedMode=false;page=0;el('search').value='';
+   draw();
+   status(candidates.length+' valid rows. '+result.rejected.length+' skipped for missing, invalid, or future dates or amounts. Possible duplicates start unchecked.');
+  }catch(error){status(error.message);}
+ };
+ el('mode').onclick=()=>{savedMode=!savedMode;page=0;el('search').value='';draw();};
+ el('search').oninput=()=>{page=0;draw();};
+ el('prev').onclick=()=>{page--;draw();};
+ el('next').onclick=()=>{page++;draw();};
+ function draw(){
+  const keyword=el('search').value.trim().toLowerCase();
+  const records=(savedMode?[...stored()].sort((a,b)=>b.date.localeCompare(a.date)):candidates)
+    .filter(row=>!keyword||row.description.toLowerCase().includes(keyword)||row.employer?.toLowerCase().includes(keyword));
+  const count=Math.max(1,Math.ceil(records.length/40));page=Math.min(count-1,Math.max(0,page));
+  el('rows').replaceChildren(...records.slice(page*40,(page+1)*40).map(build));
+  if(!records.length)el('rows').append(make('p',savedMode?'No imported records match.':'No transactions to review.'));
+  el('review').hidden=!candidates.length&&!stored().length;
+  el('mode').hidden=!candidates.length;
+  el('mode').textContent=savedMode?'Return to review':'View saved imports';
+  el('prev').hidden=count===1;el('next').hidden=count===1;
+  el('prev').disabled=page===0;el('next').disabled=page+1===count;
+  el('save').hidden=savedMode||!candidates.length;
+ }
+ function build(row){
+  const item=make('div'), info=make('div');
+  item.className='guest-statement-row';
+  info.append(make('strong',row.description),make('p',guestFormatDate(row.date)+' / '+money(row.signedCents/100)));
+  if(!savedMode)info.append(make('p',row.duplicate?'Possible duplicate':row.reason));
+  item.append(info);
+  const kind=make('select');kind.setAttribute('aria-label','Type for '+row.description);
+  const direction=make('select');direction.setAttribute('aria-label','Direction for '+row.description);
+  direction.replaceChildren(new Option('Money in','in'),new Option('Money out','out'));
+  direction.value=row.signedCents>0?'in':'out';
+  kind.replaceChildren(...model.choices(row.signedCents>0).map(([value,label])=>new Option(label,value)));
+  kind.value=row.kind;
+  const employer=make('input');employer.maxLength=120;employer.value=row.employer??'';
+  const employerLabel=make('label','Employer');employerLabel.append(employer);employerLabel.hidden=kind.value!=='payroll';
+  const controls=make('div');controls.className='guest-statement-row-controls';
+  controls.append(direction,kind,employerLabel);item.append(controls);
+  const signedAmount=()=>Math.abs(row.signedCents)*(direction.value==='in'?1:-1);
+  kind.onchange=()=>{employerLabel.hidden=kind.value!=='payroll'; if(!savedMode)row.kind=kind.value;};
+  direction.onchange=()=>{
+   const options=model.choices(direction.value==='in');
+   kind.replaceChildren(...options.map(([value,label])=>new Option(label,value)));
+   kind.value=direction.value==='in'?'deposit':'expense';
+   info.querySelector('p').textContent=guestFormatDate(row.date)+' / '+money(signedAmount()/100);
+   if(!savedMode)row.signedCents=signedAmount();
+   kind.onchange();
+  };
+  if(savedMode){
+   const save=make('button','Update type');save.type='button';save.className='fp-ui-btn';
+   save.onclick=()=>{
+    const next={...row,signedCents:signedAmount(),kind:kind.value,employer:kind.value==='payroll'?employer.value.trim():''};
+    if(!model.objectIsValid(next)){status('Enter an employer name for this paycheck.');return;}
+    if(next.signedCents!==row.signedCents)delete next.taxBreakdown;
+    const before=structuredClone(state);
+    state.statementTransactions=stored().map(record=>record.id===row.id?next:record);
+    if(guestPersistPayChange(before)){updated();draw();status('Transaction type updated.');}
+    else status('Could not save the update. Reload before retrying.');
+   };
+   item.append(save);
+  }else{
+   const include=make('input');include.type='checkbox';include.checked=row.selected;
+   const includeLabel=make('label',' Include');includeLabel.prepend(include);item.append(includeLabel);
+   include.onchange=()=>{row.selected=include.checked;};
+   employer.oninput=()=>{row.employer=employer.value.trim();};
+  }
+  return item;
+ }
+ function updated(){render();document.dispatchEvent(new Event('guest-statement-updated'));}
+ el('save').onclick=()=>{
+  const selected=candidates.filter(row=>row.selected).map(row=>({
+   id:'statement-'+crypto.randomUUID(),date:row.date,description:row.description,signedCents:row.signedCents,kind:row.kind,
+   employer:row.kind==='payroll'?row.employer.trim():''
+  }));
+  if(!selected.length){status('Select at least one transaction.');return;}
+  if(selected.some(row=>!model.objectIsValid(row))){status('Enter an employer for each selected employer paycheck.');return;}
+  if(stored().length+selected.length>model.limit){status('This workspace can keep up to 5,000 imported statement records.');return;}
+  const duplicateCount=selected.filter((row,index)=>model.duplicate(row,state)||
+   selected.slice(0,index).some(other=>model.fingerprint(other)===model.fingerprint(row))).length;
+  if(duplicateCount&&!confirm('Save '+duplicateCount+' possible duplicate records?'))return;
+  const before=structuredClone(state);
+  state.statementTransactions=[...stored(),...selected];
+  if(window.privateStatementImportFits&&!window.privateStatementImportFits()){
+   state=before;
+   status('This import would exceed the private workspace storage limit.');
+   return;
+  }
+  if(!guestPersistPayChange(before)){status('Could not save this import. No records were added.');return;}
+  candidates=[];savedMode=true;page=0;el('search').value='';el('file').value='';slot.hidden=true;
+  updated();draw();
+  status(selected.length+' statement records saved. Available funds and bill schedules were unchanged.');
+ };
+ dialog.addEventListener('close',()=>{revision++;file=null;candidates=[];el('rows').replaceChildren();});
+ el('close').onclick=()=>dialog.close();
+}));

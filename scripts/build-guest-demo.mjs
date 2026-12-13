@@ -501,6 +501,9 @@ const decimalEntryFields = [
 for(const id of decimalEntryFields){
   html=replaceOnce(html,`id="${id}"`,`id="${id}" inputmode="decimal"`);
 }
+const statementRuntime=['guest-statement-model','guest-statement-ui'].map(name=>readFileSync(new URL('./'+name+'.txt',import.meta.url),'utf8')).join('\n');
+html=html.replace('</head>',()=>'<style>'+readFileSync(new URL('./guest-statement.css',import.meta.url),'utf8')+'</style></head>');
+html=html.replace('</body>',()=>'<script id="guest-statement-script">\n'+statementRuntime+'\n</script></body>');
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 mkdirSync(new URL('../guest-preview/notification-test/',import.meta.url),{recursive:true});
 for(const file of ['index.html','style.css','notify.js','worker.js','alerts.js']){
