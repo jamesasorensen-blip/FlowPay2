@@ -57,6 +57,7 @@ function initGuestDashboardShortcuts(){
  document.body.append(drawer);
  const source=$('view-calculator'),host=$('guest-calculator-content');let opener=null;
  function openCalculator(event){if(drawer.open)return;opener=event.currentTarget;while(source.firstChild)host.append(source.firstChild);drawer.showModal();guestRememberCalculator(true);calcPreview();$('calc-source-name').focus()}
+ $('guest-dock-calculator')?.addEventListener('click',openCalculator);
  drawer.addEventListener('close',()=>{if(drawer.open)return;guestRememberCalculator(false);while(host.firstChild)source.append(host.firstChild);const target=opener?.isConnected?opener:$('guest-calculator-open');target?.focus()});
  $('guest-calculator-close').addEventListener('click',()=>drawer.close());
  $('form-paycheck-calc').addEventListener('submit',()=>{const count=state.paychecks.length;queueMicrotask(()=>{if(drawer.open&&state.paychecks.length>count)drawer.close()})},true);
