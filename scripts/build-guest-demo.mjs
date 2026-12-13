@@ -225,8 +225,6 @@ const sampleWorkspace=readFileSync(new URL('./guest-sample-workspace.txt',import
  html=replaceOnce(html,"$('safe-to-spend-amount').textContent=money(s.safe);",`$('safe-to-spend-amount').textContent=money(s.safe);const potential=potentialIncomeThrough(),potentialSafe=s.safe+potential;$('potential-safe-dashboard').classList.toggle('hidden',potential<=0);$('potential-safe-value').textContent=potentialSafeLabel(potentialSafe);$('potential-safe-value').className=potentialSafe<0?'text-rose-300':potentialSafe>0?'text-emerald-300':'text-white';$('potential-safe-note').textContent='Includes '+money(potential)+' in upcoming potential paychecks';`);
  html=replaceOnce(html,'<tbody id="paychecks-table-body"','<tbody id="paychecks-table-body"');
  html=replaceOnce(html,"function renderPaychecks(){const tbody=$('paychecks-table-body');",`function renderPaychecks(){const tbody=$('paychecks-table-body');let summary=$('potential-safe-calculator');if(!summary){summary=document.createElement('p');summary.id='potential-safe-calculator';summary.className='text-sm font-semibold my-2';tbody.closest('table').before(summary)}const potential=potentialIncomeThrough(),value=safeBreakdown().safe+potential;summary.hidden=potential<=0;summary.textContent='Potential Safe to Spend: '+potentialSafeLabel(value);summary.style.color=value<0?'#e11d48':value>0?'#059669':'inherit';`);
- html=replaceOnce(html,'for(let i=0;i<offset;i++)grid.append','for(const [eventDate,events] of Object.entries(eventMap))if(eventDate<calendarMonth+"-01")for(const e of events)running+=num(e.amount);for(let i=0;i<offset;i++)grid.append');
- html=replaceOnce(html,'${money(running)}</div>${(eventMap[s]||[])','${money(running)}</div>${s>=start&&potentialIncomeThrough(s)>0?\`<div class="text-[9px] font-semibold ${safeBreakdown().safe+potentialIncomeThrough(s)<0?"text-rose-500":"text-emerald-600"}">Potential safe: ${potentialSafeLabel(safeBreakdown().safe+potentialIncomeThrough(s))}</div>\`:""}${(eventMap[s]||[])');
 
 
  // Guest-only recurring bill frequency and inclusive end date.
@@ -287,18 +285,10 @@ html=replaceOnce(html,"const amount=num($('receive-paycheck-amount').value);if(a
 html=replaceOnce(html,"p.status='received';state.balance+=amount;","const depositDate=$('receive-paycheck-date').value;if(state.paychecks.some(row=>String(row.id)!==String(p.id)&&row.status==='received'&&!row.taxOnly&&guestSameIncome(row,p.name,amount,depositDate))){toast('A matching paycheck is already marked received.',true);return;}const posted=guestMatchingDeposit(state,p.name,amount,depositDate,p.id);if(posted&&!window.confirm('A matching deposit is already saved. Link this paycheck to it without adding money again?'))return;if(!posted&&!Number.isSafeInteger(guestCents(state.balance)+guestCents(amount))){toast('The resulting balance is outside the supported range.',true);return;}p.status='received';p.affectsBalance=!posted;if(posted)posted.paycheckId=p.id;else state.balance=(guestCents(state.balance)+guestCents(amount))/100;");
 html=replaceOnce(html,"change();closeModal('modal-mark-received')","if(guestPersistPayChange(before)){render();closeModal('modal-mark-received')}");
 html=replaceOnce(html,"function renderPaychecks(){","function guestPersistPayChange(before){try{guestStorage.setItem('budget',JSON.stringify(state));return true}catch{state=before;toast('Paycheck change not saved. Reload before retrying.',true);return false}}\nfunction renderPaychecks(){");
-// Calendar: show historical records without replaying them against today's balance.
-html=replaceOnce(html,"for(const o of billsBetween(start,end)){","for(const o of billsBetween(calendarMonth+'-01'<start?calendarMonth+'-01':start,end)){");
-html=replaceOnce(html,"if(!isPaid(o))eventMap[o.date].at(-1).amount","if(!isPaid(o)&&o.date>=start)eventMap[o.date].at(-1).amount");
-html=replaceOnce(html,"if(p.date>=start&&p.date<=end)(eventMap[p.date]??=[]).push","if(p.date>=(calendarMonth+'-01'<start?calendarMonth+'-01':start)&&p.date<=end)(eventMap[p.date]??=[]).push");
-html=replaceOnce(html,'let running=effectiveBalance();const eventMap={};','const balances=new Map(projected(start,end).series.map(row=>[row.date,row.balance]));const eventMap={};');
-html=replaceOnce(html,'const eventMap={};for(const o of billsBetween(calendarMonth','const conditional=potentialIncomeThrough(end)>0?new Map(projected(start,end,p=>guestIncomeProjection(p)||p.status==="potential").series.map(row=>[row.date,row.balance])):null;const eventMap={};for(const o of billsBetween(calendarMonth');
-html=html.replaceAll('safeBreakdown().safe+potentialIncomeThrough(s)','safeBreakdown(s,conditional.get(s),true).safe');
-
-html=replaceOnce(html,'for(const [eventDate,events] of Object.entries(eventMap))if(eventDate<calendarMonth+"-01")for(const e of events)running+=num(e.amount);','');
-html=replaceOnce(html,'for(const e of eventMap[s]||[])running+=num(e.amount);','const running=balances.get(s);');
-html=replaceOnce(html,"amount:p.status==='received'?0:num(p.amount)","amount:p.status==='actual'&&p.date>=start?num(p.amount):0");
-html=replaceOnce(html,'${money(running)}</div>','${s<start?"—":money(running)}</div>');
+// The guest finance runtime supplies the shared calendar renderer.
+const originalCalendar=html.match(/^function renderCalendar\(\)\{[^\r\n]+/m)?.[0];
+if(!originalCalendar) throw new Error('Guest calendar renderer source changed');
+html=replaceOnce(html,originalCalendar,'');
 
 html=replaceOnce(html,"$('safe-to-spend-amount').textContent=money(s.safe);",`$('safe-to-spend-amount').textContent=money(s.safe);
    const safeStatus=$('guest-safe-status');
