@@ -344,13 +344,24 @@
   window.privateObserveBalance = () => {
     const at = new Date().toISOString();
     delete state.bankAnchor;
+    state.bankBalanceMode = 'manual';
     state.manualBalanceAt = at;
     (state.manualBalanceObservations ||= []).push({at, amount: state.balance, accountId: state.bankAccountId || null});
   };
   window.privateTagManualTransaction = row => { if (state.bankAccountId) row.bankAccountId = state.bankAccountId; };
-  window.privateEstimatedBalance = () => model.cashEstimate(state, transactions);
-  window.privateBalanceSource = () => state.bankAnchor ? 'Estimate from a saved bank balance' :
-    state.manualBalanceAt ? 'Estimate from your manual balance' : 'Estimated from manual records';
+  window.privateEstimatedBalance = () => model.availableFunds(state, transactions, accounts);
+  window.privateBalanceSource = () => {
+    const account = model.availableBalanceAccount(state, accounts);
+    if (account) {
+      const timestamp = account.balance_updated_at ? ' / stored ' + account.balance_updated_at : '';
+      return 'Bank available balance (cached)' + timestamp;
+    }
+    if (state.bankBalanceMode !== 'manual' && accounts.some(a => a.type === 'depository' && a.currency === 'USD')) {
+      return 'Budget estimate / bank available balance unavailable or account not selected';
+    }
+    return state.bankAnchor ? 'Estimate from a saved bank balance' :
+      state.manualBalanceAt ? 'Estimate from your manual balance' : 'Estimated from manual records';
+  };
   const activeDecisions = function* (budget = state) {
     for (const [id, entry] of model.latest(budget.bankDecisions)) {
       const tx = transactions.get(id);
@@ -505,6 +516,7 @@
   function drawAccounts(selected) {
     const box = field('accounts');
     box.replaceChildren();
+    const source = model.availableBalanceAccount(state, accounts);
     for (const a of accounts) {
       const row = document.createElement('article');
       const label = a.name + (a.mask ? ' ••'+a.mask : '') + ' · ' + (a.subtype || a.type || 'Account');
@@ -513,28 +525,29 @@
       line(row,'Bank-reported current ' + format(a.current_balance,a.currency) +
         ' · available ' + format(a.available_balance,a.currency));
       line(row,'Stored from Plaid ' + a.balance_updated_at + ' UTC');
-      if (selected?.id === a.id && state.bankAnchor && a.current_balance != null &&
-          model.cents(a.current_balance) !== model.cents(effectiveBalance())) {
-        line(row,'The stored bank balance differs from your estimate. Review which transactions it includes.');
-      }
       if (a.type !== 'depository' || a.currency !== 'USD') continue;
+      if (source?.id === a.id) line(row,'Used for Available Funds. Includes any holds reflected in the stored balance.');
       if (selected?.id === a.id) line(row,'Selected for this budget.');
       else btn(row,'Use for reconciliation', () => {
         if (state.bankAccountId && !confirm('Switch the reconciliation account? Review open entries before changing accounts.')) return;
-      if (state.bankAnchor) state.balance = effectiveBalance();
+        const before = structuredClone(state);
+        if (state.bankAnchor) state.balance = model.cashEstimate(state, transactions);
         delete state.bankAnchor;
+        delete state.bankBalanceMode;
         state.bankAccountId = a.id;
-        change(); drawBank();
+        if (!change()) { state = before; render(); }
+        drawBank();
       });
-      if (selected?.id === a.id && a.current_balance != null) btn(row,'Use reported balance as starting point', () => {
-        if (!confirm('Use this stored balance as the new starting point? Review purchases and deposits that the bank may still need to include.')) return;
-        const at = new Date().toISOString();
-        state.bankAnchor = {amount:a.current_balance, manualBalance:state.balance, at, accountId:a.id, retrievedAt:a.balance_updated_at};
-        for (const tx of state.manualTransactions || []) tx.affectsBalance = false;
-        for (const p of state.paychecks) p.affectsBalance = false;
-        (state.bankAnchorHistory ||= []).push(state.bankAnchor);
-        change(); drawBank();
-      });
+      if (state.bankBalanceMode === 'manual' && Number.isFinite(a.available_balance) &&
+          (selected?.id === a.id || (!state.bankAccountId &&
+            accounts.filter(account => account.type === 'depository' && account.currency === 'USD').length === 1))) {
+        btn(row,'Use bank available balance', () => {
+          const before = structuredClone(state);
+          delete state.bankBalanceMode;
+          if (!change()) { state = before; render(); }
+          drawBank();
+        });
+      }
     }
   }
   function drawUsage() {
@@ -593,6 +606,9 @@
     const form = document.createElement('form');
     form.innerHTML = '<label>Record <select name="target" required></select></label><label>Effect on this estimate <select name="cash" required><option value="">Choose an option</option><option value="included">Already included in the balance</option><option value="apply">Apply the amount to the balance</option></select></label><button class="fp-ui-btn">Confirm</button>';
     box.append(form);
+    if (model.availableBalanceAccount(state, accounts)) {
+      form.elements.cash.labels[0].firstChild.textContent = 'Effect on manual estimate';
+    }
     const option = (kind,id,label) => form.elements.target.add(new Option(label, kind + ':' + id));
     option('separate','','Keep as a separate bank transaction');
     const used = (kind,id) => [...latest].some(([bankId, entry]) => entry.kind === kind &&

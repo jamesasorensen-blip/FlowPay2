@@ -140,3 +140,17 @@ test('existing calculation reserves remaining bills, excludes matched received i
   b.bankDecisions.push(decision(paycheck,{kind:'paycheck',target:'salary'}));
   assert.equal(context.safeBreakdown().safe,100);
 });
+
+test('available funds prefer the selected cached bank balance without replaying recent activity', () => {
+  const bank = {id:'checking',type:'depository',currency:'USD',current_balance:275,available_balance:140};
+  const second = {...bank,id:'savings',available_balance:999};
+  const legacy = {...budget,bankAnchor:{amount:275,manualBalance:175,at:budget.manualBalanceAt}};
+  assert.equal(model.availableFunds(legacy,table(),[second,bank]),140);
+  assert.equal(model.availableFunds(legacy,table(),[{...bank,available_balance:0}]),0);
+  assert.equal(model.availableFunds(legacy,table(),[{...bank,available_balance:-10}]),-10);
+  assert.equal(model.availableFunds(legacy,table(),[{...bank,available_balance:null}]),275);
+  assert.equal(model.availableFunds({...legacy,bankBalanceMode:'manual'},table(),[bank]),275);
+  assert.equal(model.availableFunds({balance:100},table(),[bank,second]),100);
+  assert.equal(model.availableFunds({balance:100},table(),[bank]),140);
+  assert.equal(model.availableFunds({...legacy,balance:200},table(transaction()),[bank]),140);
+});

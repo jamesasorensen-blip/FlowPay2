@@ -66,7 +66,21 @@
     }
     return available / 100;
   }
-  const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate};
+  function availableBalanceAccount(budget, accounts) {
+    if (budget.bankBalanceMode === 'manual') return null;
+    const eligible = accounts.filter(account => account.type === 'depository' && account.currency === 'USD');
+    const account = budget.bankAccountId
+      ? eligible.find(account => account.id === budget.bankAccountId)
+      : eligible.length === 1 ? eligible[0] : null;
+    return Number.isFinite(account?.available_balance) ? account : null;
+  }
+  function availableFunds(budget, banks, accounts) {
+    const account = availableBalanceAccount(budget, accounts);
+    // The bank may already include card holds and recent postings in this snapshot.
+    return account ? account.available_balance : cashEstimate(budget, banks);
+  }
+  const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
+    availableBalanceAccount, availableFunds};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;
 })(globalThis);
