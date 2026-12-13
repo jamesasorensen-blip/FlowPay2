@@ -36,6 +36,16 @@ if (privateBanking) {
     res.set('Referrer-Policy', 'no-referrer');
     next();
   });
+  if (hostname === 'flowpay-private-banking-staging.onrender.com') {
+    const {installNotificationTest} = require('./notification-test.cjs');
+    installNotificationTest(router, new URL(privateBanking.frontend).origin);
+    for (const file of ['index.html', 'style.css', 'notify.js', 'worker.js', 'alerts.js']) {
+      router.get('/notification-test/' + file, (_req, res) =>
+        res.sendFile(path.join(__dirname, 'notification-test', file)));
+    }
+    router.get('/notification-test/', (_req, res) =>
+      res.sendFile(path.join(__dirname, 'notification-test', 'index.html')));
+  }
   router.get('/private-banking', (_req, res) => {
     const {html, csp} = privateBanking.document();
     res.set('Content-Security-Policy', csp).type('html').send(html);

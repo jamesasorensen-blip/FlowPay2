@@ -28,6 +28,8 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY --from=build /app/index.html /app/guest-demo.html /app/guest-fuel-averages.html /app/manifest.json /app/icon-192.png /app/icon-512.png /app/server.js /app/private-banking.cjs ./
 COPY --from=build /app/scripts/private-banking.js /app/scripts/private-banking-model.js ./scripts/
 COPY --from=build /app/.private-banking-assets ./.private-banking-assets
+COPY notification-test.cjs ./
+COPY notification-test ./notification-test
 EXPOSE 10000
 USER node
 CMD ["node", "server.js"]
