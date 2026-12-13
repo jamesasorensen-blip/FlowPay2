@@ -317,6 +317,7 @@
     transactions = all;
     consent = permission.consents.some(x => x.consent_type === 'bank_connection' && !x.withdrawn_at);
     field('consent').parentElement.hidden = consent;
+    window.dispatchEvent(new Event("private-bank-accounts-updated"));
     const matches = model.automaticMatches(state, [...all.values()]);
     if (matches.length) {
       appendDecisions(matches);
@@ -349,6 +350,9 @@
     (state.manualBalanceObservations ||= []).push({at, amount: state.balance, accountId: state.bankAccountId || null});
   };
   window.privateTagManualTransaction = row => { if (state.bankAccountId) row.bankAccountId = state.bankAccountId; };
+  window.privateCreditCards = () => ready ? accounts.filter(account =>
+    account.type === 'credit' && account.subtype === 'credit card' && account.currency === 'USD'
+  ) : [];
   window.privateEstimatedBalance = () => model.availableFunds(state, transactions, accounts);
   window.privateBalanceSource = () => {
     const account = model.availableBalanceAccount(state, accounts);

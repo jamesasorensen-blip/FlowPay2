@@ -6,9 +6,9 @@ const path=require('node:path');
 const vm=require('node:vm');
 const test=require('node:test');
 const source=name=>fs.readFileSync(path.join(__dirname,'..','scripts',name),'utf8');
-const {simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction,markCardReceipt}=
+const {mergeConnectedCards,simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction,markCardReceipt}=
   vm.runInNewContext('(()=>{'+source('guest-debt-model.txt')+
-    '; return {simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction,markCardReceipt};})()', {structuredClone});
+    '; return {mergeConnectedCards,simulate,monthDate,utilization,scoreChange,worth,postDebtTransaction,markCardReceipt};})()', {structuredClone,crypto:require("node:crypto")});
 const insightsRuntime=source('guest-financial-insights.txt').split("  document.addEventListener('DOMContentLoaded'")[0];
 const {insightsRows}=vm.runInNewContext(insightsRuntime+'return {insightsRows};})()');
 const loan={type:'Auto loan',apr:0,balance:12000,payment:3000,frequency:'Monthly'};
@@ -102,4 +102,32 @@ test('card refunds mark only the applied receipt and preserve the return workflo
  assert.equal(marked.purchases[0].returns[0].receipts[0].recorded,true);
  assert.equal(marked.purchases[0].returns[0].receipts[1].recorded,undefined);
  assert.equal(book.purchases[0].returns[0].receipts[0].recorded,undefined);
+});
+
+test('connected cards use stored current balances and retain manual details on refresh',()=>{
+  const today='2026-12-13';
+  const first={id:'first',name:'Rewards',institution_name:'Example Bank',mask:'0123',
+    current_balance:177.32,available_balance:822.68,balance_updated_at:'2026-12-12 12:00:00'};
+  const second={...first,id:'second',current_balance:-10};
+  const manual={id:'manual',name:'Manual record',balance:2500};
+  const records=mergeConnectedCards([manual],[first,second,{id:'unknown',current_balance:null}],today);
+  assert.equal(records.length,3);
+  assert.equal(records[0],manual);
+  const tracked=records[1];
+  assert.equal(tracked.balance,17732);
+  assert.equal(tracked.lastFour,'0123');
+  assert.equal(tracked.issuer,'Example Bank');
+  assert.equal(tracked.limit,undefined);
+  assert.equal(records[2].balance,-1000);
+  assert.equal(mergeConnectedCards(records,[first,second],today),records);
+  tracked.apr=1700;
+  tracked.billId='linked-bill';
+  const newer={...first,current_balance:150,balance_updated_at:'2026-12-13 12:00:00'};
+  const updated=mergeConnectedCards(records,[newer],today);
+  assert.equal(updated[1].id,tracked.id);
+  assert.equal(updated[1].balance,15000);
+  assert.equal(updated[1].apr,1700);
+  assert.equal(updated[1].billId,'linked-bill');
+  assert.equal(updated[1].history.length,2);
+  assert.equal(mergeConnectedCards(updated,[first],today),updated);
 });

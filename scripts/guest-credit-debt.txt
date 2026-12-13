@@ -54,6 +54,11 @@
       draw();
       return true;
     }
+    function syncConnectedCards() {
+      if (!book || !window.privateCreditCards || editor.open) return false;
+      const next=mergeConnectedCards(book.accounts,window.privateCreditCards(),day());
+      return next!==book.accounts && save({...book,accounts:next});
+    }
     function put(list,item) {
       return save({...book,[list]:[...book[list].filter(a=>a.id!==item.id),item]});
     }
@@ -133,7 +138,7 @@
     const draw=guestToolTabs({tabs,panel:body,views,button,clearStatus:msg,hasRecords:()=>!!book});
     function enter() {
       msg('');
-      try {load();}
+      try {load();if (syncConnectedCards()) return;}
       catch {book=null;msg('Saved Credit & Debt records could not be read.');}
       draw();
     }
@@ -147,6 +152,9 @@
     link.addEventListener('click',()=>{
       switchPage(page);
       view.querySelector('#guest-debt-heading').focus();
+    });
+    window.addEventListener('private-bank-accounts-updated',()=>{
+      if (!view.classList.contains('hidden') && !editor.open) enter();
     });
     window.addEventListener('storage',event=>{
       if (event.key!==key||view.classList.contains('hidden')) return;

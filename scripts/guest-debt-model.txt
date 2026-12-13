@@ -1,6 +1,28 @@
   const debtTypes = ['Credit card','Auto loan','Personal loan','Student loan','Mortgage','Installment plan','Other debt'];
   const periods = {Monthly:12,Biweekly:26,Weekly:52,Quarterly:4,Annually:1};
   const cents = value => Math.round(Number(value)*100);
+  function mergeConnectedCards(records,cards,today) {
+    let updated=records;
+    for (const card of cards) {
+      if (!card.id || !Number.isFinite(card.current_balance)) continue;
+      const balance=cents(card.current_balance);
+      if (!Number.isSafeInteger(balance)) continue;
+      const existing=updated.find(record=>record.bankCardId===card.id);
+      const storedAt=card.balance_updated_at || '';
+      if (existing && existing.bankBalanceAt>=storedAt) continue;
+      const date=/^\d{4}-\d{2}-\d{2}/.test(storedAt)?storedAt.slice(0,10):today;
+      const base=existing??{
+        id:crypto.randomUUID(),bankCardId:card.id,type:debtTypes[0],frequency:'Monthly',
+        name:card.name||'Connected credit card',issuer:card.institution_name||'',
+        lastFour:/^\d{4}$/.test(card.mask)?card.mask:'',history:[],events:[]
+      };
+      const history=base.balance===balance?base.history:
+        [...base.history.filter(row=>row.date!==date),{date,balance}];
+      const next={...base,balance,history,bankBalanceAt:storedAt};
+      updated=existing?updated.map(record=>record===existing?next:record):[...updated,next];
+    }
+    return updated;
+  }
   const optional = value => value === '' || value == null ? null : cents(value);
   const isCard = a => a.type === debtTypes[0];
   const monthly = a => a.payment == null ? null : Math.round(a.payment*periods[a.frequency]/12);

@@ -5,6 +5,7 @@
         ['apr','Standard APR (%)',rate],['payment',card?'Minimum payment ($)':'Payment per period ($)',number],
         ['due','Next payment due','date'],['priority','Custom payoff priority',['number',1,999,1]],
         ['promo','Promotional APR (%)',rate],['promoEnd','Promotional APR expiration','date']];
+      if (a?.bankCardId) fields.splice(fields.findIndex(([name])=>name==='balance'),1);
       if (card) fields.push(['lastFour','Optional last four digits'],['limit','Credit limit ($)',number],
         ['closing','Statement closing date','date'],['annual','Annual fee ($)',number]);
       else fields.push(['type','Debt type',debtTypes.slice(1),true],['original','Original principal ($)',number],
@@ -17,7 +18,8 @@
         if (data.lastFour&&!/^\d{4}$/.test(data.lastFour)) throw Error('Enter only four digits.');
         if (!!data.promoEnd!==(data.promo!=='')) throw Error('Enter both the promotional rate and its expiration.');
         if (data.origination&&data.maturity&&data.origination>data.maturity) throw Error('Maturity precedes origination.');
-        const next={...current,...data,...Object.fromEntries(amounts.map(k=>[k,optional(data[k])])),priority:data.priority?Number(data.priority):null};
+        const next={...current,...data,...Object.fromEntries(amounts.filter(k=>Object.hasOwn(data,k)).map(k=>[k,optional(data[k])])),priority:data.priority?Number(data.priority):null};
+        if (a?.bankCardId) next.bankDetailsEdited=true;
         if (!a||next.balance!==a.balance) next.history=[...current.history.filter(row=>row.date!==day()),{date:day(),balance:next.balance}];
         return put('accounts',next);
       });
@@ -42,6 +44,19 @@
         });
       });
     }
+    function linkConnectedCard(manual, candidates) {
+      const choices=candidates.map(card=>[card.id,card.name+(card.lastFour?' ? '+card.lastFour:'')]);
+      edit('Match existing card',[['connected','Connected card',choices,true]],{},data=>{
+        const card=candidates.find(row=>row.id===data.connected && book.accounts.includes(row));
+        if (!card) throw Error('The connected card is no longer available.');
+        if (!window.confirm('Use the bank balance for '+manual.name+' and combine the two entries?')) return false;
+        const history=new Map([...manual.history,...card.history].map(row=>[row.date,row]));
+        const merged={...manual,bankCardId:card.bankCardId,bankBalanceAt:card.bankBalanceAt,
+          balance:card.balance,bankDetailsEdited:true,lastFour:manual.lastFour||card.lastFour,issuer:manual.issuer||card.issuer,
+          history:[...history.values()]};
+        return save({...book,accounts:book.accounts.filter(row=>row!==card).map(row=>row===manual?merged:row)});
+      });
+    }
     function accounts() {
       const total=book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),0);
       const overview=tag('div','','guest-planner-overview');
@@ -51,6 +66,8 @@
         box('Credit card utilization',percent(utilization(book.accounts))+' · Cards with a recorded limit'));
       body.append(tag('h2','Debt accounts','font-bold'),overview,
         button('Add credit card',()=>accountEditor(null,debtTypes[0])),button('Add loan',()=>accountEditor(null,debtTypes[1])));
+      const connectedIds=new Set((window.privateCreditCards?.()||[]).map(card=>card.id));
+      const candidates=book.accounts.filter(card=>connectedIds.has(card.bankCardId) && !card.archived && !card.billId && !card.bankDetailsEdited && !card.events.length);
       for (const a of book.accounts) {
         const item=box(a.name,[a.type,a.issuer,a.lastFour?'•••• '+a.lastFour:'',a.balance<0?dollars(-a.balance)+' card credit':dollars(a.balance)+' outstanding',
           a.apr==null?'APR unknown':(a.apr/100).toFixed(2)+'% APR',
@@ -59,13 +76,19 @@
           ' · Utilization '+percent(utilization([a]))+' · Annual fee '+dollars(a.annual)+(a.closing?' · Statement closes '+date(a.closing):''):
           'Original principal '+dollars(a.original)+' · Payoff progress '+percent(a.original?Math.max(0,1-a.balance/a.original):null)+
           (a.origination?' · Opened '+date(a.origination):'')+(a.maturity?' · Matures '+date(a.maturity):'')));
+        if(a.bankCardId) item.append(tag('p',
+          (connectedIds.has(a.bankCardId)?'Connected card':'Disconnected card / last saved balance')+
+          (a.bankBalanceAt?' ? Bank balance stored '+date(a.bankBalanceAt.slice(0,10)):''),'text-sm'));
         const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
         item.append(tag('p','Scheduled payment: '+dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
           (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold '+(a.due<day()?'guest-record-overdue':'guest-record-pending'):''),
-          button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),
-          button('Record payment',()=>recordPayment(a)));
+          button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)));
+        if(!a.bankCardId)item.append(button('Record payment',()=>recordPayment(a)));
+        if (isCard(a)&&!a.archived&&!a.bankCardId&&candidates.length) {
+          item.append(button('Match connected card',()=>linkConnectedCard(a,candidates)));
+        }
         if(!a.archived)item.setAttribute('data-guest-action-card','');
-        if (isCard(a)&&!a.archived) item.append(button('Record card purchase',()=>recordPurchase(a)),button('Apply card refund',()=>recordRefund(a)));
+        if (isCard(a)&&!a.archived&&!a.bankCardId) item.append(button('Record card purchase',()=>recordPurchase(a)),button('Apply card refund',()=>recordRefund(a)));
         if(a.archived){
           item.append(tag('p','Archived account · History retained'));
           for(const control of item.querySelectorAll('button'))if(control.textContent!=='Restore account')control.disabled=true;
