@@ -74,6 +74,29 @@ export async function bankSessionIsActive(request, env) {
   }
 }
 
+export function recentTotpTimestamp(claims, now) {
+  const stamp = claims.amr?.filter(entry => entry?.method === 'totp' &&
+    Number.isSafeInteger(entry.timestamp) && entry.timestamp <= now).reduce((latest, entry) =>
+    Math.max(latest, entry.timestamp), 0) ?? 0;
+  return stamp >= now - 300 ? stamp : null;
+}
+
+export async function approveBankingSession(env, sessionId, totpAt) {
+  if (env.BANKING_SELF_SERVICE_APPROVAL !== 'true' || !bankingOwnerConfigured(env) ||
+      !uuid.test(sessionId) || !Number.isSafeInteger(totpAt)) return false;
+  const result = await env.DB.prepare(
+    `INSERT INTO private_banking_sessions (owner_id, session_id, expires_at)
+     SELECT ?, ?, min(ends_at, ? + 28800)
+     FROM private_banking_access
+     WHERE id=1 AND enabled=1 AND ends_at>unixepoch()
+       AND ? BETWEEN unixepoch()-300 AND unixepoch()
+     ON CONFLICT(owner_id,session_id)
+     DO UPDATE SET expires_at=MAX(private_banking_sessions.expires_at,excluded.expires_at)
+     WHERE private_banking_sessions.revoked_at IS NULL`
+  ).bind(env.BANKING_OWNER_ID, sessionId, totpAt, totpAt).run();
+  return result.meta?.changes === 1;
+}
+
 export async function revokeBankingSession(env, sessionId) {
   await env.DB.prepare(
     `INSERT INTO private_banking_sessions (owner_id, session_id, expires_at, revoked_at)

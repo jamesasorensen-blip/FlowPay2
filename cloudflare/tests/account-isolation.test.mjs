@@ -1308,3 +1308,33 @@ test('a login-error webhook during sync fences the commit and retains the reconn
     assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,null);
   } finally {f.close();}
 });
+
+test('self-service approval requires opt-in, owner, fresh password plus TOTP, and open access', async()=>{
+  const f=fixture(true);
+  const route='/banking-session/approve', config={BANKING_SELF_SERVICE_APPROVAL:'true',ENABLE_PRODUCTION_BANKING:'false'};
+  const now=Math.floor(Date.now()/1000);
+  const fresh=await token(A,'aal2',{session_id:OTHER_SESSION});
+  const stale=await token(A,'aal2',{session_id:OTHER_SESSION,amr:[
+    {method:'password',timestamp:now-400},{method:'totp',timestamp:now-360}
+  ]});
+  try {
+    assert.equal((await f.real(route,'POST',undefined,fresh)).status,403);
+    assert.equal((await f.real(route,'POST',undefined,await token(B,'aal2'),config)).status,403);
+    assert.equal((await f.real(route,'POST',undefined,await token(A,'aal1'),config)).status,401);
+    assert.equal((await f.real(route,'POST',undefined,fresh,config,{Origin:'https://other.example'})).status,403);
+    assert.equal((await f.real(route,'POST',undefined,stale,config)).body.code,'BANKING_TOTP_STALE');
+    f.setSessionResponder(()=>Response.json(false));
+    assert.equal((await f.real(route,'POST',undefined,fresh,config)).status,401);
+    f.setSessionResponder(()=>Response.json(true));
+    assert.equal((await f.real('/user-data','GET',undefined,fresh,config)).status,403);
+    assert.equal((await f.real(route,'POST',undefined,fresh,config)).body.approved,true);
+    const approval=f.sql.prepare('SELECT expires_at FROM private_banking_sessions WHERE session_id=?').get(OTHER_SESSION);
+    assert.equal(approval.expires_at,f.sql.prepare('SELECT ends_at FROM private_banking_access WHERE id=1').get().ends_at);
+    assert.equal((await f.real('/user-data','GET',undefined,fresh,config)).status,200);
+    assert.equal((await f.real('/banking-session','POST',undefined,fresh,config)).status,200);
+    assert.equal((await f.real(route,'POST',undefined,fresh,config)).body.code,'BANKING_SESSION_REVOKED');
+    f.sql.exec('UPDATE private_banking_access SET enabled=0');
+    assert.equal((await f.real(route,'POST',undefined,fresh,config)).body.code,'BANKING_ACCESS_CLOSED');
+    assert.equal(f.externalCalls(),0);
+  } finally { f.close(); }
+});

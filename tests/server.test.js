@@ -119,6 +119,14 @@ test('private Web Service serves only the banking entry, OAuth return, allowlist
     assert.equal((await request(file,'guest.example')).status,404);
   }
   assert.match((await request('/private-assets/css/tailwind.css')).body,/\.bg-slate-50/);
+  const manifestResponse=await request('/private-app.webmanifest');
+  assert.equal(manifestResponse.status,200);
+  const manifest=JSON.parse(manifestResponse.body);
+  assert.equal(manifest.start_url,'/private-banking');
+  assert.equal(manifest.scope,'/private-banking');
+  assert.equal(manifest.display,'standalone');
+  for(const icon of manifest.icons)assert.equal((await request(icon.src)).status,200);
+
   for (const file of ['/','/index.html','/guest-demo.html','/guest-fuel-averages.html','/manifest.json',
     '/api','/server.js','/private-assets/chart.js.map','/private-assets/../index.html','/cloudflare/wrangler.private-banking.local.toml']) {
     assert.equal((await request(file)).status,404,file);

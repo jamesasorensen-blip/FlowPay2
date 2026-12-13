@@ -46,7 +46,7 @@ test('private UI is explicitly staging-only and compiled separately from the gue
   assert.ok(tags.length > 5 && tags.every(([,attrs]) => attrs.includes(`nonce="${nonce}"`)));
   assert.deepEqual([...html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="(\/[^"]+)"/gi)].map(match => match[1]), [
     '/private-assets/css/tailwind.css','/private-assets/css/icons.css','/private-assets/chart.js',
-    '/private-assets/supabase.js','/private-banking-model.js','/private-banking.js'
+    '/private-app.webmanifest','/private-assets/supabase.js','/private-banking-model.js','/private-banking.js'
   ]);
   assert.doesNotMatch(html,/<script\b[^>]*src="https?:/i);
   assert.match(guest,/cdn\.tailwindcss\.com/);

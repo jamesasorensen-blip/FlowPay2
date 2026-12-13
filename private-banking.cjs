@@ -39,7 +39,8 @@ function configurePrivateBanking(env) {
       frame.target='_blank';
       frame.rel='noopener noreferrer';
 `);
-  html = replace(html, '</head>', `<style>
+  html = replace(html, '</head>', `<link rel="manifest" href="/private-app.webmanifest">
+  <meta name="theme-color" content="#172033"><style>
     html:not([data-banking-authorized]) body > :not(#private-banking) {display:none!important}
     #private-banking {max-width:64rem;margin:1rem auto;padding:1rem}
     #private-banking form,#private-banking .bank-actions {display:flex;gap:.65rem;flex-wrap:wrap;align-items:end}
@@ -101,7 +102,7 @@ function configurePrivateBanking(env) {
   html = replace(html, "-pending-guestCents(state.essentialSpending)",
     "-pending-(window.privateEstimatedBalance?guestCents(state.savingsGoal):0)-guestCents(state.essentialSpending)");
   if ([...html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/gi)]
-    .some(([, url]) => !url.startsWith('data:') && !/^\/private-(?:assets\/|banking(?:-model)?\.js$)/.test(url))) {
+    .some(([, url]) => !url.startsWith('data:') && !/^\/private-(?:assets\/|banking(?:-model)?\.js$|app\.webmanifest$)/.test(url))) {
     throw Error('Unexpected private banking asset');
   }
   return {
@@ -116,7 +117,8 @@ function configurePrivateBanking(env) {
           `script-src 'self' 'nonce-${nonce}' https://cdn.plaid.com/link/v2/stable/link-initialize.js`,
           "style-src 'self' 'unsafe-inline'",
           "font-src 'self'",
-          "img-src data:",
+          "img-src 'self' data:",
+          "manifest-src 'self'",
           "frame-src https://cdn.plaid.com",
           `connect-src ${api} ${auth} https://production.plaid.com`,
           "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'", "object-src 'none'"

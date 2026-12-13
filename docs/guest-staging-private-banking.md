@@ -346,3 +346,14 @@ Keep the browser profile and authenticator secure.
 - Database and deployment configuration `cloudflare/production-banking-schema.sql`, `cloudflare/wrangler.private-banking.example.toml`, and `.gitignore`
 - Tests `cloudflare/tests/account-isolation.test.mjs`, `test/private-banking.test.js`, and `tests/server.test.js`
 - Deployment and connection runbook `docs/guest-staging-private-banking.md`
+
+## Optional owner self-service and Android installation
+
+Self-service stays off in the template. Set BANKING_SELF_SERVICE_APPROVAL to "true" only on the dedicated private banking Worker when enabling this feature. The existing private banking access and session tables already support it. Manual approval remains available with the option off.
+
+1. Deploy the reviewed Worker and private Render frontend. Keep the current banking and Balance settings in place.
+2. Reopen the private banking page, sign in with the owner password, and complete TOTP. Select **Approve this device session**. If the last TOTP verification is more than five minutes old, enter a fresh code.
+3. Verify that an ordinary Staging account, revoked session, and closed access window still deny access. A self-approved session lasts up to eight hours from the qualifying TOTP, capped by the trial cutoff.
+4. In Chrome on Android, open the private banking page and choose **Install app** or **Add to Home screen**. Launch FlowPay Banking from its icon and sign in there. The installed app still requires an internet connection.
+
+This option removes the independent database operator decision for new sessions. Someone who controls the banking owner's credentials and TOTP, or obtains a still-active recently verified owner session token, may be able to approve access. The owner-only UUID check, live Supabase session validation, session revocation, and independent emergency cutoff still apply. The installed app keeps the same per-session storage and request controls as the website.

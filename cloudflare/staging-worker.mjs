@@ -110,7 +110,8 @@ async function authenticate(request, env, enrolling = false) {
   return {
     id: claims.sub,
     email: claims.email || null,
-    sessionId
+    sessionId,
+    totpAt: env.REAL_BANKING && !enrolling ? env.BANKING_ACCESS.recentTotpTimestamp(claims, now) : null
   };
 }
 function getKeyBytes(value) {
@@ -808,7 +809,7 @@ export default {
       "/consent/withdraw",
       "/my-data"
     ];
-    if (env.REAL_BANKING) endpoints.push("/banking-usage", "/live-balance", "/paid-requests", "/banking-session", "/banking-enrollment");
+    if (env.REAL_BANKING) endpoints.push("/banking-usage", "/live-balance", "/paid-requests", "/banking-session", "/banking-enrollment", "/banking-session/approve");
     if (url.pathname === "/" && request.method === "GET") {
       if (env.REAL_BANKING || env.PLAID_ENV !== "sandbox") {
         return send({ error: "Sandbox only" }, 403);
@@ -824,7 +825,7 @@ export default {
     const productionEnabled = env.REAL_BANKING && await bankingEnabled(env);
     const localOnly = ["/me", "/user-data", "/bank-accounts", "/bank-transactions",
       "/banking-usage", "/paid-requests", "/consent", "/diagnostics/sync-status",
-      "/banking-session", "/banking-enrollment"].includes(url.pathname);
+      "/banking-session", "/banking-enrollment", "/banking-session/approve"].includes(url.pathname);
     if (env.REAL_BANKING ? !productionEnabled && !localOnly : env.PLAID_ENV !== "sandbox") {
       return send({ error: env.REAL_BANKING ? "Banking unavailable" : "Sandbox only",
         ...(env.REAL_BANKING ? {code:"BANKING_UNAVAILABLE"} : {}) }, 403);
@@ -858,7 +859,7 @@ export default {
     } catch {
       return send({ success: false, error: "Unauthorized" }, 401);
     }
-    const {sessionId, ...user} = identity;
+    const {sessionId, totpAt, ...user} = identity;
     if (
       !env.STAGING_TEST_USER_ID ||
       user.id !== env.STAGING_TEST_USER_ID
@@ -871,6 +872,11 @@ export default {
     if (env.REAL_BANKING) {
       const access = env.BANKING_ACCESS;
       const sessionRoute = url.pathname === "/banking-session";
+      const approveRoute = url.pathname === "/banking-session/approve";
+      const selfService = env.BANKING_SELF_SERVICE_APPROVAL === "true";
+      if (approveRoute && (!selfService || request.method !== "POST" || !allowed)) {
+        return send({error:"Session approval is unavailable"},403);
+      }
       if (!access.bankingOwnerConfigured(env)) {
         return send({error:"Private banking access is closed",code:"BANKING_ACCESS_CLOSED"},503);
       }
@@ -895,7 +901,7 @@ export default {
       if (state.session_revoked) {
         return send({error:"This banking session was revoked",code:"BANKING_SESSION_REVOKED"},401);
       }
-      if (!state.session_approved && !(sessionRoute && request.method === "GET")) {
+      if (!state.session_approved && !(sessionRoute && request.method === "GET") && !approveRoute) {
         return send({error:"This banking session needs separate approval",code:"BANKING_SESSION_APPROVAL_REQUIRED"},403);
       }
       if (!(await access.bankSessionIsActive(request, env))) {
@@ -909,7 +915,16 @@ export default {
         return send({error:"This banking session was revoked",code:"BANKING_SESSION_REVOKED"},401);
       }
       if (sessionRoute && request.method === "GET") {
-        return send({session_id:sessionId,approved:!!latest.session_approved});
+        return send({session_id:sessionId,approved:!!latest.session_approved,...(selfService?{self_service:true}:{})});
+      }
+      if (approveRoute) {
+        if (totpAt === null) return send({error:"Enter a fresh authenticator code to approve access.",code:"BANKING_TOTP_STALE"},403);
+        try {
+          const approved = await access.approveBankingSession(env,sessionId,totpAt);
+          return approved ? send({approved:true}) : send({error:"Session approval is unavailable"},403);
+        } catch {
+          return send({error:"Session approval is unavailable"},503);
+        }
       }
       if (!latest.session_approved) {
         return send({error:"This banking session needs separate approval",code:"BANKING_SESSION_APPROVAL_REQUIRED"},403);

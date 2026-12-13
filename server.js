@@ -46,6 +46,18 @@ if (privateBanking) {
     router.get('/notification-test/', (_req, res) =>
       res.sendFile(path.join(__dirname, 'notification-test', 'index.html')));
   }
+  router.get('/private-app.webmanifest', (_req, res) => {
+    res.type('application/manifest+json').send(JSON.stringify({
+      id:'/private-banking',name:'FlowPay Private Banking',short_name:'FlowPay Banking',
+      start_url:'/private-banking',scope:'/private-banking',display:'standalone',
+      theme_color:'#172033',background_color:'#f7f8fc',
+      icons:[192,512].map(size=>({src:'/private-icon-'+size+'.png',sizes:size+'x'+size,type:'image/png'}))
+    }));
+  });
+  for (const size of [192,512]) {
+    router.get('/private-icon-'+size+'.png', (_req, res) =>
+      res.sendFile(path.join(__dirname,'icon-'+size+'.png')));
+  }
   router.get('/private-banking', (_req, res) => {
     const {html, csp} = privateBanking.document();
     res.set('Content-Security-Policy', csp).type('html').send(html);

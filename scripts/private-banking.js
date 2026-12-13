@@ -24,6 +24,7 @@
     </form>
     <p id="private-session-reference" hidden></p>
     <button type="button" class="fp-ui-btn" id="private-check-session" hidden>Check session approval</button>
+    <button type="button" class="fp-ui-btn fp-primary" id="private-approve" hidden>Approve this device session</button>
     <div id="private-content" hidden>
       <p id="private-estimate"></p>
       <details open><summary>Bank connections</summary>
@@ -74,7 +75,7 @@
     if (!response.ok) {
       if (ready && (response.status === 401 ||
           ['BANKING_ACCESS_CLOSED','BANKING_SESSION_APPROVAL_REQUIRED'].includes(body.code))) resetView();
-      throw Object.assign(Error(body.error || 'Banking request failed.'), {httpStatus: response.status});
+      throw Object.assign(Error(body.error || 'Banking request failed.'), {httpStatus: response.status,code:body.code});
     }
     return body;
   }
@@ -84,6 +85,7 @@
     clearTimeout(saveTimer);
     delete document.documentElement.dataset.bankingAuthorized;
     field('content').hidden = true;
+    field('approve').hidden = true;
     privateStorage.clear();
     privateTabStorage.clear();
     transactions.clear();
@@ -171,6 +173,14 @@
     const generation = sessionGeneration;
     const admission = await api('/banking-session');
     if (generation !== sessionGeneration) return;
+    if (!admission.approved && admission.self_service) {
+      field('session-reference').hidden = true;
+      field('check-session').hidden = true;
+      field('approve').hidden = false;
+      status('Approve this session to open Private Banking for up to eight hours.');
+      return;
+    }
+    field('approve').hidden = true;
     if (!admission.approved) {
       field('session-reference').textContent = 'Banking session ID: ' + admission.session_id;
       field('session-reference').hidden = false;
@@ -203,6 +213,26 @@
     }
   }
   field('check-session').onclick = () => void run(authorize);
+  let approveAfterTotp = false;
+  async function approveHere() {
+    try {
+      await api('/banking-session/approve','POST');
+    } catch (error) {
+      if (error.code !== 'BANKING_TOTP_STALE') throw error;
+      const {data,error:factorError} = await auth.mfa.listFactors();
+      if (factorError) throw factorError;
+      factorId = data.totp[0]?.id;
+      if (!factorId) throw Error('A verified authenticator is required.');
+      approveAfterTotp = true;
+      field('approve').hidden = true;
+      field('mfa').hidden = false;
+      field('mfa').elements.code.focus();
+      status('Enter a fresh authenticator code to approve this session.');
+      return;
+    }
+    await authorize();
+  }
+  field('approve').onclick = () => void run(approveHere);
   field('login').onsubmit = event => {
     event.preventDefault();
     void run(async () => {
@@ -220,7 +250,10 @@
       const {error} = await auth.mfa.challengeAndVerify({factorId, code: form.elements.code.value});
       form.reset();
       if (error) throw error;
-      await authorize();
+      if (approveAfterTotp) {
+        approveAfterTotp = false;
+        await approveHere();
+      } else await authorize();
     });
   };
   field('logout').onclick = () => void run(async () => {
