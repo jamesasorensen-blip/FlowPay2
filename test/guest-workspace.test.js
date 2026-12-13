@@ -124,13 +124,14 @@ test('guest calendar excludes speculative and already received income from proje
  const grid={innerHTML:'',append(cell){cells.push(cell)}};
  const context=vm.createContext({calendarMonth:'2027-01',day:()=> '2027-01-10',effectiveBalance:()=>1000,billsBetween:()=>[],selectedBankBalance:()=>null,plusMonths:()=> '2027-02-10',monthKey:s=>s.slice(0,7),state:{includedNextMonthBillIds:[],bills:[],paychecks:[{name:'Potential',date:'2027-01-11',status:'potential',amount:500},{name:'Received',date:'2027-01-12',status:'received',amount:200},{name:'Expected',date:'2027-01-13',status:'actual',amount:300}]},$:()=>grid,document:{createElement:()=>({dataset:{},classList:{add(){}}})},money:n=>'$'+n,num:n=>Number(n)||0,esc:s=>s,showPast:true,potentialIncomeThrough:()=>0});
  context.plusDays=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
- const calendar=core.split('\n').find(line=>line.startsWith('function renderCalendar(){'));
- vm.runInContext(fs.readFileSync('scripts/guest-financial-accuracy.txt','utf8')+'\n'+calendar+'\nrenderCalendar()',context);
+ vm.runInContext(fs.readFileSync('scripts/guest-financial-accuracy.txt','utf8')+'\nrenderCalendar()',context);
  const cell=d=>cells.find(c=>c.dataset.calendarDate==='2027-01-'+d).innerHTML;
  assert.match(cell('09'),/—/);
  assert.match(cell('11'),/\$1000<\/div>/);
  assert.match(cell('12'),/\$1000<\/div>/);
  assert.match(cell('13'),/\$1300<\/div>/);
+ assert.match(cell('13'),/Opening balance \$1000/);
+ assert.match(cell('13'),/Closing balance \$1300/);
 });
 
 test('guest received paycheck lifecycle adjusts balance exactly once and reverses edits and deletion',()=>{
@@ -218,12 +219,19 @@ test('calendar displays past entries without replaying historical or potential i
  const grid={innerHTML:'',append(x){cells.push(x)}};
  const context=vm.createContext({document:{addEventListener(){},getElementById:()=>grid,createElement:()=>({dataset:{},classList:{add(){}}})},window:{addEventListener(){}},Intl,Date:FixedDate,structuredClone,crypto:require('node:crypto').webcrypto});
  vm.runInContext(core,context);
- vm.runInContext(`calendarMonth='2026-11';effectiveBalance=()=>1000;state.bills=[];state.paychecks=[{name:'Historical deposit',status:'received',date:'2026-11-10',amount:300},{name:'Possible deposit',status:'potential',date:'2026-11-16',amount:500},{name:'Confirmed deposit',status:'actual',date:'2026-11-17',amount:200}];renderCalendar();`,context);
+ vm.runInContext(`calendarMonth='2026-11';effectiveBalance=()=>1000;
+ state.bills=[{id:'bill',name:'Long recurring insurance payment for November',frequency:'monthly',dueDate:'2026-11-18',amount:10}];
+ state.paychecks=[{name:'Historical deposit',status:'received',date:'2026-11-10',amount:300},{name:'Possible deposit',status:'potential',date:'2026-11-16',amount:500},{name:'Confirmed deposit',status:'actual',date:'2026-11-17',amount:200},{name:'Long employer payroll entry for November',status:'actual',date:'2026-11-18',amount:100}];renderCalendar();`,context);
  const cell=d=>cells.find(c=>c.dataset.calendarDate===d).innerHTML;
  assert.match(cell('2026-11-10'),/Historical deposit/);
  assert.match(cell('2026-11-10'),/—/);
  assert.match(cell('2026-11-16'),/\$1,000\.00/);
  assert.match(cell('2026-11-17'),/\$1,200\.00/);
+ const busyDay=cell('2026-11-18');
+ assert.match(busyDay,/Opening balance \$1,200\.00/);
+ assert.match(busyDay,/title="Long recurring insurance payment for November">[^<]+<\/span><span class="guest-calendar-entry-amount">-\$10\.00/);
+ assert.match(busyDay,/title="Long employer payroll entry for November">[^<]+<\/span><span class="guest-calendar-entry-amount">\+\$100\.00/);
+ assert.match(busyDay,/Closing balance \$1,290\.00/);
 });
 
 test('tax totals exclude projected income, future dates and other years; missing details stay unknown',()=>{
