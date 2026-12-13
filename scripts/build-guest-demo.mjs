@@ -175,6 +175,15 @@ html=html.replace(/(<body[^>]*>)/,'$1'+banner);
 html=replaceOnce(html,'<main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">',
   '<main id="guest-main-content" tabindex="-1" class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">');
 html=replaceOnce(html,'<header class="sticky top-0 z-30 glass','<header id="guest-dashboard-header" class="sticky top-0 z-30 glass');
+html=html.replaceAll('Wall Calendar & Dynamic Cash Flow','Cash Flow Calendar')
+  .replaceAll('Wall Calendar & Cash Flow','Cash Flow Calendar');
+html=replaceOnce(html,'aria-label="Main mobile navigation"','aria-label="Quick navigation"');
+html=replaceOnce(html,'<button type="button" data-fp-go="calendar">','<button type="button" data-fp-go="calendar" aria-label="Cash Flow Calendar">');
+html=replaceOnce(html,'<button type="button" data-fp-go="transactions">',`<button type="button" id="guest-dock-calculator"
+  aria-label="Paycheck Calculator" title="Paycheck Calculator" aria-haspopup="dialog">
+  <i class="fa-solid fa-calculator" aria-hidden="true"></i>Paycheck
+</button>
+<button type="button" data-fp-go="transactions">`);
 html=replaceOnce(html,'<button id="btn-settings"',`<button type="button" id="guest-header-toggle" class="fp-ui-btn" aria-expanded="true"
  aria-controls="fp-toolbar fp4-shortcuts" aria-label="Collapse dashboard header" title="Collapse dashboard header">
  <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
@@ -218,10 +227,13 @@ html=replaceOnce(html,'</body>',`<script>
     toggle.setAttribute('aria-label', label);
     toggle.title = label;
   });
+  const dock = document.getElementById('fp-dock');
   const resize = new ResizeObserver(() => {
     document.documentElement.style.setProperty('--guest-header-height', header.offsetHeight + 'px');
+    document.documentElement.style.setProperty('--guest-dock-height', dock.offsetHeight + 'px');
   });
   resize.observe(header);
+  resize.observe(dock);
 })();
 </script></body>`);
 html=html.replace('</main>', '<section id="guest-pay-visible-anchor" class="rounded-2xl border border-indigo-300 bg-indigo-50 dark:bg-slate-800 p-4 my-4"><h2 class="font-bold text-lg">Upcoming Paychecks</h2><p class="text-sm">Loading paycheck manager…</p></section></main>');
