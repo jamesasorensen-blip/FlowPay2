@@ -48,6 +48,10 @@ function configurePrivateBanking(env) {
     #private-banking article {border-top:1px solid #94a3b8;padding:1rem 0}
     #private-banking button {min-height:44px}
     #private-banking h1 {font-size:1.5rem;font-weight:700}
+    .private-paycheck-shortcut {display:inline-flex;align-items:center;gap:.45rem}
+    .private-paycheck-shortcut svg {inline-size:1.4rem;block-size:1.4rem;flex:none}
+    .private-paycheck-shortcut .fa-calculator {color:#16866a}
+    .dark .private-paycheck-shortcut .fa-calculator {color:#6ee7b7}
     #private-banking h2 {font-size:1.15rem;font-weight:700;margin-top:.7rem}
     #private-banking summary {cursor:pointer;padding:.65rem 0}
     #private-banking [hidden] {display:none!important}
@@ -105,6 +109,19 @@ function configurePrivateBanking(env) {
     .some(([, url]) => !url.startsWith('data:') && !/^\/private-(?:assets\/|banking(?:-model)?\.js$|app\.webmanifest$)/.test(url))) {
     throw Error('Unexpected private banking asset');
   }
+  const taxIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#ffd678" d="M3 7l5-5h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path fill="#92510a" d="M3 7l5-5v4a1 1 0 0 1-1 1z"/><path fill="#92510a" d="M5 8h12v6H5z"/><text x="11" y="12.6" text-anchor="middle" font-size="4.6" font-weight="bold" fill="white">TAX</text><circle cx="18" cy="18" r="5" fill="#fff6df" stroke="#92510a" stroke-width="1.5"/><text x="18" y="20.5" text-anchor="middle" font-size="7" font-weight="bold" fill="#92510a">$</text></svg>';
+  const refundIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 10a8 8 0 1 1 9 8M3 9l3 3 3-3" fill="none" stroke="#0aa6eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="10" r="4.5" fill="#076ce7"/><text x="14" y="12.6" text-anchor="middle" font-size="7" font-weight="bold" fill="white">$</text><path d="M6 17c3-2 5-1 7 0l3 1c1 1 0 2-2 2l-2-.5c4 2 6-1 9-1 2 0 2 1 0 2-4 3-8 3-13 1z" fill="#9fc6f4"/><path d="M2 17l4-.5 2 5-5 1z" fill="#076ce7"/></svg>';
+  html = replace(html, 'id="guest-pay-open" class="fp-ui-btn">Manage paychecks',
+    'id="guest-pay-open" class="fp-ui-btn">+ Add Paycheck');
+  html = replace(html, '<i class="fa-solid fa-calculator" aria-hidden="true"></i>Paycheck',
+    '<i class="fa-solid fa-calculator" aria-hidden="true"></i>Calculator');
+  const shortcut = (title, icon) => {
+    html = replace(html, "button.textContent='"+title+"';",
+      'button.innerHTML='+JSON.stringify(icon+'<span>'+title+'</span>')+';button.classList.add("private-paycheck-shortcut");');
+  };
+  shortcut('Tax Center', taxIcon);
+  shortcut('2026 Refund Estimate', refundIcon);
+  shortcut('Open Future Paycheck Calculator', '<i class="fa-solid fa-calculator" aria-hidden="true"></i>');
   return {
     frontend,
     html,
