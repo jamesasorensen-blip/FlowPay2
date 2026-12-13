@@ -1,4 +1,4 @@
-﻿document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
+document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   const form=$('form-bill');
   if(!form)return;
   const name=$('bill-name'), amount=$('bill-amount'), frequency=$('bill-frequency');
@@ -35,8 +35,17 @@
   endField.innerHTML='<label for="guest-bill-end" class="block font-medium mb-1">Last possible due date</label>'+
     '<input id="guest-bill-end" type="date" aria-describedby="guest-bill-end-help" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2">'+
     '<p id="guest-bill-end-help" class="mt-1">Leave blank to keep repeating. Payments already recorded stay in your history.</p>';
-  settings.append(summary,categoryRow,endField);
-  if(icon)settings.append(icon);
+  if(typeof privateBankingConfig !== 'undefined'){
+    const classification=document.createElement('div');
+    classification.className='grid grid-cols-1 sm:grid-cols-2 gap-3 items-end';
+    classification.append(categoryRow);
+    if(icon)classification.append(icon);
+    amountRow.before(classification);
+    settings.append(summary,endField);
+  }else{
+    settings.append(summary,categoryRow,endField);
+    if(icon)settings.append(icon);
+  }
   actions.before(settings);
   initGuestDateInputs();
   const end=$('guest-bill-end');

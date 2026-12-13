@@ -230,10 +230,9 @@ function initGuestDashboardShortcuts(){
 
   }
   if(next){
-   const badge=document.createElement('span');
-   badge.textContent=guestBillIcon(next.bill)[1]+' ';
+   const badge=guestCreateBillBadge(next.bill);
    badge.setAttribute('aria-hidden','true');
-   $('next-bill-name').prepend(badge);
+   $('next-bill-name').prepend(badge,document.createTextNode(' '));
   }
   guestRenderNextBillCalendar(next);
  }

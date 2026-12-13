@@ -2,6 +2,8 @@
 const guestBillIcons=[
  ['auto','✨','Automatic'],['electric','⚡','Electricity'],['internet','🌐','Internet'],['home','🏠','Home'],['phone','📱','Phone'],['car','🚗','Car'],['health','🩺','Health'],['insurance','🛡️','Insurance'],['student','🎓','Education'],['medical','🏥','Medical'],['prescription','💊','Prescription'],['credit','💳','Credit card'],['loan','🏦','Loan'],['gym','🏋️','Fitness'],['stream','📺','Streaming'],['water','💧','Water'],['gas','🔥','Gas'],['food','🛒','Groceries'],['pet','🐾','Pets'],['bill','🧾','Bill']
 ];
+const guestPrivateBillLogos = typeof privateBankingConfig === 'undefined' ? [] : privateBankingConfig.billLogos || [];
+guestBillIcons.push(...guestPrivateBillLogos);
 function guestBillIcon(b){
  const chosen=guestBillIcons.find(x=>x[0]===b.icon&&x[0]!=='auto');if(chosen)return chosen;
  const text=(b.category+' '+b.name).toLowerCase();
@@ -9,10 +11,18 @@ function guestBillIcon(b){
  const id=rules.find(x=>x[1].test(text))?.[0]||'bill';return guestBillIcons.find(x=>x[0]===id);
 }
 function guestCreateBillBadge(bill){
- const [,symbol,label]=guestBillIcon(bill);
+ return guestCreateBillIcon(guestBillIcon(bill));
+}
+function guestCreateBillIcon([id,symbol,label]){
  const badge=document.createElement('span');
  badge.className='guest-bill-icon';
- badge.textContent=symbol;
+ if(guestPrivateBillLogos.some(entry=>entry[0]===id)){
+  const image=document.createElement('img');
+  image.alt='';
+  image.src=symbol;
+  image.style.cssText='width:1.5em;height:1.5em;object-fit:contain;display:inline-block;vertical-align:middle';
+  badge.append(image);
+ } else badge.textContent=symbol;
  badge.setAttribute('role','img');
  badge.setAttribute('aria-label',label);
  return badge;
@@ -168,8 +178,15 @@ function initGuestBillControls(){
  const dialog=document.createElement('dialog');dialog.id='guest-icon-dialog';dialog.setAttribute('aria-labelledby','guest-icon-title');
  dialog.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="guest-icon-title" class="text-lg font-bold">Choose bill icon</h2><button type="button" id="guest-icon-close" aria-label="Close bill icon picker" style="min-width:48px;min-height:48px;font-size:22px;flex-shrink:0">✕</button></div><p>Automatic chooses a color icon from the category or bill name.</p><div id="guest-icon-grid"></div><button type="button" id="guest-icon-done">Done</button>';
  document.body.append(dialog);
- function preview(){const b={icon:hidden.value,category:select.value,name:$('bill-name').value};const icon=guestBillIcon(b);launch.textContent=icon[1]+' Choose bill icon · '+(hidden.value==='auto'?'Automatic':icon[2]);for(const btn of dialog.querySelectorAll('[data-icon]'))btn.setAttribute('aria-pressed',String(btn.dataset.icon===hidden.value))}
- for(const [id,emoji,label] of guestBillIcons){const button=document.createElement('button');button.type='button';button.dataset.icon=id;button.textContent=emoji+' '+label;button.addEventListener('click',()=>{hidden.value=id;preview()});$('guest-icon-grid').append(button)}
+ function preview(){const b={icon:hidden.value,category:select.value,name:$('bill-name').value};const icon=guestBillIcon(b);launch.replaceChildren(guestCreateBillIcon(icon),document.createTextNode(' Choose bill icon / '+(hidden.value==='auto'?'Automatic':icon[2])));for(const btn of dialog.querySelectorAll('[data-icon]'))btn.setAttribute('aria-pressed',String(btn.dataset.icon===hidden.value))}
+ for(const icon of guestBillIcons){
+  const [id,,label]=icon;
+  const button=document.createElement('button');button.type='button';button.dataset.icon=id;
+  const badge=guestCreateBillIcon(icon);badge.setAttribute('aria-hidden','true');
+  button.append(badge,document.createTextNode(' '+label));
+  button.addEventListener('click',()=>{hidden.value=id;preview()});
+  $('guest-icon-grid').append(button);
+ }
  launch.addEventListener('click',()=>{preview();dialog.showModal()});$('guest-icon-done').addEventListener('click',()=>dialog.close());$('guest-icon-close').addEventListener('click',()=>dialog.close());dialog.addEventListener('close',()=>launch.focus());
  select.addEventListener('change',preview);$('bill-name').addEventListener('input',preview);
  const oldEdit=editBill;editBill=function(id){oldEdit(id);hidden.value=state.bills.find(b=>String(b.id)===String(id))?.icon||'auto';preview()};
