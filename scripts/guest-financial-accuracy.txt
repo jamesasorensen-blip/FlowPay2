@@ -81,10 +81,12 @@ function nextPayDate(asOf=day(),settled=false){
 }
 function safeBreakdown(today=day(),balance=effectiveBalance(),settled=false){
  const pay=nextPayDate(today,settled);
- const before=settled?billsBetween(plusDays(today,1),pay).filter(o=>!isPaid(o)):guestOpenBills(pay);
- const covered=new Set(before.map(o=>o.key));
+ const nextMonth=monthKey(plusMonths(today,1));
+ const monthEnd=plusDays(nextMonth+'-01',-1);
+ const reserveThrough=pay<monthEnd?pay:monthEnd;
+ const before=settled?billsBetween(plusDays(today,1),reserveThrough).filter(o=>!isPaid(o)):guestOpenBills(reserveThrough);
  const included=new Set(state.includedNextMonthBillIds.map(String));
- const next=unpaidMonth(monthKey(plusMonths(today,1))).filter(o=>included.has(String(o.bill.id))&&!covered.has(o.key));
+ const next=unpaidMonth(nextMonth).filter(o=>included.has(String(o.bill.id)));
  const allocations=guestBillAllocations();
  const billTotal=before.reduce((n,o)=>n+guestBillRemaining(o,allocations),0);
  const nextTotal=next.reduce((n,o)=>n+guestBillRemaining(o,allocations),0);

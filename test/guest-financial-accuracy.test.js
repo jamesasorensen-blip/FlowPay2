@@ -43,6 +43,24 @@ test('monthly bill due-day changes keep already paid cycles and avoid a second r
  assert.equal(run(c,`isPaid(billsBetween('2028-02-15','2028-02-15')[0])`),true);
 });
 
+test('Safe to Spend reserves next-month bills only when selected',()=>{
+ const c=guest();
+ run(c,`
+ state.balance=500;state.essentialSpending=0;state.pendingTransactions=0;state.emergencyBuffer=0;
+ state.bills=[
+  {id:'current',frequency:'monthly',dueDate:'2028-03-31',amount:50},
+  {id:'early',frequency:'monthly',dueDate:'2028-04-01',amount:75},
+  {id:'other',frequency:'monthly',dueDate:'2028-04-02',amount:25}
+ ];
+ state.includedNextMonthBillIds=[];
+ `);
+ const breakdown=()=>JSON.parse(run(c,"JSON.stringify(safeBreakdown('2028-03-30'))"));
+ assert.deepEqual(breakdown(),{billTotal:50,nextTotal:0,travelTotal:0,safe:450});
+ run(c,"state.paychecks=[{status:'actual',date:'2028-04-03',amount:100}];state.includedNextMonthBillIds=['early'];");
+ assert.deepEqual(breakdown(),{billTotal:50,nextTotal:75,travelTotal:0,safe:375});
+ assert.equal(run(c,"projected('2028-03-30','2028-04-03').outs"),150);
+});
+
 test('financial insight reconciliation reserves explicit paycheck links before legacy lookalikes',()=>{
  const c=vm.createContext({window:{},document:{addEventListener(){}}});
  run(c,scripts.find(x=>x.includes('function insightsRows')));
