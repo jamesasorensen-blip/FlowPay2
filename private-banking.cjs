@@ -51,6 +51,24 @@ function configurePrivateBanking(env) {
     #private-banking h1 {font-size:1.5rem;font-weight:700}
     .private-paycheck-total {margin:.5rem 0 0;text-align:end;font-size:1.375rem;font-weight:700;font-variant-numeric:tabular-nums;color:#166534}
     .dark .private-paycheck-total {color:#6ee7b7}
+    .private-credit-summary {
+      display:grid;gap:1.25rem;padding:clamp(1rem,3vw,1.5rem);border:1px solid #667585;
+      border-radius:1rem;color:#f8fafc;font-family:system-ui,"Segoe UI",sans-serif;
+    }
+    .private-credit-quicksilver {background:linear-gradient(125deg,#3e4a55,#2e3946)}
+    .private-credit-platinum {background:linear-gradient(125deg,#14243e,#243c5d)}
+    .private-credit-identity {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1rem}
+    .private-credit-title {min-width:0}
+    .private-credit-title p,.private-credit-balance p {font-size:.875rem;color:#e2e8f0}
+    .private-credit-title h3 {font-size:clamp(1.15rem,2.5vw,1.55rem);font-weight:600;letter-spacing:.06em}
+    .private-credit-mask {
+      padding:.15rem .55rem;border:1px solid #9caebf;border-radius:.45rem;
+      font-size:.75rem;color:#f1f5f9;font-variant-numeric:tabular-nums;
+    }
+    .private-credit-balance strong {
+      display:block;font-size:clamp(1.65rem,4vw,2.5rem);font-weight:600;
+      line-height:1.15;font-variant-numeric:tabular-nums;
+    }
     .private-paycheck-shortcut {display:inline-flex;align-items:center;gap:.45rem}
     .private-paycheck-shortcut svg {inline-size:1.4rem;block-size:1.4rem;flex:none}
     .private-paycheck-shortcut .fa-calculator {color:#16866a}

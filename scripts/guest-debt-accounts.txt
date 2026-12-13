@@ -69,16 +69,34 @@
       const connectedIds=new Set((window.privateCreditCards?.()||[]).map(card=>card.id));
       const candidates=book.accounts.filter(card=>connectedIds.has(card.bankCardId) && !card.archived && !card.billId && !card.bankDetailsEdited && !card.events.length);
       for (const a of book.accounts) {
-        const item=box(a.name,[a.type,a.issuer,a.lastFour?'•••• '+a.lastFour:'',a.balance<0?dollars(-a.balance)+' card credit':dollars(a.balance)+' outstanding',
-          a.apr==null?'APR unknown':(a.apr/100).toFixed(2)+'% APR',
-          a.promoEnd?(a.promo/100).toFixed(2)+'% promotional APR until '+date(a.promoEnd):''].filter(Boolean).join(' · '));
+        const capitalOne=window.privateCreditCards && isCard(a) && /^capital one\b/i.test(a.issuer||'');
+        const design=capitalOne && a.name.match(/\b(quicksilver|platinum)\b/i)?.[1].toLowerCase();
+        const terms=[a.apr==null?'APR unknown':(a.apr/100).toFixed(2)+'% APR',
+          a.promoEnd?(a.promo/100).toFixed(2)+'% promotional APR until '+date(a.promoEnd):''];
+        let item;
+        if(design){
+          item=tag('article','','guest-record-row space-y-2 break-words');
+          const summary=tag('div','','private-credit-summary private-credit-'+design);
+          const identity=tag('div','','private-credit-identity');
+          const title=tag('div','','private-credit-title');
+          title.append(tag('p',a.issuer),tag('h3',a.name));
+          identity.append(title);
+          if(a.lastFour)identity.append(tag('span','Ending in '+a.lastFour,'private-credit-mask'));
+          const balance=tag('div','','private-credit-balance');
+          balance.append(tag('p',a.balance<0?'Card credit':'Current balance'),tag('strong',dollars(Math.abs(a.balance))));
+          summary.append(identity,balance);
+          item.append(summary,tag('p',terms.filter(Boolean).join(' ? ')));
+        }else{
+          item=box(a.name,[a.type,a.issuer,a.lastFour?'???? '+a.lastFour:'',
+            a.balance<0?dollars(-a.balance)+' card credit':dollars(a.balance)+' outstanding',...terms].filter(Boolean).join(' ? '));
+        }
         item.append(tag('p',isCard(a)?'Limit '+dollars(a.limit)+' · Available credit '+dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))+
           ' · Utilization '+percent(utilization([a]))+' · Annual fee '+dollars(a.annual)+(a.closing?' · Statement closes '+date(a.closing):''):
           'Original principal '+dollars(a.original)+' · Payoff progress '+percent(a.original?Math.max(0,1-a.balance/a.original):null)+
           (a.origination?' · Opened '+date(a.origination):'')+(a.maturity?' · Matures '+date(a.maturity):'')));
         if(a.bankCardId) item.append(tag('p',
           (connectedIds.has(a.bankCardId)?'Connected card':'Disconnected card / last saved balance')+
-          (a.bankBalanceAt?' ? Bank balance stored '+date(a.bankBalanceAt.slice(0,10)):''),'text-sm'));
+          (a.bankBalanceAt?' (balance stored '+date(a.bankBalanceAt.slice(0,10))+')':''),'text-sm'));
         const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
         item.append(tag('p','Scheduled payment: '+dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
           (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold '+(a.due<day()?'guest-record-overdue':'guest-record-pending'):''),
