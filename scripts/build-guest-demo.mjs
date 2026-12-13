@@ -174,7 +174,12 @@ const banner=`<a id="guest-skip-link" href="#guest-main-content">Skip to main co
 html=html.replace(/(<body[^>]*>)/,'$1'+banner);
 html=replaceOnce(html,'<main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">',
   '<main id="guest-main-content" tabindex="-1" class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">');
-html=replaceOnce(html,'<header class="sticky top-0 z-30 glass','<header class="relative z-30 glass');
+html=replaceOnce(html,'<header class="sticky top-0 z-30 glass','<header id="guest-dashboard-header" class="sticky top-0 z-30 glass');
+html=replaceOnce(html,'<button id="btn-settings"',`<button type="button" id="guest-header-toggle" class="fp-ui-btn" aria-expanded="true"
+ aria-controls="fp-toolbar fp4-shortcuts" aria-label="Collapse dashboard header" title="Collapse dashboard header">
+ <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+</button>
+<button id="btn-settings"`);
 html=html.replace('</head>',`<style>
 header:has(#header-page-title){display:grid!important;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
 header:has(#header-page-title)>div:first-child{min-width:0}
@@ -182,6 +187,11 @@ header:has(#header-page-title)>div:first-child>button,header:has(#header-page-ti
 #header-page-title{overflow-wrap:break-word}
 #fp-toolbar{grid-column:1/-1;width:100%;justify-content:flex-start}
 #fp4-shortcuts{grid-column:1/-1}
+#guest-dashboard-header{background:var(--guest-surface,#fff)}
+#guest-dashboard-header[data-collapsed] :is(#fp-toolbar,#fp4-shortcuts){display:none!important}
+#guest-header-toggle{display:grid;place-items:center;min-width:44px;min-height:44px;padding:0}
+#guest-header-toggle[aria-expanded="false"] i{transform:rotate(180deg)}
+html{scroll-padding-block-start:var(--guest-header-height,0px)}
 #modal-settings>div{max-height:85vh;overflow:auto}
 @media(max-width:640px){#fp4-shortcuts{display:none}#header-page-title{font-size:16px}header:has(#header-page-title){padding:12px}#fp-toolbar .fp-label{display:inline}#fp-toolbar{gap:7px}#fp2-save-status{white-space:normal}#guest-banner{font-size:12px}}
 #app-sidebar{overflow-y:auto;overscroll-behavior:contain}
@@ -197,6 +207,23 @@ header:has(#header-page-title)>div:first-child>button,header:has(#header-page-ti
 ${guestDesign}
 ${insightsTheme}
 </style></head>`);
+html=replaceOnce(html,'</body>',`<script>
+(() => {
+  const header = document.getElementById('guest-dashboard-header');
+  const toggle = document.getElementById('guest-header-toggle');
+  toggle.addEventListener('click', () => {
+    const collapsed = header.toggleAttribute('data-collapsed');
+    const label = collapsed ? 'Expand dashboard header' : 'Collapse dashboard header';
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  });
+  const resize = new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--guest-header-height', header.offsetHeight + 'px');
+  });
+  resize.observe(header);
+})();
+</script></body>`);
 html=html.replace('</main>', '<section id="guest-pay-visible-anchor" class="rounded-2xl border border-indigo-300 bg-indigo-50 dark:bg-slate-800 p-4 my-4"><h2 class="font-bold text-lg">Upcoming Paychecks</h2><p class="text-sm">Loading paycheck manager…</p></section></main>');
 
 const summaryStart=html.indexOf("function summary(){");
