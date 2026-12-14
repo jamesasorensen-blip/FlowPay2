@@ -1,3 +1,5 @@
+import {normalizeLiveBalances} from "./bank-balance-snapshots.mjs";
+
 export async function hasBankingDatabase(env) {
   try {
     return !!(await env.DB?.prepare("SELECT id FROM real_banking_settings WHERE id = 1").first());
@@ -110,12 +112,11 @@ export async function handleBankingAdmin({
   ).bind(crypto.randomUUID(), connection.id, user.id, limits.global, limits.item, limits.cooldown_seconds).first();
   if (!reservation) return send({error: "Live requests are disabled, cooling down, or at the monthly limit"}, 429);
   const result = await plaid(env, "/accounts/balance/get", {access_token: accessToken});
-  const balances = result.accounts.map(a => ({
-    id: a.account_id, name: a.name, currency: a.balances?.iso_currency_code ?? null,
-    current: a.balances?.current ?? null, available: a.balances?.available ?? null
-  }));
-  await env.DB.prepare(`INSERT INTO real_live_balance_snapshots (connection_id, request_id, balances_json)
-    SELECT id, ?, ? FROM bank_connections WHERE id=?`)
-    .bind(reservation.id, JSON.stringify(balances), connection.id).run();
-  return send({balances, retrieved_at: new Date().toISOString()});
+  const balances = normalizeLiveBalances(result.accounts);
+  const retrievedAt = new Date().toISOString();
+  const saved = await env.DB.prepare(`INSERT INTO real_live_balance_snapshots (connection_id, request_id, balances_json, retrieved_at)
+    SELECT id, ?, ?, ? FROM bank_connections WHERE id=? AND user_id=? RETURNING request_id`)
+    .bind(reservation.id, JSON.stringify(balances), retrievedAt, connection.id, user.id).first();
+  if (!saved) return send({error: "Bank connection no longer exists"}, 409);
+  return send({balances, retrieved_at: retrievedAt});
 }

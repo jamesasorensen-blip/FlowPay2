@@ -472,6 +472,34 @@ test('paid requests require explicit confirmation and enforce atomic Item, globa
   } finally { f.close(); }
 });
 
+test('stored live balance survives later cached writes and late older responses', async () => {
+  const f = fixture(true);
+  try {
+    const reserve = f.sql.prepare("INSERT INTO real_live_balance_requests (id,item_id,month,requested_at) VALUES (?,'item-A','2026-12',unixepoch())");
+    reserve.run('older');
+    reserve.run('newer');
+    const save = f.sql.prepare("INSERT INTO real_live_balance_snapshots (request_id,connection_id,balances_json,retrieved_at) VALUES (?,?,?,?)");
+    const snapshot = (id, available, currency='USD') => JSON.stringify([{id,currency,available,current:130}]);
+    save.run('newer',CA,snapshot('account-A',78.45),'2026-12-14T12:00:00.000Z');
+    save.run('older',CA,snapshot('account-A',999),'2026-12-14T12:01:00.000Z');
+    f.sql.prepare("UPDATE bank_accounts SET currency='USD',available_balance=200 WHERE id='account-A'").run();
+    const shown = async () => {
+      const response = await f.real('/bank-accounts');
+      assert.equal(response.status,200);
+      return response.body.accounts.find(account => account.id === 'account-A');
+    };
+    const account = await shown();
+    assert.equal(account.available_balance,78.45);
+    assert.equal(account.current_balance,130);
+    assert.equal(account.balance_source,'plaid_live');
+    assert.equal(account.balance_updated_at,'2026-12-14T12:00:00.000Z');
+    reserve.run('null-available');
+    save.run('null-available',CA,snapshot('account-A',null),'2026-12-14T13:00:00.000Z');
+    assert.equal((await shown()).available_balance,null);
+    assert.equal((await shown()).current_balance,130);
+  } finally { f.close(); }
+});
+
 test('duplicate institution is removed and disconnect calls item/remove before deleting stored data', async () => {
   const f = fixture(true);
   try {

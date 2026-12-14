@@ -378,6 +378,11 @@
     const account = model.availableBalanceAccount(state, accounts);
     if (account) {
       const timestamp = account.balance_updated_at ? ' / stored ' + account.balance_updated_at : '';
+      if (account.balance_source === 'plaid_live') {
+        const retrieved = Date.parse(account.balance_retrieved_at);
+        const stale = !Number.isFinite(retrieved) || Date.now() - retrieved > 24 * 60 * 60 * 1000;
+        return 'Bank available balance from live retrieval' + timestamp + (stale ? ' / may be outdated' : '');
+      }
       return 'Bank available balance (cached)' + timestamp;
     }
     if (state.bankBalanceMode !== 'manual' && accounts.some(a => a.type === 'depository' && a.currency === 'USD')) {
@@ -500,10 +505,10 @@
       const actions = document.createElement('div');
       actions.className = 'bank-actions';
       row.append(actions);
-      btn(actions,'Refresh available bank data', () => void run(async () => {
+      btn(actions,'Sync transactions', () => void run(async () => {
         await api('/sync-transactions','POST',{connection_id:item.id});
         await readBank();
-        status('Available bank data refreshed.');
+        status('Transaction sync finished. Bank balances may still be cached.');
       })).disabled = !usage.banking_enabled;
       btn(actions,'Reconnect', () => void run(() => openLink(item.id))).disabled = !usage.banking_enabled;
       btn(actions,'Disconnect', () => void run(async () => {
@@ -512,11 +517,12 @@
         await readBank();
         status('Bank disconnected.');
       })).disabled = !usage.banking_enabled;
-      if (usage.live_enabled) btn(actions,'Request live bank balance', () => void run(async () => {
+      if (usage.live_enabled) btn(actions,'Refresh bank balance', () => void run(async () => {
         if (!(await flowpayConfirm('Request a fresh balance for up to $0.10? This may leave transaction history unchanged.'))) return;
-        const result = await api('/live-balance','POST',{connection_id:item.id,confirmed:true});
+        status('Requesting bank balances?');
+        await api('/live-balance','POST',{connection_id:item.id,confirmed:true});
         await readBank();
-        status('Fresh balance · '+result.balances.map(a => a.name+': '+format(a.current,a.currency)).join(' · '));
+        status('Bank balance retrieval finished. Check the balance source and retrieval time.');
       }));
     }
     drawAccounts(selected);
@@ -548,7 +554,9 @@
       line(row,label);
       line(row,'Bank-reported current ' + format(a.current_balance,a.currency) +
         ' · available ' + format(a.available_balance,a.currency));
-      line(row,'Stored from Plaid ' + a.balance_updated_at + ' UTC');
+      line(row,a.balance_source === 'plaid_live' ? 'Retrieved from Plaid ' + a.balance_retrieved_at :
+        'Cached balance stored by FlowPay ' + a.balance_updated_at + ' UTC');
+      if (a.institution_balance_updated_at) line(row,'Institution update ' + a.institution_balance_updated_at);
       if (a.type !== 'depository' || a.currency !== 'USD') continue;
       if (source?.id === a.id) line(row,'Used for Available Funds. Includes any holds reflected in the stored balance.');
       if (selected?.id === a.id) line(row,'Selected for this budget.');

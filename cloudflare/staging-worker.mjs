@@ -1,3 +1,5 @@
+import {attachStoredBalances} from "./bank-balance-snapshots.mjs";
+
 const PLAID_URL = "https://sandbox.plaid.com";
 const FLOWPAY_ORIGIN = "https://flowpay-6aay.onrender.com";
 async function bankingEnabled(env) {
@@ -1499,7 +1501,7 @@ export default {
         ).bind(user.id).all();
         return send({
           success: true,
-          accounts: rows.results || []
+          accounts: env.REAL_BANKING ? await attachStoredBalances(env.DB, user.id, rows.results || []) : rows.results || []
         });
       }
       // Authenticated job status for the caller's own connection.
