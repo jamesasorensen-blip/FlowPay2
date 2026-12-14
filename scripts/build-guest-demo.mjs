@@ -155,6 +155,7 @@ html=html.replace(/<div id="modal-settings"[\s\S]*?(?=    <!-- SAFE TO SPEND)/,`
 `);
 html=html.replace(/<button id="btn-logout"[\s\S]*?<\/button>/,'');
 html=html.replace('aria-label="Account Settings"','aria-label="Guest workspace settings"');
+html=replaceOnce(html,'z-[120] shadow-2xl transform -translate-x-full','z-[120] transform -translate-x-full');
 html=replaceOnce(html,'<body', '<body'); // Explicit fail-fast check above remains effective.
 const banner=`<a id="guest-skip-link" href="#guest-main-content">Skip to main content</a>
 <aside id="guest-banner" class="px-4 sm:px-8 py-3 bg-indigo-50 dark:bg-slate-800 border-b border-indigo-200 dark:border-slate-700 text-slate-900 dark:text-white">
