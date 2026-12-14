@@ -36,7 +36,7 @@
         if (data.bill!=='new') return put('accounts',{...a,billId:data.bill});
         const id='debt-bill:'+a.id;
         if (state.bills.some(b=>b.id===id)) return put('accounts',{...a,billId:id});
-        if (!window.confirm('Add a recurring monthly budget bill for '+dollars(a.payment)+'?')) return false;
+        if (!(await flowpayConfirm('Add a recurring monthly budget bill for '+dollars(a.payment)+'?'))) return false;
         return ledger(()=>{
           const next=structuredClone(state);
           next.bills.push({id,name:a.name,amount:a.payment/100,dueDate:a.due,frequency:'monthly',category:'Debt'});
@@ -46,10 +46,10 @@
     }
     function linkConnectedCard(manual, candidates) {
       const choices=candidates.map(card=>[card.id,card.name+(card.lastFour?' ? '+card.lastFour:'')]);
-      edit('Match existing card',[['connected','Connected card',choices,true]],{},data=>{
+      edit('Match existing card',[['connected','Connected card',choices,true]],{},async data=>{
         const card=candidates.find(row=>row.id===data.connected && book.accounts.includes(row));
         if (!card) throw Error('The connected card is no longer available.');
-        if (!window.confirm('Use the bank balance for '+manual.name+' and combine the two entries?')) return false;
+        if (!(await flowpayConfirm('Use the bank balance for '+manual.name+' and combine the two entries?'))) return false;
         const history=new Map([...manual.history,...card.history].map(row=>[row.date,row]));
         const merged={...manual,bankCardId:card.bankCardId,bankBalanceAt:card.bankBalanceAt,
           balance:card.balance,bankDetailsEdited:true,lastFour:manual.lastFour||card.lastFour,issuer:manual.issuer||card.issuer,
@@ -142,8 +142,8 @@
         if(a.archived){
           item.append(tag('p','Archived account · History retained'));
           for(const control of item.querySelectorAll('button'))if(control.textContent!=='Restore account')control.disabled=true;
-        }else if(a.balance===0&&!bill)item.append(button('Archive account',()=>{
-          if(window.confirm('Archive this account and keep its financial history?'))put('accounts',{...a,archived:true});
+        }else if(a.balance===0&&!bill)item.append(button('Archive account',async ()=>{
+          if((await flowpayConfirm('Archive this account and keep its financial history?')))put('accounts',{...a,archived:true});
         }));
         else item.append(tag('p','Accounts can be archived after settling the balance and unlinking the active bill.'));
         const history=tag('details','','space-y-2');

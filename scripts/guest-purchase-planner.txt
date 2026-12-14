@@ -225,6 +225,20 @@
         return false;
       }
     }
+    async function deletePlan(plan) {
+      if (!await flowpayConfirm('Remove ?' + plan.name + '? from planned purchases. Completed purchases and budget transactions are kept.',
+        {title:'Delete purchase plan?', label:'Delete plan', destructive:true})) return;
+      if (!store({...book,plans:book.plans.filter(row => row.id !== plan.id)})) return;
+      if (window.privateConfirmSave) {
+        warning.textContent = 'Saving deletion?';
+        if (!await window.privateConfirmSave()) {
+          warning.textContent = 'Deletion could not be saved. Check the private workspace save message before refreshing.';
+          return;
+        }
+      }
+      warning.textContent = 'Purchase plan deleted.';
+      el('add').focus();
+    }
     function funding() {
       const today = day(), days = Number(window.flowpayChartDays) || 60;
       const end = plusDays(today, days);
@@ -379,7 +393,8 @@
     }
     async function recordExpense(entry) {
       if (!entry.actualConfirmed || entry.recorded || purchaseExpenseExists(state,entry.id) ||
-          !window.confirm('Record ' + dollars(entry.cost) + ' for ' + entry.name + ' as a budget expense and subtract it from your balance?')) return;
+          !await flowpayConfirm('Record ' + dollars(entry.cost) + ' for ' + entry.name + ' and subtract it from your balance.',
+            {title:'Record budget expense?', label:'Record expense'})) return;
       const commit = () => {
         try {
           const current = purchaseRead(localStorage.getItem(storageKey)).completed.find(row => row.id === entry.id);
@@ -456,9 +471,7 @@
         const actions = document.createElement('div');
         actions.className = 'flex gap-2';
         actions.append(action('Edit',() => openEditor(plan)),action('Price history',() => openPrices(plan)),
-          action('Delete',() => {
-            if (window.confirm('Delete the plan for ' + plan.name + '?')) store({...book,plans:book.plans.filter(row => row.id !== plan.id)});
-          }));
+          action('Delete',() => deletePlan(plan)));
         if (plan.next) actions.append(action('Complete',() => complete(plan)));
         const href = purchaseURL(plan.url);
         let productLink = '—';

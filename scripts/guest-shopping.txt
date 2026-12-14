@@ -101,8 +101,8 @@
       setup?.(fields);
       const snapshot=()=>JSON.stringify([...new FormData(form)]);
       const initial=snapshot();
-      closeEditor=()=>{
-        if(!protect||snapshot()===initial||confirm('Discard unsaved changes?'))modal.close();
+      closeEditor=async ()=>{
+        if(!protect||snapshot()===initial||(await flowpayConfirm('Discard unsaved changes?')))modal.close();
       };
       form.onsubmit=async event=>{
         event.preventDefault();
@@ -116,8 +116,8 @@
       };
       modal.showModal();
     }
-    function remove(list,row) {
-      if(!window.confirm('Delete this shopping record?'))return;
+    async function remove(list,row) {
+      if(!(await flowpayConfirm('Delete this shopping record?')))return;
       if(list==='products'&&book.lists.some(l=>l.items.some(item=>item.product===row.id)))throw Error('Remove this product from its shopping lists first.');
       write({...book,[list]:book[list].filter(x=>x.id!==row.id),
         ...(list==='products'?{quotes:book.quotes.filter(q=>q.product!==row.id)}:{})});

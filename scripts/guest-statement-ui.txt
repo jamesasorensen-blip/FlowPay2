@@ -146,7 +146,7 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   return item;
  }
  function updated(){render();document.dispatchEvent(new Event('guest-statement-updated'));}
- el('save').onclick=()=>{
+ el('save').onclick=async ()=>{
   const selected=candidates.filter(row=>row.selected).map(row=>({
    id:'statement-'+crypto.randomUUID(),date:row.date,description:row.description,signedCents:row.signedCents,kind:row.kind,
    employer:row.kind==='payroll'?row.employer.trim():''
@@ -156,7 +156,7 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   if(stored().length+selected.length>model.limit){status('This workspace can keep up to 5,000 imported statement records.');return;}
   const duplicateCount=selected.filter((row,index)=>model.duplicate(row,state)||
    selected.slice(0,index).some(other=>model.fingerprint(other)===model.fingerprint(row))).length;
-  if(duplicateCount&&!confirm('Save '+duplicateCount+' possible duplicate records?'))return;
+  if(duplicateCount&&!(await flowpayConfirm('Save '+duplicateCount+' possible duplicate records?')))return;
   const before=structuredClone(state);
   state.statementTransactions=[...stored(),...selected];
   if(window.privateStatementImportFits&&!window.privateStatementImportFits()){

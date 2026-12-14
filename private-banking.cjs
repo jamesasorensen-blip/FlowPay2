@@ -121,7 +121,7 @@ function configurePrivateBanking(env) {
   html = replace(html, "||guestSample();state={...defaults", "||guestEmpty();state={...defaults");
   html = replace(html, '<strong>Guest workspace</strong>', '<strong>Private budgeting</strong>');
   html = html.replace(/<title>[^<]+<\/title>/, '<title>FlowPay private banking</title>');
-  html = replace(html, "function guestReset(sample){", "function guestReset(sample){if(sample)return;");
+  html = replace(html, "async function guestReset(sample){", "async function guestReset(sample){if(sample)return;");
   html = replace(html, "async function guestReplaceWorkspace(withSample) {", "async function guestReplaceWorkspace(withSample) {if(withSample)return;");
   html = replace(html, 'First visits use sample data.', 'Private banking workspace.');
   html = html.replaceAll('Saved in this browser only', 'Saving private workspace');

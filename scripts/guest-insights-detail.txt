@@ -319,8 +319,8 @@ function guestMountAdditionalTools(view) {
       remove.type = 'button';
       remove.className = 'fp-ui-btn';
       remove.textContent = 'Remove shift';
-      remove.onclick = () => {
-        if (window.confirm('Remove this logged shift?') && update(shifts.filter(entry => entry.id !== item.id)) && editing?.id === item.id) {
+      remove.onclick = async () => {
+        if ((await flowpayConfirm('Remove this logged shift?')) && update(shifts.filter(entry => entry.id !== item.id)) && editing?.id === item.id) {
           changeShiftMode();
           el('work-status').textContent = 'Shift removed.';
         }

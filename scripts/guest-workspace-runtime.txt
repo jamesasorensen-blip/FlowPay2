@@ -15,9 +15,9 @@ function guestCommitLinkedBudget(next,module,oldRaw,newRaw,related){
  guestBudgetView=structuredClone(next);
  state=next;
 }
-function guestReset(sample){
+async function guestReset(sample){
  const replacement=sample?'the sample budget':'an empty budget';
- if(!window.confirm('Replace your current budget with '+replacement+'?'))return;
+ if(!(await flowpayConfirm('Replace your current budget with '+replacement+'?')))return;
  const next=sample?guestSample():guestEmpty();
  try{
   return guestRecovery.withWriter(localStorage,()=>{
@@ -158,9 +158,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
  });
  $('guest-clear').addEventListener('click',()=>guestReset(false));
- restore.addEventListener('click',()=>{if(!window.confirm('Replace the current budget with the previous reset copy?'))return;try{guestRecovery.withWriter(localStorage,()=>{const prior=JSON.parse(guestStorage.getItem('previous-budget')||'null');if(!prior||typeof prior.balance!=='number'||!Number.isFinite(prior.balance))throw Error('Invalid backup');const records=guestRecovery.capture(localStorage);guestRecovery.guardBudgetOnly(records,{...records,budget:JSON.stringify(prior)});guestRecovery.checkpoint(localStorage,'Before legacy budget restore');guestStorage.setItem('budget',JSON.stringify(prior));state=prior;save();reorder();render();renderGuestActivity();toast('Previous guest budget restored.');});}catch(error){toast(error.message,true)}});
- $('guest-export').addEventListener('click',()=>{
-  if(!window.confirm('Download an unencrypted budget-only file containing private financial information? Use Data Protection & Recovery for a complete workspace backup.'))return;
+ restore.addEventListener('click',async ()=>{if(!(await flowpayConfirm('Replace the current budget with the previous reset copy?')))return;try{guestRecovery.withWriter(localStorage,()=>{const prior=JSON.parse(guestStorage.getItem('previous-budget')||'null');if(!prior||typeof prior.balance!=='number'||!Number.isFinite(prior.balance))throw Error('Invalid backup');const records=guestRecovery.capture(localStorage);guestRecovery.guardBudgetOnly(records,{...records,budget:JSON.stringify(prior)});guestRecovery.checkpoint(localStorage,'Before legacy budget restore');guestStorage.setItem('budget',JSON.stringify(prior));state=prior;save();reorder();render();renderGuestActivity();toast('Previous guest budget restored.');});}catch(error){toast(error.message,true)}});
+ $('guest-export').addEventListener('click',async ()=>{
+  if(!(await flowpayConfirm('Download an unencrypted budget-only file containing private financial information? Use Data Protection & Recovery for a complete workspace backup.')))return;
   const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='flowpay-guest-budget.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
@@ -220,7 +220,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
  }
  transactionForm.addEventListener('input',clearTransactionFeedback);
- transactionForm.addEventListener('submit',event=>{
+ transactionForm.addEventListener('submit',async event=>{
   event.preventDefault();
   clearTransactionFeedback();
   const name=description.value.trim(), amount=amountField.valueAsNumber, when=dateField.value, type=typeField.value;
@@ -238,7 +238,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    showTransactionError('A matching paycheck is already recorded. Review it before entering another deposit.');return;
   }
   const duplicate=transactions.some(tx=>tx.type===type&&tx.date===when&&Math.round(tx.amount*100)===cents&&String(tx.name).trim().toLowerCase()===name.toLowerCase());
-  if(duplicate&&!window.confirm('An identical transaction already exists. Record another one?'))return;
+  if(duplicate&&!(await flowpayConfirm('An identical transaction already exists. Record another one?')))return;
   const before=structuredClone(state);
   state.manualTransactions=[...transactions,{id:uid(),name,amount:cents/100,date:when,type,affectsBalance:true}];
   state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;

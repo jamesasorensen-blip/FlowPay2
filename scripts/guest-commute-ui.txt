@@ -374,14 +374,14 @@ document.addEventListener('DOMContentLoaded',()=>{
     const plan=draft();
     showComparisons(plan,showResults(plan),rebuild);
   }
-  function save(){
+  async function save(){
     message.textContent='';
     const plan=draft();
     plan.id=editing||crypto.randomUUID();
-    if(hadActual&&!plan.actual&&!confirm('Remove the saved actual expenses and return this trip to planned status?'))return;
+    if(hadActual&&!plan.actual&&!(await flowpayConfirm('Remove the saved actual expenses and return this trip to planned status?')))return;
     const next=[...plans().filter(item=>item.id!==plan.id),plan];
     if(!model.validate(next)){message.textContent='Check the travel fields, expense date and linked transactions before saving.';return;}
-    if(plan.project && !activePlan()?.project && !confirm('Add the unpaid travel cost to projections and Safe to Spend on the selected date?'))return;
+    if(plan.project && !activePlan()?.project && !(await flowpayConfirm('Add the unpaid travel cost to projections and Safe to Spend on the selected date?')))return;
     const before=structuredClone(state);
     state.travelPlans=next;
     if(!guestPersistPayChange(before)){message.textContent='Travel plan could not be saved.';return;}
@@ -389,16 +389,16 @@ document.addEventListener('DOMContentLoaded',()=>{
     render();
     message.textContent='Travel plan saved. Your paycheck deposit and account balance were unchanged.';
   }
-  function remove(){
-    if(!activePlan()||!confirm('Delete this saved travel plan?'))return;
+  async function remove(){
+    if(!activePlan()||!(await flowpayConfirm('Delete this saved travel plan?')))return;
     const before=structuredClone(state);
     state.travelPlans=plans().filter(plan=>plan.id!==editing);
     if(!guestPersistPayChange(before))return;
     populate(null);render();message.textContent='Travel plan deleted.';
   }
-  fields.saved.onchange=()=>{
+  fields.saved.onchange=async ()=>{
     const next=plans().find(plan=>plan.id===fields.saved.value);
-    if(snapshot()!==initialInputs&&!confirm('Open this selection and discard unsaved changes?')){fields.saved.value=editing;return;}
+    if(snapshot()!==initialInputs&&!(await flowpayConfirm('Open this selection and discard unsaved changes?'))){fields.saved.value=editing;return;}
     detours.clear();populate(next);
   };
   fields.vehicle.onchange=()=>{
@@ -424,11 +424,17 @@ document.addEventListener('DOMContentLoaded',()=>{
   };
   const drawer=document.getElementById('guest-calculator-drawer');
   if(drawer){
-    const canClose=()=>!initialInputs||snapshot()===initialInputs||
-      confirm('Close the calculator? Your travel draft stays open in this page until you refresh.');
-    drawer.addEventListener('cancel',event=>{if(!canClose())event.preventDefault();});
+    const closeCalculator = async () => {
+      if (!initialInputs || snapshot() === initialInputs ||
+          await flowpayConfirm('Close the calculator? Your travel draft stays open in this page until you refresh.')) drawer.close();
+    };
+    drawer.addEventListener('cancel',event=>{
+      event.preventDefault();
+      void closeCalculator();
+    });
     drawer.querySelector('#guest-calculator-close')?.addEventListener('click',event=>{
-      if(!canClose()){event.preventDefault();event.stopImmediatePropagation();}
+      event.stopImmediatePropagation();
+      void closeCalculator();
     },true);
     const outside=event=>{
       const bounds=drawer.getBoundingClientRect();
@@ -439,7 +445,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     drawer.addEventListener('pointerdown',event=>{backdrop=outside(event);});
     drawer.addEventListener('pointercancel',()=>{backdrop=false;});
     drawer.addEventListener('click',event=>{
-      if(backdrop&&outside(event)&&canClose())drawer.close();
+      if(backdrop&&outside(event))void closeCalculator();
       backdrop=false;
     });
   }

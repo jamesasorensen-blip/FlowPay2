@@ -134,25 +134,25 @@ test('guest calendar excludes speculative and already received income from proje
  assert.match(cell('13'),/Closing balance \$1300/);
 });
 
-test('guest received paycheck lifecycle adjusts balance exactly once and reverses edits and deletion',()=>{
+test('guest received paycheck lifecycle adjusts balance exactly once and reverses edits and deletion',async()=>{
  const core=scripts.find(x=>x.includes('const defaults='));
  const handlers=core.split('\n').find(line=>line.includes("bind('form-mark-received','submit'")&&line.includes("bind('form-edit-paycheck','submit'"));
  assert.ok(handlers);
  const fields={},callbacks={};
- const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto,guestStorage:{setItem(){}},fields,callbacks,confirm:()=>true});
+ const context=vm.createContext({document:{addEventListener(){}},window:{addEventListener(){}},Intl,Date,structuredClone,crypto:require('node:crypto').webcrypto,guestStorage:{setItem(){}},fields,callbacks,flowpayConfirm:async()=>true});
  vm.runInContext(core,context);
  vm.runInContext("state.balance=1000;state.paychecks=[{id:'p',name:'Salary',amount:200,date:day(),status:'actual'}];render=()=>{};toast=()=>{};closeModal=()=>{};log=()=>{};",context);
  vm.runInContext("{const $=id=>fields[id]??={value:''};const bind=(id,event,fn)=>callbacks[id]=fn;"+handlers+"}",context);
  vm.runInContext("fields['receive-paycheck-id']={value:'p'};fields['receive-paycheck-amount']={value:'200'};fields['receive-paycheck-date']={value:day()};",context);
  const event={preventDefault(){}};
- callbacks['form-mark-received'](event);
+ await callbacks['form-mark-received'](event);
  assert.equal(vm.runInContext('state.balance',context),1200);
- callbacks['form-mark-received'](event);
+ await callbacks['form-mark-received'](event);
  assert.equal(vm.runInContext('state.balance',context),1200);
  vm.runInContext("fields['edit-paycheck-id']={value:'p'};fields['edit-paycheck-name']={value:'Salary'};fields['edit-paycheck-amount']={value:'250'};fields['edit-paycheck-date']={value:day()};",context);
- callbacks['form-edit-paycheck'](event);
+ await callbacks['form-edit-paycheck'](event);
  assert.equal(vm.runInContext('state.balance',context),1250);
- callbacks['paychecks-table-body']({target:{closest:()=>({dataset:{id:'p',payAction:'delete'}})}});
+ await callbacks['paychecks-table-body']({target:{closest:()=>({dataset:{id:'p',payAction:'delete'}})}});
  assert.equal(vm.runInContext('state.balance',context),1000);
  assert.equal(vm.runInContext('state.paychecks.length',context),0);
 });
@@ -183,24 +183,24 @@ test('paycheck persistence rolls back on storage failure',()=>{
  assert.equal(isolated.state.balance,1000);
 });
 
-test('generated paycheck handlers reconcile deposits and prevent double receipt',()=>{
+test('generated paycheck handlers reconcile deposits and prevent double receipt',async()=>{
  const core=scripts.find(x=>x.includes('const defaults='));
  const line=core.split('\n').find(x=>x.includes("bind('form-mark-received','submit'"));
  assert.ok(line);
  const handlers={},nodes={};
- const context=vm.createContext({state:{balance:1000,paychecks:[{id:'a',name:'Salary',amount:500,date:'2026-11-30',status:'actual'}]},bind:(id,event,fn)=>handlers[id]=fn,$:id=>nodes[id]??=( {value:''}),structuredClone,day:()=> '2026-11-30',log(){},money:String,toast(){},closeModal(){},render(){},confirm:()=>true,guestPersistPayChange:()=>true});
+ const context=vm.createContext({state:{balance:1000,paychecks:[{id:'a',name:'Salary',amount:500,date:'2026-11-30',status:'actual'}]},bind:(id,event,fn)=>handlers[id]=fn,$:id=>nodes[id]??=( {value:''}),structuredClone,day:()=> '2026-11-30',log(){},money:String,toast(){},closeModal(){},render(){},flowpayConfirm:async()=>true,guestPersistPayChange:()=>true});
  context.num=n=>Number(n)||0;
  vm.runInContext(fs.readFileSync('scripts/guest-financial-accuracy.txt','utf8')+'\n'+line,context);
  const submit={preventDefault(){}};
  Object.assign(nodes,{'receive-paycheck-id':{value:'a'},'receive-paycheck-amount':{value:'500'},'receive-paycheck-date':{value:'2026-11-30'}});
- handlers['form-mark-received'](submit);
+ await handlers['form-mark-received'](submit);
  assert.equal(context.state.balance,1500);
- handlers['form-mark-received'](submit);
+ await handlers['form-mark-received'](submit);
  assert.equal(context.state.balance,1500);
  Object.assign(nodes,{'edit-paycheck-id':{value:'a'},'edit-paycheck-name':{value:'Salary'},'edit-paycheck-amount':{value:'600'},'edit-paycheck-date':{value:'2026-11-30'}});
- handlers['form-edit-paycheck'](submit);
+ await handlers['form-edit-paycheck'](submit);
  assert.equal(context.state.balance,1600);
- handlers['paychecks-table-body']({target:{closest:()=>({dataset:{id:'a',payAction:'delete'}})}});
+ await handlers['paychecks-table-body']({target:{closest:()=>({dataset:{id:'a',payAction:'delete'}})}});
  assert.equal(context.state.balance,1000);
 });
 

@@ -84,6 +84,82 @@
             margin-bottom: auto;
         }
     </style>
+<style>
+.flowpay-confirmation {
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  background: var(--guest-surface, #fff);
+  color: var(--guest-ink, #172033);
+  border: 1px solid var(--guest-border, #cbd5e1);
+  border-top: 4px solid var(--guest-primary, #4338ca);
+  border-radius: 1rem;
+  padding: 1.5rem;
+}
+.dark .flowpay-confirmation { background:var(--guest-surface,#172033); color:var(--guest-ink,#f8fafc); }
+.flowpay-confirmation::backdrop { background: rgb(15 23 42 / .65); }
+.flowpay-confirmation h2 { font-size: 1.25rem; font-weight: 700; }
+.flowpay-confirmation p { margin-block: .65rem 1rem; overflow-wrap: anywhere; }
+.flowpay-confirmation input { width:100%; margin-bottom:1rem; padding:.5rem; border:1px solid #758398; border-radius:.5rem; }
+.flowpay-confirmation-actions { display:flex; gap:.6rem; flex-wrap:wrap; justify-content:end; }
+.flowpay-confirmation .flowpay-confirm-destructive { background:#9f1239; color:#fff; border-color:#9f1239; }
+.flowpay-confirmation .flowpay-confirm-destructive:hover { background:#881337; }
+</style>
+<script>
+function flowpayDialog({title, message, label, destructive = false, inputType}) {
+  if (document.querySelector('.flowpay-confirmation[open]')) return Promise.resolve(null);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'guest-dialog flowpay-confirmation';
+  dialog.setAttribute('aria-labelledby','flowpay-confirm-title');
+  dialog.setAttribute('aria-describedby','flowpay-confirm-message');
+  dialog.innerHTML = `
+    <form method="dialog">
+      <h2 id="flowpay-confirm-title"></h2>
+      <p id="flowpay-confirm-message"></p>
+      <div class="flowpay-confirmation-actions">
+        <button type="submit" class="fp-ui-btn" value="cancel" formnovalidate autofocus>Cancel</button>
+        <button type="submit" class="fp-ui-btn fp-primary" value="confirm"></button>
+      </div>
+    </form>`;
+  dialog.querySelector('h2').textContent = title;
+  dialog.querySelector('p').textContent = message;
+  const accept = dialog.querySelector('[value="confirm"]');
+  accept.textContent = label;
+  accept.classList.toggle('flowpay-confirm-destructive', destructive);
+  let input;
+  if (inputType) {
+    input = document.createElement('input');
+    input.type = inputType;
+    input.required = true;
+    input.autocomplete = inputType === 'password' ? 'new-password' : 'email';
+    input.setAttribute('aria-labelledby','flowpay-confirm-message');
+    dialog.querySelector('[autofocus]').removeAttribute('autofocus');
+    input.autofocus = true;
+    accept.parentElement.before(input);
+    input.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      dialog.querySelector('form').requestSubmit(accept);
+    });
+  }
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      const result = dialog.returnValue === 'confirm' ? (input ? input.value : true) : null;
+      dialog.remove();
+      resolve(result);
+    }, {once:true});
+    dialog.showModal();
+  });
+}
+async function flowpayConfirm(message, options = {}) {
+  const destructive = /^(delete|remove|disconnect|discard|replace)\b/i.test(message);
+  return await flowpayDialog({title:'Confirm action', message, label:'Continue', destructive, ...options}) === true;
+}
+function flowpayPrompt(message, inputType = 'email') {
+  return flowpayDialog({title:'FlowPay account', message, label:'Continue', inputType});
+}
+</script>
 </head>
 <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-full transition-colors duration-200">
 
@@ -946,7 +1022,7 @@ function calcPreview(){const hourly=$('calc-pay-mode').value==='hourly';$('mode-
 async function hashSecret(value,salt){const raw=new TextEncoder().encode(salt+':'+value);const digest=await crypto.subtle.digest('SHA-256',raw);return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')}
 function account(){try{return JSON.parse(localStorage.getItem('flowpay_user_account')||'null')}catch{return null}}
 function newRecoveryCode(){const bytes=crypto.getRandomValues(new Uint8Array(18));const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('').toUpperCase();return hex.match(/.{1,6}/g).join('-')}
-async function generateRecovery(){const a=account();if(!a){toast('Sign in first.',true);return}if(!confirm('Replace your existing recovery code? The old code will stop working.'))return;const code=newRecoveryCode(),salt=uid();localStorage.setItem('flowpay_user_account',JSON.stringify({...a,recoverySalt:salt,recoveryHash:await hashSecret(code.replace(/-/g,''),salt)}));$('recovery-code-display').textContent=code;$('recovery-code-output').classList.remove('hidden');toast('Save your recovery code now.')}
+async function generateRecovery(){const a=account();if(!a){toast('Sign in first.',true);return}if(!(await flowpayConfirm('Replace your existing recovery code? The old code will stop working.')))return;const code=newRecoveryCode(),salt=uid();localStorage.setItem('flowpay_user_account',JSON.stringify({...a,recoverySalt:salt,recoveryHash:await hashSecret(code.replace(/-/g,''),salt)}));$('recovery-code-display').textContent=code;$('recovery-code-output').classList.remove('hidden');toast('Save your recovery code now.')}
 async function resetPasswordWithCode(e){e.preventDefault();const a=account(),code=$('recovery-code').value.replace(/[^a-fA-F0-9]/g,'').toUpperCase(),pw=$('recovery-new-password').value,confirmPw=$('recovery-confirm-password').value;if(!a?.recoveryHash){toast('No recovery code is configured for this account. Password recovery is unavailable.',true);return}if(pw.length<8||pw!==confirmPw){toast('Passwords must match and be at least 8 characters.',true);return}if(code.length!==36||await hashSecret(code,a.recoverySalt)!==a.recoveryHash){toast('Invalid recovery code.',true);return}const salt=a.salt||uid();const pinHash=a.pinHash||await hashSecret(a.mfaPin||'',salt);localStorage.setItem('flowpay_user_account',JSON.stringify({...a,password:undefined,mfaPin:undefined,salt,hash:await hashSecret(pw,salt),pinHash,recoveryHash:undefined,recoverySalt:undefined}));localStorage.removeItem('flowpay_stay_logged_in');sessionStorage.removeItem('flowpay_session_active');$('form-recover-password').reset();$('form-recover-password').classList.add('hidden');$('form-auth').classList.remove('hidden');$('forgot-password-btn').classList.remove('hidden');toast('Password reset. Sign in with your new password and existing PIN. Create a new recovery code in Settings.')}
 function setAuthMode(mode){authMode=mode;const reg=mode==='register';$('register-name-field').classList.toggle('hidden',!reg);$('auth-title').textContent=reg?'Create FlowPay Account':'Welcome to FlowPay';$('auth-subtitle').textContent=reg?'Create a local account on this browser.':'Sign in to your local FlowPay account.';$('auth-submit-btn').textContent=reg?'Register & Start':'Sign In';$('tab-register').classList.toggle('bg-white',reg);$('tab-login').classList.toggle('bg-white',!reg);$('auth-password').autocomplete=reg?'new-password':'current-password'}
 // WebAuthn platform authenticator: requires HTTPS (or localhost) and user verification.
@@ -995,11 +1071,11 @@ function init(){state={...defaults};theme();monthOptions('bills-month-select',se
 bind('forgot-password-btn','click',()=>{$('form-auth').classList.add('hidden');$('form-recover-password').classList.remove('hidden');$('forgot-password-btn').classList.add('hidden')});bind('recovery-cancel','click',()=>{$('form-auth').classList.remove('hidden');$('form-recover-password').classList.add('hidden');$('forgot-password-btn').classList.remove('hidden')});bind('form-recover-password','submit',resetPasswordWithCode);bind('generate-recovery-btn','click',generateRecovery);bind('copy-recovery-btn','click',()=>navigator.clipboard?.writeText($('recovery-code-display').textContent).then(()=>toast('Recovery code copied')).catch(()=>toast('Select and copy the displayed code.')));bind('biometric-login-btn','click',signInBiometric);bind('biometric-enroll-btn','click',enrollBiometric);bind('biometric-remove-btn','click',()=>{localStorage.removeItem(biometricKey);updateBiometricUI();toast('Device sign-in disabled')});bind('btn-settings','click',()=>{updateBiometricUI();openModal('modal-settings')});bind('btn-logout','click',()=>openModal('modal-logout-confirm'));bind('btn-cancel-logout','click',()=>closeModal('modal-logout-confirm'));bind('btn-confirm-logout','click',()=>{sessionStorage.removeItem('flowpay_session_active');localStorage.removeItem('flowpay_stay_logged_in');closeModal('modal-logout-confirm');$('auth-modal').classList.remove('hidden')});bind('form-change-password','submit',async e=>{e.preventDefault();const a=account(),old=$('settings-current-pass').value,pass=$('settings-new-pass').value;if(!a||pass.length<8){toast('New password must have at least 8 characters.',true);return}const ok=a.hash?await hashSecret(old,a.salt)===a.hash:old===a.password;if(!ok){toast('Current password incorrect.',true);return}const salt=a.salt||uid();localStorage.setItem('flowpay_user_account',JSON.stringify({...a,password:undefined,salt,hash:await hashSecret(pass,salt),pinHash:a.pinHash||await hashSecret(a.mfaPin||'',salt),mfaPin:undefined}));toast('Password updated');updateBiometricUI();closeModal('modal-settings')});
 bind('hamburger-menu-btn','click',()=>{$('app-sidebar').classList.remove('-translate-x-full');$('sidebar-overlay').classList.remove('hidden')});bind('close-sidebar-btn','click',closeSidebar);bind('sidebar-overlay','click',closeSidebar);document.querySelectorAll('.nav-link').forEach(e=>e.addEventListener('click',()=>switchPage(e.dataset.page)));document.querySelectorAll('.close-modal-btn').forEach(e=>e.addEventListener('click',()=>closeModal(e.closest('[id^="modal-"]').id)));document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('[id^="modal-"].flex').forEach(m=>closeModal(m.id))});bind('theme-toggle-btn','click',()=>{state.theme=state.theme==='dark'?'light':'dark';change()});
 bind('open-balance-btn','click',()=>{$('balance-input').value=state.balance;openModal('modal-balance')});bind('form-balance','submit',e=>{e.preventDefault();state.balance=num($('balance-input').value);log('Balance manually updated');change();closeModal('modal-balance')});bind('open-buffer-btn','click',()=>{$('buffer-input').value=state.emergencyBuffer;openModal('modal-buffer')});bind('form-buffer','submit',e=>{e.preventDefault();state.emergencyBuffer=Math.max(0,num($('buffer-input').value));change();closeModal('modal-buffer')});bind('open-savings-btn','click',()=>{$('savings-goal-input').value=state.savingsGoal;openModal('modal-savings')});bind('form-savings','submit',e=>{e.preventDefault();state.savingsGoal=Math.max(0,num($('savings-goal-input').value));change();closeModal('modal-savings')});
-bind('open-add-bill-btn','click',()=>{$('form-bill').reset();$('bill-id').value='';$('bill-due-date').value=day();$('modal-bill-title').textContent='Add Recurring Bill';openModal('modal-bill')});bind('form-bill','submit',e=>{e.preventDefault();const id=$('bill-id').value,b={id:id||uid(),name:$('bill-name').value.trim(),amount:num($('bill-amount').value),category:$('bill-category').value,frequency:$('bill-frequency').value,dueDate:$('bill-due-date').value};if(!b.name||b.amount<=0||!b.dueDate){toast('Enter valid bill details.',true);return}const i=state.bills.findIndex(x=>String(x.id)===String(id));if(i>=0)state.bills[i]=b;else state.bills.push(b);log(`${i>=0?'Updated':'Added'} bill: ${b.name}`);change();closeModal('modal-bill')});bind('bills-month-select','change',e=>{selectedMonth=e.target.value;renderBills()});bind('toggle-hide-paid-btn','click',()=>{hidePaid=!hidePaid;$('hide-paid-text').textContent=hidePaid?'Show Paid Bills':'Hide Paid Bills';renderBills()});bind('bills-table-body','click',e=>{const b=e.target.closest('[data-bill-action]');if(!b)return;const id=b.dataset.id;if(b.dataset.billAction==='toggle'){toggleBill(b.dataset.key);window.flowpayStage2UndoBill?.(b.dataset.key);}if(b.dataset.billAction==='edit')editBill(id);if(b.dataset.billAction==='delete'&&confirm('Delete this recurring bill and all its future occurrences?')){state.bills=state.bills.filter(x=>String(x.id)!==id);state.paidOccurrences=state.paidOccurrences.filter(x=>!String(typeof x==='string'?x:x.key).startsWith(id+'|'));log('Recurring bill deleted');change()}});
-bind('paychecks-table-body','click',e=>{const b=e.target.closest('[data-pay-action]');if(!b)return;const id=b.dataset.id;if(b.dataset.payAction==='receive')receive(id);if(b.dataset.payAction==='edit')editPay(id);if(b.dataset.payAction==='delete'&&confirm('Delete this paycheck?')){state.paychecks=state.paychecks.filter(x=>String(x.id)!==id);log('Paycheck deleted');change()}});bind('form-edit-paycheck','submit',e=>{e.preventDefault();const p=state.paychecks.find(x=>String(x.id)===$('edit-paycheck-id').value);if(!p)return;p.name=$('edit-paycheck-name').value.trim();p.amount=num($('edit-paycheck-amount').value);p.date=$('edit-paycheck-date').value;change();closeModal('modal-edit-paycheck')});bind('form-mark-received','submit',e=>{e.preventDefault();const p=state.paychecks.find(x=>String(x.id)===$('receive-paycheck-id').value);if(!p||p.status==='received')return;const amount=num($('receive-paycheck-amount').value);if(amount<=0){toast('Enter a positive deposit.',true);return}p.amount=amount;p.date=$('receive-paycheck-date').value;p.status='received';state.balance+=amount;log(`Received ${p.name}: ${money(amount)}; added to current balance`);change();closeModal('modal-mark-received')});
+bind('open-add-bill-btn','click',()=>{$('form-bill').reset();$('bill-id').value='';$('bill-due-date').value=day();$('modal-bill-title').textContent='Add Recurring Bill';openModal('modal-bill')});bind('form-bill','submit',e=>{e.preventDefault();const id=$('bill-id').value,b={id:id||uid(),name:$('bill-name').value.trim(),amount:num($('bill-amount').value),category:$('bill-category').value,frequency:$('bill-frequency').value,dueDate:$('bill-due-date').value};if(!b.name||b.amount<=0||!b.dueDate){toast('Enter valid bill details.',true);return}const i=state.bills.findIndex(x=>String(x.id)===String(id));if(i>=0)state.bills[i]=b;else state.bills.push(b);log(`${i>=0?'Updated':'Added'} bill: ${b.name}`);change();closeModal('modal-bill')});bind('bills-month-select','change',e=>{selectedMonth=e.target.value;renderBills()});bind('toggle-hide-paid-btn','click',()=>{hidePaid=!hidePaid;$('hide-paid-text').textContent=hidePaid?'Show Paid Bills':'Hide Paid Bills';renderBills()});bind('bills-table-body','click',async e=>{const b=e.target.closest('[data-bill-action]');if(!b)return;const id=b.dataset.id;if(b.dataset.billAction==='toggle'){toggleBill(b.dataset.key);window.flowpayStage2UndoBill?.(b.dataset.key);}if(b.dataset.billAction==='edit')editBill(id);if(b.dataset.billAction==='delete'&&(await flowpayConfirm('Delete this recurring bill and all its future occurrences?'))){state.bills=state.bills.filter(x=>String(x.id)!==id);state.paidOccurrences=state.paidOccurrences.filter(x=>!String(typeof x==='string'?x:x.key).startsWith(id+'|'));log('Recurring bill deleted');change()}});
+bind('paychecks-table-body','click',async e=>{const b=e.target.closest('[data-pay-action]');if(!b)return;const id=b.dataset.id;if(b.dataset.payAction==='receive')receive(id);if(b.dataset.payAction==='edit')editPay(id);if(b.dataset.payAction==='delete'&&(await flowpayConfirm('Delete this paycheck?'))){state.paychecks=state.paychecks.filter(x=>String(x.id)!==id);log('Paycheck deleted');change()}});bind('form-edit-paycheck','submit',e=>{e.preventDefault();const p=state.paychecks.find(x=>String(x.id)===$('edit-paycheck-id').value);if(!p)return;p.name=$('edit-paycheck-name').value.trim();p.amount=num($('edit-paycheck-amount').value);p.date=$('edit-paycheck-date').value;change();closeModal('modal-edit-paycheck')});bind('form-mark-received','submit',async e=>{e.preventDefault();const p=state.paychecks.find(x=>String(x.id)===$('receive-paycheck-id').value);if(!p||p.status==='received')return;const amount=num($('receive-paycheck-amount').value);if(amount<=0){toast('Enter a positive deposit.',true);return}p.amount=amount;p.date=$('receive-paycheck-date').value;p.status='received';state.balance+=amount;log(`Received ${p.name}: ${money(amount)}; added to current balance`);change();closeModal('modal-mark-received')});
 for(const id of ['calc-hourly-rate','calc-standard-hours','calc-overtime-hours','calc-flat-amount','calc-pay-mode','calc-tax-mode','calc-state-select'])bind(id,'input',calcPreview);bind('calc-type-potential-btn','click',()=>setType('calc','potential'));bind('calc-type-actual-btn','click',()=>setType('calc','actual'));bind('form-paycheck-calc','submit',e=>{e.preventDefault();const p=calcPreview();if(p.net<=0){toast('Calculated net pay must be positive.',true);return}state.paychecks.push({id:uid(),name:$('calc-source-name').value.trim(),date:$('calc-pay-date').value,amount:p.net,status:calcType});log('Paycheck saved');change();toast('Paycheck saved');switchPage('dashboard')});
 bind('calendar-month-select','change',e=>{calendarMonth=e.target.value;renderCalendar()});bind('financial-calendar-grid','click',e=>{const c=e.target.closest('[data-calendar-date]');if(c)openDate(c.dataset.calendarDate)});bind('modal-type-potential-btn','click',()=>setType('date','potential'));bind('modal-type-actual-btn','click',()=>setType('date','actual'));bind('btn-save-paycheck-on-date','click',()=>{const name=$('modal-paycheck-name').value.trim(),amount=num($('modal-paycheck-amount').value);if(!name||amount<=0){toast('Enter paycheck name and amount.',true);return}state.paychecks.push({id:uid(),name,amount,date:selectedDate,status:datePayType});log('Paycheck added on calendar');change();openDate(selectedDate);$('modal-paycheck-name').value='';$('modal-paycheck-amount').value=''});bind('toggle-past-weeks-btn','click',()=>{showPast=!showPast;$('toggle-past-weeks-text').textContent=showPast?'Hide Previous Weeks':'Show Previous Weeks';renderCalendar()});bind('calendar-toggle-btn','click',()=>{calendarCollapsed=!calendarCollapsed;$('calendar-collapsible-content').classList.toggle('hidden',calendarCollapsed);$('calendar-toggle-text').textContent=calendarCollapsed?'Expand':'Collapse'});bind('toggle-chart-type-btn','click',()=>{chartType=chartType==='line'?'bar':'line';$('chart-type-text').textContent=chartType==='line'?'Switch to Bar Chart':'Switch to Line Chart';renderChart()});
-bind('metric-card-activebills','click',openActiveMonthBillsModal);bind('open-safe-spend-modal-btn','click',()=>{const m=monthKey(plusMonths(day(),1));$('next-month-bills-checklist').innerHTML=unpaidMonth(m).map(o=>`<label class="flex gap-2 items-center p-2 bg-slate-100 dark:bg-slate-700 rounded-lg"><input type="checkbox" data-next-id="${esc(o.bill.id)}" ${state.includedNextMonthBillIds.map(String).includes(String(o.bill.id))?'checked':''}><span>${esc(o.bill.name)} (${esc(o.date)}) — ${money(o.bill.amount)}</span></label>`).join('')||'<p>No next-month bills.</p>';openModal('modal-safe-spend')});bind('next-month-bills-checklist','change',e=>{const id=e.target.dataset.nextId;if(!id)return;state.includedNextMonthBillIds=state.includedNextMonthBillIds.filter(x=>String(x)!==id);if(e.target.checked)state.includedNextMonthBillIds.push(id);change()});bind('clear-activity-btn','click',()=>{if(confirm('Clear recent activity?')){state.activity=[];change()}});
+bind('metric-card-activebills','click',openActiveMonthBillsModal);bind('open-safe-spend-modal-btn','click',()=>{const m=monthKey(plusMonths(day(),1));$('next-month-bills-checklist').innerHTML=unpaidMonth(m).map(o=>`<label class="flex gap-2 items-center p-2 bg-slate-100 dark:bg-slate-700 rounded-lg"><input type="checkbox" data-next-id="${esc(o.bill.id)}" ${state.includedNextMonthBillIds.map(String).includes(String(o.bill.id))?'checked':''}><span>${esc(o.bill.name)} (${esc(o.date)}) — ${money(o.bill.amount)}</span></label>`).join('')||'<p>No next-month bills.</p>';openModal('modal-safe-spend')});bind('next-month-bills-checklist','change',e=>{const id=e.target.dataset.nextId;if(!id)return;state.includedNextMonthBillIds=state.includedNextMonthBillIds.filter(x=>String(x)!==id);if(e.target.checked)state.includedNextMonthBillIds.push(id);change()});bind('clear-activity-btn','click',async ()=>{if((await flowpayConfirm('Clear recent activity?'))){state.activity=[];change()}});
 document.querySelectorAll('.widget-menu-trigger').forEach(b=>b.addEventListener('click',()=>{$('active-widget-id-input').value=b.dataset.widget;openModal('modal-widget-order')}));for(const direction of ['up','down'])bind(`btn-move-${direction}`,'click',()=>{priorOrder=[...state.widgetOrder];const id=$('active-widget-id-input').value,i=state.widgetOrder.indexOf(id),j=i+(direction==='up'?-1:1);if(i<0||j<0||j>=state.widgetOrder.length){closeModal('modal-widget-order');return}[state.widgetOrder[i],state.widgetOrder[j]]=[state.widgetOrder[j],state.widgetOrder[i]];reorder();closeModal('modal-widget-order');openModal('modal-save-revert')});bind('btn-save-layout','click',()=>{save();closeModal('modal-save-revert');toast('Layout saved')});bind('btn-revert-layout','click',()=>{if(priorOrder)state.widgetOrder=priorOrder;reorder();closeModal('modal-save-revert')});
 // Local-only storage notice: browser localStorage is not encrypted or cloud-synced.
 const storageNotice=document.querySelector('#widget-bills .text-center span');if(storageNotice)storageNotice.textContent='Data is account-scoped; see cloud sync status for details.';$('auth-subtitle').textContent='Local browser account; not cloud-secured.';updateBiometricUI();calcPreview();render()}
@@ -1132,7 +1208,7 @@ window.addEventListener('DOMContentLoaded',init);
     $auth('forgot-password-btn').addEventListener('click', async e => {
       e.preventDefault(); e.stopImmediatePropagation();
       if (!client) { notify('Configure Supabase first.', true); return; }
-      const email = username.value.trim() || prompt('Enter the email address for your FlowPay account:');
+      const email = username.value.trim() || (await flowpayPrompt('Enter the email address for your FlowPay account:'));
       if (!email) return;
       const {error} = await client.auth.resetPasswordForEmail(email, {redirectTo:location.origin + '/'});
       notify(error ? error.message : 'If this email is registered, you will receive a password reset link.', !!error);
@@ -1160,7 +1236,7 @@ window.addEventListener('DOMContentLoaded',init);
       // Supabase recovery links may land on the home page with recovery session.
       const url = new URL(location.href);
       if (url.searchParams.get('type') === 'recovery' || location.hash.includes('type=recovery')) {
-        const pw = prompt('Enter your new FlowPay password (at least 8 characters):');
+        const pw = (await flowpayPrompt('Enter your new FlowPay password (at least 8 characters):', 'password'));
         if (pw) { const {error:resetError} = await client.auth.updateUser({password:pw}); notify(resetError ? resetError.message : 'Password updated.', !!resetError); }
       }
     } catch(err) { gate(null); notify('Supabase setup error: ' + err.message, true); }
@@ -1320,7 +1396,7 @@ window.addEventListener('DOMContentLoaded',init);
         return;
       }
     }
-    if (!confirm('Start with an EMPTY FlowPay account? This will replace ONLY the earlier cloud test record (if present), and enable automatic cloud sync. Do not continue if you have financial data to preserve.')) return;
+    if (!(await flowpayConfirm('Start with an EMPTY FlowPay account? This will replace ONLY the earlier cloud test record (if present), and enable automatic cloud sync. Do not continue if you have financial data to preserve.'))) return;
     freshButton.disabled = true;
     importButton.disabled = true;
     setStatus('Checking cloud record before initializing…');
@@ -1359,7 +1435,7 @@ window.addEventListener('DOMContentLoaded',init);
     if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy)) {
       setStatus('No valid old browser data found. Nothing was uploaded.');return;
     }
-    if (!confirm('This will back up your original browser data, then upload it to the currently signed-in account. If the cloud contains the test record, it will be replaced. Continue?')) return;
+    if (!(await flowpayConfirm('This will back up your original browser data, then upload it to the currently signed-in account. If the cloud contains the test record, it will be replaced. Continue?'))) return;
     const id=activeId,gen=generation;
     backup(legacy,'flowpay-original-browser-backup.json');
     importButton.disabled=true;
@@ -1454,7 +1530,7 @@ window.addEventListener('DOMContentLoaded',init);
   }
   withdrawButton.addEventListener('click', async () => {
     if (!currentUser || busy) return;
-    if (!window.confirm('Withdraw bank data permission? Existing stored test bank data and tokens will remain until you disconnect them.')) return;
+    if (!(await flowpayConfirm('Withdraw bank data permission? Existing stored test bank data and tokens will remain until you disconnect them.'))) return;
     const gen = generation;
     setBusy(true);
     try {
@@ -1955,12 +2031,12 @@ window.addEventListener('DOMContentLoaded',init);
       label(item,'div','Estimate only. Confirm the payer, amount and next payment date.','font-size:12px;color:#92400e;margin-bottom:8px');
       const approve=label(item,'button','Add next paycheck','background:#0d9488;color:white;border:0;padding:8px;border-radius:7px;margin-right:7px;cursor:pointer');
       const dismiss=label(item,'button','Dismiss','background:#475569;color:white;border:0;padding:8px;border-radius:7px;cursor:pointer');
-      const decide=action=>{
+      const decide=async action=>{
         if(!currentUser||currentUser!==window.flowpayActiveUserId)return;
         if(!Array.isArray(state.incomePatternDecisions))state.incomePatternDecisions=[];
         if(state.incomePatternDecisions.some(d=>d.key===p.key))return;
         if(action==='approved'){
-          if(!confirm('Add a projected paycheck of '+money(p.amount)+' from '+p.name+' on '+p.next+'? This adds only ONE future paycheck, not a recurring series.'))return;
+          if(!(await flowpayConfirm('Add a projected paycheck of '+money(p.amount)+' from '+p.name+' on '+p.next+'? This adds only ONE future paycheck, not a recurring series.')))return;
           state.paychecks.push({id:uid(),name:p.name+' (bank suggestion)',amount:p.amount,date:p.next,status:'potential'});
           log('Added projected paycheck from bank suggestion: '+p.name);
         }

@@ -78,8 +78,8 @@
         result.append(text('p',label+' · '+(checks?checks.counts[key]+' records':records?.[key]==null?'No saved category':'Saved category')));
       }
       const writers=guestRecovery.writerKeys(storage);
-      if(writers.length)result.append(action('Recover an interrupted write',()=>{
-        if(!window.confirm('Close every other FlowPay tab before continuing. Confirm that this is the only FlowPay tab using these records.'))return;
+      if(writers.length)result.append(action('Recover an interrupted write',async ()=>{
+        if(!(await flowpayConfirm('Close every other FlowPay tab before continuing. Confirm that this is the only FlowPay tab using these records.')))return;
         guestRecovery.clearInterruptedWriter(storage,writers);
         location.reload();
       }));
@@ -160,12 +160,12 @@
           panel.append(label);
         }
       }
-      function apply(selected){
+      async function apply(selected){
         if(!preview||preview.data!==data)throw Error('Open a new preview first.');
         const target=selected===null?data.records:{...base,...Object.fromEntries(selected.map(k=>[k,data.records[k]]))};
         const changed=guestRecovery.keys.filter(k=>target[k]!==base[k]);
         if(!changed.length){setStatus('The selected records already match.');return;}
-        if(!window.confirm('Replace the selected saved workspace categories with this backup? A local recovery snapshot will be created first.'))return;
+        if(!(await flowpayConfirm('Replace the selected saved workspace categories with this backup? A local recovery snapshot will be created first.')))return;
         return guestRecovery.locked(()=>{
           if(guestRecovery.restore(storage,base,target)){
             try{sessionStorage.setItem('flowpay-recovery-message','Workspace restored successfully.');}catch{}
@@ -188,7 +188,7 @@
       const password=el('password').value;
       el('password').value='';
       if(password&&password.length<12)throw Error('Use an encryption password with at least 12 characters.');
-      if(!password&&!window.confirm('Download an unencrypted file containing private financial information?'))return;
+      if(!password&&!(await flowpayConfirm('Download an unencrypted file containing private financial information?')))return;
       const records=guestRecovery.capture(storage);
       const data=await guestRecovery.encode(records,password,document.documentElement.dataset.guestVersion);
       const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
@@ -196,7 +196,7 @@
       a.href=url;
       a.download='flowpay-workspace-'+day()+(password?'-encrypted':'')+'.json';
       a.click();
-      if(window.confirm('Confirm once you have saved this backup file. This allows a change if the workspace is too large for a local snapshot.'))guestRecovery.rememberDownload(records);
+      if((await flowpayConfirm('Confirm once you have saved this backup file. This allows a change if the workspace is too large for a local snapshot.')))guestRecovery.rememberDownload(records);
       setTimeout(()=>URL.revokeObjectURL(url),1000);
       try{savePrefs({...prefs(),last:new Date().toISOString()});health();}
       catch{setStatus('Backup generated. Browser storage could not save its date.');return;}

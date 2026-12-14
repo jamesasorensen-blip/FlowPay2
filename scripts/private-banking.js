@@ -60,7 +60,7 @@
     return node;
   };
   let ready = false, busy = false, revision = 0, factorId;
-  let dirty = false, writing = false, conflict = false, saveTimer;
+  let dirty = false, writing = null, conflict = false, saveTimer;
   let accounts = [], transactions = new Map(), usage, visibleCount = 40, lastRead = 0;
   let consent = false;
   let sessionGeneration = 0;
@@ -84,6 +84,7 @@
   function resetView() {
     ready = false;
     sessionGeneration++;
+    document.querySelector('.flowpay-confirmation[open]')?.close('cancel');
     clearTimeout(saveTimer);
     delete document.documentElement.dataset.bankingAuthorized;
     field('content').hidden = true;
@@ -121,28 +122,38 @@
     saveTimer = setTimeout(flush, 300);
   }
   window.privateBudgetChanged = persistSoon;
-  async function flush() {
-    if (!ready || !dirty || writing || conflict) return;
-    writing = true;
-    dirty = false;
+  function flush() {
+    if (writing) return writing;
+    if (!ready || conflict) return Promise.resolve(false);
+    if (!dirty) return Promise.resolve(true);
     const generation = sessionGeneration;
+    writing = writePending(generation).finally(() => { writing = null; });
+    return writing;
+  }
+  window.privateConfirmSave = flush;
+  async function writePending(generation) {
     try {
-      const records = Object.fromEntries(Object.entries(privateStorage.snapshot()).filter(([key]) =>
-        /^flowpay_guest_v2:/.test(key) && !/:(autosave-backup|journal|writer-lock|snapshots)$/.test(key)));
-      const result = await api('/user-data', 'PUT', {revision, data:{records}});
-      if (generation !== sessionGeneration) return;
-      revision = result.revision;
+      while (dirty && ready && generation === sessionGeneration) {
+        dirty = false;
+        const records = Object.fromEntries(Object.entries(privateStorage.snapshot()).filter(([key]) =>
+          /^flowpay_guest_v2:/.test(key) && !/:(autosave-backup|journal|writer-lock|snapshots)$/.test(key)));
+        const result = await api('/user-data', 'PUT', {revision, data:{records}});
+        if (generation !== sessionGeneration) return false;
+        revision = result.revision;
+      }
       document.getElementById('guest-save-status').textContent = 'Saved to private workspace';
+      retries.hidden = true;
+      return true;
     } catch (error) {
-      if (generation !== sessionGeneration) return;
+      if (generation !== sessionGeneration) return false;
       dirty = true;
       conflict = error.httpStatus === 409;
       const badge = document.getElementById('guest-save-status');
       badge.textContent = conflict ? 'Unsaved changes. Another tab changed this workspace.' : 'Unsaved changes. Retry saving.';
       status(badge.textContent);
       retries.hidden = false;
-    } finally { writing = false; }
-    if (dirty && !conflict && retries.hidden) persistSoon('budget');
+      return false;
+    }
   }
   const retries = btn(root, 'Retry saving', () => {
     if (conflict) { status('This tab has unsaved edits. Review them before reloading the workspace.'); return; }
@@ -273,7 +284,7 @@
     });
   };
   field('logout').onclick = () => void run(async () => {
-    if ((dirty || writing) && !confirm('Changes are still unsaved. Sign out and discard them?')) return;
+    if ((dirty || writing) && !(await flowpayConfirm('Changes are still unsaved. Sign out and discard them?'))) return;
     resetView();
     sessionStorage.removeItem(oauthKey);
     let revoked = false;
@@ -496,13 +507,13 @@
       })).disabled = !usage.banking_enabled;
       btn(actions,'Reconnect', () => void run(() => openLink(item.id))).disabled = !usage.banking_enabled;
       btn(actions,'Disconnect', () => void run(async () => {
-        if (!confirm('Disconnect this bank and remove its imported records?')) return;
+        if (!(await flowpayConfirm('Disconnect this bank and remove its imported records?'))) return;
         await api('/bank-connections/'+item.id,'DELETE');
         await readBank();
         status('Bank disconnected.');
       })).disabled = !usage.banking_enabled;
       if (usage.live_enabled) btn(actions,'Request live bank balance', () => void run(async () => {
-        if (!confirm('Request a fresh balance for up to $0.10? This may leave transaction history unchanged.')) return;
+        if (!(await flowpayConfirm('Request a fresh balance for up to $0.10? This may leave transaction history unchanged.'))) return;
         const result = await api('/live-balance','POST',{connection_id:item.id,confirmed:true});
         await readBank();
         status('Fresh balance · '+result.balances.map(a => a.name+': '+format(a.current,a.currency)).join(' · '));
@@ -541,8 +552,8 @@
       if (a.type !== 'depository' || a.currency !== 'USD') continue;
       if (source?.id === a.id) line(row,'Used for Available Funds. Includes any holds reflected in the stored balance.');
       if (selected?.id === a.id) line(row,'Selected for this budget.');
-      else btn(row,'Use for reconciliation', () => {
-        if (state.bankAccountId && !confirm('Switch the reconciliation account? Review open entries before changing accounts.')) return;
+      else btn(row,'Use for reconciliation', async () => {
+        if (state.bankAccountId && !(await flowpayConfirm('Switch the reconciliation account? Review open entries before changing accounts.'))) return;
         const before = structuredClone(state);
         if (state.bankAnchor) state.balance = model.cashEstimate(state, transactions);
         delete state.bankAnchor;

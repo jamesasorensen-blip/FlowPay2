@@ -328,7 +328,7 @@
       edit('Log received refund',[
         ['date','Received date','date',true],['method','Refund method',methods,true],['amount','Actual amount ($)',moneyField,true],
         ['reference','Refund reference']
-      ],{date:day(),method:methods[0]},data => {
+      ],{date:day(),method:methods[0]},async data => {
         const value = cents(data.amount);
         if (!dateOK(data.date) || data.date < purchase.date || data.date > day() ||
             (!value && data.method !== 'Exchange')) throw Error('Enter a valid received date and amount.');
@@ -337,7 +337,7 @@
           throw Error('This refund reference is already registered for the purchase.');
         }
         if (!data.reference && item.receipts.some(r => r.amount === value && r.date === data.date && r.method === data.method) &&
-            !window.confirm('A matching receipt exists. Confirm this is a separate refund.')) return false;
+            !(await flowpayConfirm('A matching receipt exists. Confirm this is a separate refund.'))) return false;
         const receipt = {...data,id:crypto.randomUUID(),amount:value};
         return update({...purchase,returns:purchase.returns.map(row => row.id === item.id ?
           {...row,receipts:[...row.receipts,receipt]} : row)});
@@ -495,8 +495,8 @@
             p.condition,p.payment,p.reference].filter(Boolean).join(' · ')),
           text('p',eligibility(p,today) + (deadline(p) ? ' · Return deadline ' + guestFormatDate(deadline(p)) : '')),
           action('Edit purchase',() => purchaseEditor(p)),action('Start return',() => returnEditor(p)),
-          action('Add warranty',() => warrantyEditor(p)),action('Delete purchase',() => {
-            if (window.confirm('Delete this purchase and its return and warranty records? Existing budget transactions will remain.')) {
+          action('Add warranty',() => warrantyEditor(p)),action('Delete purchase',async () => {
+            if ((await flowpayConfirm('Delete this purchase and its return and warranty records? Existing budget transactions will remain.'))) {
               save({...book,purchases:book.purchases.filter(row => row.id !== p.id)});
             }
           }));
@@ -535,8 +535,8 @@
             text('p',[warranty.provider,guestFormatDate(warranty.start) + ' to ' + guestFormatDate(warranty.end),
               warranty.status,warranty.reference].filter(Boolean).join(' · ')),
             action('Edit warranty',() => warrantyEditor(p,warranty)),
-            action('Delete warranty',() => {
-              if (window.confirm('Delete this warranty?')) update({...p,warranties:p.warranties.filter(w => w.id !== warranty.id)});
+            action('Delete warranty',async () => {
+              if ((await flowpayConfirm('Delete this warranty?'))) update({...p,warranties:p.warranties.filter(w => w.id !== warranty.id)});
             }));
           if (policyLink(warranty.policy)) box.append(external('Warranty policy',warranty.policy));
           card.append(box);

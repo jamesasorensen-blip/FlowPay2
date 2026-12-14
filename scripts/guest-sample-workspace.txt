@@ -194,7 +194,7 @@ function guestFullSample() {
 async function guestReplaceWorkspace(withSample) {
   const message = withSample ? 'Replace all current workspace records with fictional sample data?' :
     'Clear all financial records in this guest workspace?';
-  if (!window.confirm(message+' A recovery checkpoint will be saved first.')) return;
+  if (!(await flowpayConfirm(message+' A recovery checkpoint will be saved first.'))) return;
   try {
     await guestRecovery.locked(()=>{
       const current=guestRecovery.capture(localStorage);

@@ -32,7 +32,7 @@
     }
     async function commitActivity(a,tx,budgetDelta,debtDelta,billKey,confirmation,validate) {
       if (a.events.some(event=>event.id===tx.id)) throw Error('This transaction is already recorded.');
-      if (!window.confirm(confirmation)) return false;
+      if (!(await flowpayConfirm(confirmation))) return false;
       return ledger(()=>{
         const related=validate?.();
         const saved=state.manualTransactions?.find(row=>row.id===tx.id);

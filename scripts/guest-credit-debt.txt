@@ -62,8 +62,8 @@
     function put(list,item) {
       return save({...book,[list]:[...book[list].filter(a=>a.id!==item.id),item]});
     }
-    function remove(list,id) {
-      if (window.confirm('Delete this tracking record?')) save({...book,[list]:book[list].filter(a=>a.id!==id)});
+    async function remove(list,id) {
+      if ((await flowpayConfirm('Delete this tracking record?'))) save({...book,[list]:book[list].filter(a=>a.id!==id)});
     }
     const editor=document.createElement('dialog');
     editor.className='guest-dialog';

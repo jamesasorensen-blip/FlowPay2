@@ -129,8 +129,8 @@
       const mpg=ft.mpgFields.map(key=>vehicle[key]===null?'—':vehicle[key]/1000);
       panel.append(label,node('p',mpg.join(' / ')+' MPG (city / highway / combined) · '+vehicle.source+
         ' · '+vehicle.capacity/1000+' gal tank · '+vehicle.grade),button('Edit vehicle',()=>vehicleEditor(vehicle)),
-        button('Delete vehicle',()=>{
-          if(!confirm('Delete this vehicle profile?'))return;
+        button('Delete vehicle',async ()=>{
+          if(!(await flowpayConfirm('Delete this vehicle profile?')))return;
           const vehicles=data.vehicles.filter(row=>row.id!==vehicle.id);
           fuelWrite({...data,vehicles,activeVehicleId:vehicles[0]?.id??''});
         }));

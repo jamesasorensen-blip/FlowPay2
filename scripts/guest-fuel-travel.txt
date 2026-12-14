@@ -37,13 +37,13 @@
         ...ft.grades.map((grade,index) => ['price'+index,grade+' price per gallon',decimalField]),
         ['custom','Custom fuel grade'], ['customPrice','Custom price per gallon',decimalField]);
       edit(existing ? 'Edit gas station' : 'Add gas station',fields,
-        existing ?? {state:'',category:'Unspecified'}, values => {
+        existing ?? {state:'',category:'Unspecified'}, async values => {
           const data = fuelData();
           const {name,state,city,address,zip} = values;
           const station = {id:existing?.id ?? id(), name,state,city,address,zip,
             favorite:existing?.favorite ?? false, archived:false};
           if (data.stations.some(row => ft.duplicateStation(row,station)) &&
-              !confirm('A station already uses this address. Save this station anyway?')) return false;
+              !(await flowpayConfirm('A station already uses this address. Save this station anyway?'))) return false;
           let next = {...data, stations:[...data.stations.filter(row => row.id !== station.id),station]};
           if (!existing) {
             if (!!values.custom !== !!values.customPrice) throw Error('Enter both the custom grade and its price.');
@@ -219,8 +219,8 @@
           actions.append(button('Report price',()=>recordFuel(station,false)),button('Log purchase',()=>recordFuel(station,true)),
             button('Edit station',()=>stationEditor(station)),
             button(station.favorite?'Remove favorite':'Favorite station',()=>fuelWrite({...data,stations:data.stations.map(row=>row.id===station.id?{...row,favorite:!row.favorite}:row)})),
-            button('Delete station',()=>{
-              if(confirm('Remove this station from your list? Its price and purchase history will be kept.'))
+            button('Delete station',async ()=>{
+              if((await flowpayConfirm('Remove this station from your list? Its price and purchase history will be kept.')))
                 fuelWrite({...data,stations:data.stations.map(row=>row.id===station.id?{...row,archived:true}:row)});
             }));
           item.append(actions);results.append(item);
@@ -242,8 +242,8 @@
         if (difference!==null) entry.append(node('p',difference===0?'Same cost at the previous price.':
           dollars(Math.abs(difference))+(difference<0?' saved':' extra')+' at this volume.'));
         if (state.manualTransactions?.some(row=>String(row.id)==='fuel-purchase:'+item.id)) entry.append(node('p','Recorded in Transactions.'));
-        else entry.append(button('Record as expense',()=>{
-          if (!confirm('Record '+dollars(total)+' in Transactions and subtract it from your budget balance?')) return;
+        else entry.append(button('Record as expense',async ()=>{
+          if (!(await flowpayConfirm('Record '+dollars(total)+' in Transactions and subtract it from your budget balance?'))) return;
           const next=ft.post(state,item,station);
           guestStorage.setItem('budget',JSON.stringify(next));
           state=next;

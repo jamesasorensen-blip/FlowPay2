@@ -172,7 +172,7 @@ function initGuestPaychecks(){
   catch{paycheckError('Paycheck could not be saved. Reload before trying again.');return false;}
   state=next;render();return true;
  }
- form.addEventListener('submit',event=>{
+ form.addEventListener('submit',async event=>{
   event.preventDefault();
   clearPaycheckError();
   const id=field('id').value,name=field('name').value.trim(),amount=field('amount').valueAsNumber,dateValue=field('date').value,status=field('type').value;
@@ -183,16 +183,16 @@ function initGuestPaychecks(){
   if(!['actual','potential'].includes(status)){paycheckError('Choose Expected or Potential.',field('type'));return}
   const next=structuredClone(state),p=next.paychecks.find(p=>String(p.id)===id);
   if(id&&(!p||p.status==='received')){paycheckError('This paycheck is no longer editable here.');return}
-  if(next.paychecks.some(q=>String(q.id)!==id&&q.name===name&&Math.round(q.amount*100)===cents&&q.date===dateValue&&q.status===status)&&!window.confirm('A matching paycheck exists. Save another?'))return;
+  if(next.paychecks.some(q=>String(q.id)!==id&&q.name===name&&Math.round(q.amount*100)===cents&&q.date===dateValue&&q.status===status)&&!(await flowpayConfirm('A matching paycheck exists. Save another?')))return;
   if(p)Object.assign(p,{name,amount:cents/100,date:dateValue,status});else next.paychecks.push({id:uid(),name,amount:cents/100,date:dateValue,status});
   if(persistPaychecks(next)){
    field('saved').textContent=(status==='actual'?'Expected':'Potential')+' paycheck saved for '+guestFormatDate(dateValue)+'.';
    modal.close();
   }
  });
- document.getElementById('guest-pay-delete').addEventListener('click',()=>{
+ document.getElementById('guest-pay-delete').addEventListener('click',async ()=>{
   const id=document.getElementById('guest-pay-id').value;
-  if(!id||!confirm('Delete this paycheck?'))return;
+  if(!id||!(await flowpayConfirm('Delete this paycheck?')))return;
   const next=structuredClone(state),p=next.paychecks.find(p=>String(p.id)===id);
   if(!p||p.status==='received'){toast('This paycheck is no longer editable here.',true);return;}
   next.paychecks=next.paychecks.filter(p=>String(p.id)!==id);
