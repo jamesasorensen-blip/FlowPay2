@@ -26,8 +26,9 @@
     <button type="button" class="fp-ui-btn" id="private-check-session" hidden>Check session approval</button>
     <button type="button" class="fp-ui-btn fp-primary" id="private-approve" hidden>Approve this device session</button>
     <div id="private-content" hidden>
+      <details id="private-banking-tools"><summary>Banking tools</summary>
       <p id="private-estimate"></p>
-      <details open><summary>Bank connections</summary>
+      <details><summary>Bank connections</summary>
         <div class="bank-actions">
           <label><input type="checkbox" id="private-consent"> Allow FlowPay to securely store balances and transactions from the accounts I select.</label>
           <button type="button" class="fp-ui-btn fp-primary" id="private-connect">Connect a bank</button>
@@ -38,6 +39,7 @@
       <details><summary>Bank transactions and reconciliation</summary><div id="private-transactions"></div></details>
       <details><summary>Reconciliation history</summary><div id="private-history"></div></details>
       <details><summary>Plaid usage</summary><div id="private-usage"></div></details>
+      </details>
     </div>`;
   document.body.prepend(root);
   const field = id => root.querySelector('#private-' + id);
@@ -88,6 +90,7 @@
     field('approve').hidden = true;
     privateStorage.clear();
     privateTabStorage.clear();
+    try { sessionStorage.removeItem(guestLocationKey); } catch {}
     transactions.clear();
     accounts = [];
     dirty = false;
@@ -213,6 +216,12 @@
     reorder();
     render();
     renderGuestActivity();
+    root.querySelectorAll('details').forEach(section => { section.open = false; });
+    for (const id of ['private-budgeting-tools', 'guest-workspace-guide']) {
+      const section = document.getElementById(id);
+      if (section) section.open = false;
+    }
+    document.dispatchEvent(new Event('private-banking-authorized'));
     status('Private workspace ready.');
     try { await readBank(); }
     finally {
@@ -646,5 +655,22 @@
         ...(manual ? {manualSignature:model.manualSignature(manual)} : {})});
     };
   }
-  document.addEventListener('DOMContentLoaded', () => void run(authorize));
+  document.addEventListener('DOMContentLoaded', () => {
+    const banner = document.getElementById('guest-banner');
+    const heading = banner.querySelector('strong');
+    const panel = document.createElement('details');
+    panel.id = 'private-budgeting-tools';
+    const summary = document.createElement('summary');
+    summary.textContent = heading.textContent;
+    const dismiss = document.getElementById('guest-banner-dismiss');
+    dismiss.addEventListener('click', event => {
+      event.stopImmediatePropagation();
+      panel.open = false;
+    }, {capture: true});
+    banner.firstElementChild.remove();
+    panel.append(summary, ...banner.childNodes);
+    banner.append(panel);
+    document.getElementById('guest-settings-guide')?.addEventListener('click', () => { panel.open = true; });
+    void run(authorize);
+  });
 })();

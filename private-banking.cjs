@@ -27,6 +27,15 @@ function configurePrivateBanking(env) {
     return html.replace(marker, () => value);
   }
   let html = template.replaceAll('localStorage', 'privateStorage').replaceAll('sessionStorage', 'privateTabStorage');
+  html = replace(html, "const guestLocationKey = 'flowpay_guest_v2:current-view';",
+    "const guestLocationKey = 'flowpay-private-banking:current-view';");
+  html = replace(html, 'privateTabStorage.getItem(guestLocationKey)', 'sessionStorage.getItem(guestLocationKey)');
+  html = replace(html, 'privateTabStorage.setItem(guestLocationKey,', 'sessionStorage.setItem(guestLocationKey,');
+  html = html.replace(/\r\n/g, '\n');
+  html = replace(html, '// Allow every feature to mount its view and register its page switch handler.\n    setTimeout(() => {',
+    "// Restore the page after the private workspace has loaded.\n    document.addEventListener('private-banking-authorized', () => {");
+  html = replace(html, 'guestFinishRestoringLocation();\n      }\n    }, 0);',
+    'guestFinishRestoringLocation();\n      }\n    });');
   html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
   html = html.replace(/<script src="https:\/\/cdn\.tailwindcss\.com"><\/script>\s*<script>\s*tailwind\.config = \{[\s\S]*?<\/script>/,
     '<link rel="stylesheet" href="/private-assets/css/tailwind.css">');
@@ -85,6 +94,8 @@ function configurePrivateBanking(env) {
     .dark .private-paycheck-shortcut .fa-calculator {color:#6ee7b7}
     #private-banking h2 {font-size:1.15rem;font-weight:700;margin-top:.7rem}
     #private-banking summary {cursor:pointer;padding:.65rem 0}
+    #private-banking-tools > summary,#private-budgeting-tools > summary {cursor:pointer;font-weight:700}
+    #private-budgeting-tools > summary {padding:.25rem 0}
     #private-banking [hidden] {display:none!important}
     #guest-sample,#guest-load-full-sample,#guest-restore,[data-page="data-recovery"],
     [data-guest-guide-page="data-recovery"],#guest-settings-recovery {display:none!important}
