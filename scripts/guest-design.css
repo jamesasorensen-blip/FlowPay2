@@ -756,6 +756,7 @@ body:has(#fp-dock) {
 .guest-finance-feature[data-tone="shortfall"] strong { color: var(--guest-negative-on-navy); }
 .guest-finance-feature[data-tone="pending"] strong { color: #fbd38a; }
 .guest-finance-metric { overflow-wrap: anywhere; padding: .75rem 0; }
+#view-purchase-planner [data-summary] .guest-finance-feature { padding: var(--guest-space); }
 .guest-finance-metric strong { display: block; font-weight: 700; font-variant-numeric: tabular-nums; }
 .guest-finance-metric:not(.guest-finance-feature) strong { font-size: var(--guest-amount); }
 .guest-finance-metric:not(.guest-finance-feature)[data-tone="shortfall"] strong { color: var(--guest-negative); }
