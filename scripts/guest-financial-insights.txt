@@ -283,12 +283,54 @@
     document.addEventListener('guest-statement-updated',()=>{
       if(!view.classList.contains('hidden'))renderInsights();
     });
+    const toolsLink = link.cloneNode(true);
+    toolsLink.dataset.page = 'additional-tools';
+    toolsLink.querySelector('span').textContent = 'Additional Tools';
+    toolsLink.querySelector('i').classList.replace('fa-chart-column','fa-toolbox');
+    link.after(toolsLink);
+    const tools = document.createElement('section');
+    tools.id = 'view-additional-tools';
+    tools.className = 'app-view guest-tool hidden space-y-4';
+    tools.innerHTML = `
+      <header class="additional-tools-header">
+        <h1 id="additional-tools-title" tabindex="-1">Additional Tools</h1>
+        <label for="additional-tools-month">Pay and shift month
+          <input id="additional-tools-month" type="month" required>
+        </label>
+      </header>
+      <details class="additional-tools-info">
+        <summary><span class="additional-tools-info-icon" aria-hidden="true">i</span> How these tools work</summary>
+        <div>
+          <p><strong>Hourly take-home.</strong> FlowPay divides the take-home pay you received in the selected month by the hours you logged for the same employer. For example, $600 received across 40 logged hours gives an estimate of $15 per hour. If a paycheck covers shifts from another month, the estimate can be misleading.</p>
+          <p><strong>Paycheck verification.</strong> Pick a received paycheck and enter the net pay you expected from your estimate or pay stub. If you expected $650 and received $590, FlowPay shows that it was $60 below your estimate. Use the difference to decide what to check on your pay stub.</p>
+        </div>
+      </details>`;
+    view.after(tools);
+    const toolPeriod = tools.querySelector('input');
+    const renderWork = guestMountAdditionalTools(tools);
+    function renderAdditionalTools() {
+      const today = day();
+      toolPeriod.max = today.slice(0,7);
+      if (!toolPeriod.value || toolPeriod.value > toolPeriod.max) toolPeriod.value = toolPeriod.max;
+      renderWork(insightsRows(state), toolPeriod.value, today);
+    }
+    toolPeriod.addEventListener('change', renderAdditionalTools);
+    document.addEventListener('guest-statement-updated', () => {
+      if (!tools.classList.contains('hidden')) renderAdditionalTools();
+    });
+    toolsLink.addEventListener('click', () => {
+      switchPage('additional-tools');
+      tools.querySelector('h1').focus();
+    });
     const originalSwitch = switchPage;
     switchPage = function (page) {
       originalSwitch(page);
       if (page === 'financial-insights') {
         document.getElementById('header-page-title').textContent = 'Financial Insights';
         renderInsights();
+      } else if (page === 'additional-tools') {
+        document.getElementById('header-page-title').textContent = 'Additional Tools';
+        renderAdditionalTools();
       }
     };
     link.addEventListener('click', () => {

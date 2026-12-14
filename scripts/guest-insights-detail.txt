@@ -56,7 +56,7 @@ function guestMountInsightDetails(view) {
     <form data-classify class="flex flex-wrap gap-3 items-end">
       <label>Recorded expense <select data-expense class="block rounded p-2 bg-slate-100 dark:bg-slate-700" required></select></label>
       <label>Category <input data-expense-category maxlength="60" class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
-      <button type="submit" class="fp-ui-btn">Save category</button>
+      <button type="submit" class="fp-ui-btn fp-primary">Save category</button>
     </form>
     <p data-category-status class="text-sm" role="status"></p></details>
     <details class="guest-projection-options"><summary>Spending trends and annual summary</summary>
@@ -149,7 +149,7 @@ function guestMountInsightDetails(view) {
       }
       el('category-status').textContent = value ? 'Category saved for Financial Insights.' : 'Custom category removed.';
     } catch {
-      el('category-status').textContent = 'Category could not be saved. Open Financial Insights again before retrying.';
+      el('category-status').textContent = 'Category could not be saved. Reopen Additional Tools before retrying.';
     }
   };
   el('export').onclick = () => {
@@ -166,7 +166,6 @@ function guestMountInsightDetails(view) {
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const renderWork = guestMountInsightWork(view);
   function drawDetails() {
     const categorized = currentRows.map(row => row.kind === 'expense' && annotations?.has(row.transactionId)
       ? {...row,category:annotations.get(row.transactionId)} : row);
@@ -197,15 +196,16 @@ function guestMountInsightDetails(view) {
     el('classify').querySelector('button').disabled = !annotations || expense.options.length < 2;
     el('category-status').textContent = annotations ? '' : 'Saved categories could not be read. They were left unchanged.';
     drawDetails();
-    renderWork(rows, selected, date);
   };
 }
 
-function guestMountInsightWork(view) {
+function guestMountAdditionalTools(view) {
   const work = document.createElement('article');
-  work.className = 'guest-surface space-y-4';
+  work.className = 'additional-tools-grid';
   work.innerHTML = `
-    <h2 class="text-lg font-bold">Work shifts and hourly earnings</h2>
+    <section class="additional-tool additional-tool-shifts" aria-labelledby="tool-shifts-title">
+    <h2 id="tool-shifts-title">Work shifts and hourly earnings</h2>
+    <p>Log completed shifts to see your time worked and estimated take-home pay per hour for each employer.</p>
     <form class="grid sm:grid-cols-2 gap-3" data-shift>
       <label>Employer <input name="employer" maxlength="120" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
       <label>Shift date <input name="date" type="date" required class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
@@ -215,20 +215,23 @@ function guestMountInsightWork(view) {
       <label data-duration hidden>Hours worked <input name="hours" type="number" inputmode="numeric" min="0" max="23" step="1" required disabled class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
       <label data-duration hidden>Additional minutes worked <input name="minutes" type="number" inputmode="numeric" min="0" max="59" step="1" required disabled class="block w-full rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
       <div class="flex flex-wrap items-end gap-2">
-        <button type="submit" class="fp-ui-btn">Save shift</button>
+        <button type="submit" class="fp-ui-btn fp-primary">Save shift</button>
         <button type="button" data-cancel-shift class="fp-ui-btn" hidden>Cancel edit</button>
       </div>
     </form>
     <p data-work-status role="status"></p>
-    <p class="text-sm">Hourly take-home divides received pay by logged work hours for the same employer and month. Pay dates and work periods can differ.</p>
     <div data-work-list></div>
-    <h3 class="font-semibold">Paycheck verification</h3>
+    </section>
+    <section class="additional-tool additional-tool-paycheck" aria-labelledby="tool-paycheck-title">
+    <h2 id="tool-paycheck-title">Paycheck verification</h2>
+    <p>Compare a recorded paycheck with the amount you expected to receive after taxes and deductions.</p>
     <form data-verify class="flex flex-wrap items-end gap-3">
       <label>Received paycheck <select data-paycheck required class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></select></label>
       <label>Expected take-home <input data-expected type="number" inputmode="decimal" required min="0" step="0.01" class="block rounded p-2 bg-slate-100 dark:bg-slate-700"></label>
-      <button type="submit" class="fp-ui-btn">Compare paycheck</button>
+      <button type="submit" class="fp-ui-btn fp-primary">Compare paycheck</button>
     </form>
-    <p data-verify-result role="status"></p>`;
+    <p data-verify-result role="status"></p>
+    </section>`;
   view.append(work);
   const el = name => work.querySelector('[data-' + name + ']');
   const shift = el('shift'), paycheck = el('paycheck');
@@ -287,7 +290,7 @@ function guestMountInsightWork(view) {
       draw();
       return true;
     } catch {
-      el('work-status').textContent = 'Shifts could not be saved. Open Financial Insights again before retrying.';
+      el('work-status').textContent = 'Shifts could not be saved. Reopen Additional Tools before retrying.';
       return false;
     }
   }
@@ -372,7 +375,8 @@ function guestMountInsightWork(view) {
     received = rows.filter(row => row.kind === 'income' && typeof row.employer === 'string' && row.employer.trim() && row.date.startsWith(month + '-') && row.date <= today);
     paycheck.replaceChildren(new Option('Choose a paycheck', ''), ...received.map((row, i) =>
       new Option(row.date + ' · ' + row.employer + ' · ' + money(row.cents / 100), String(i))));
-    el('verify-result').textContent = '';
+    el('verify').querySelector('button').disabled = !received.length;
+    el('verify-result').textContent = received.length ? '' : 'No received paychecks with an employer recorded for this month.';
     shift.elements.date.max = today;
     changeShiftMode();
     el('work-status').textContent = '';

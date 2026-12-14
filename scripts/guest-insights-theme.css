@@ -75,3 +75,54 @@
 .insight-category-credit { background: var(--guest-positive); }
 
 .insight-history-label { flex: 0 0 min(8rem, 65%); min-inline-size: 0; overflow-wrap: anywhere; }
+
+/* Additional Tools uses the workspace palette in light and dark themes. */
+.additional-tools-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.additional-tools-header h1 { font-size: var(--guest-heading); font-weight: 700; }
+.additional-tools-header label { display: grid; gap: .3rem; }
+.additional-tools-info {
+  background: var(--guest-action-surface);
+  border: 1px solid var(--guest-border);
+  border-radius: var(--guest-radius);
+  padding: .85rem 1rem;
+}
+.additional-tools-info summary { cursor: pointer; font-weight: 650; }
+.additional-tools-info-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  margin-inline: .25rem;
+  color: var(--guest-planning);
+}
+.additional-tools-info p { margin-top: .7rem; max-width: 78ch; }
+.additional-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.additional-tool {
+  min-width: 0;
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--guest-border);
+  border-top: 4px solid var(--guest-planning);
+  border-radius: var(--guest-radius);
+  background: var(--guest-surface);
+}
+.additional-tool-shifts { border-top-color: var(--guest-positive); }
+.additional-tool h2 { font-size: 1.2rem; font-weight: 700; color: var(--guest-planning); }
+.additional-tool-shifts h2 { color: var(--guest-positive); }
+.additional-tool > p { color: var(--guest-muted); }
+.additional-tool form label { min-width: 0; }
+.additional-tool :is(input,select) { max-width: 100%; }
