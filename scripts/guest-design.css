@@ -70,6 +70,9 @@ body {
   line-height: 1.2;
 }
 
+#app-sidebar:not(.-translate-x-full) {
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+}
 #app-sidebar .nav-link[aria-current="page"] {
   background: var(--guest-primary);
   color: white;
