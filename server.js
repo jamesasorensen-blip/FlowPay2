@@ -21,7 +21,9 @@ if (privateBanking) {
     ['/private-banking.js', 'scripts/private-banking.js'],
     ['/private-banking-model.js', 'scripts/private-banking-model.js'],
     ['/private-assets/capital-one.svg', 'scripts/debt-logos/capital-one.svg'],
-    ['/private-assets/upstart.png', 'scripts/debt-logos/upstart.png']
+    ['/private-assets/upstart.png', 'scripts/debt-logos/upstart.png'],
+    ['/private-assets/planning/inter.woff2', 'scripts/vendor/planning-fonts/inter-latin-wght-normal.woff2'],
+    ['/private-assets/planning/manrope.woff2', 'scripts/vendor/planning-fonts/manrope-latin-wght-normal.woff2']
   ]);
   const vendorFiles = ['chart.js', 'supabase.js', 'css/tailwind.css', 'css/icons.css'];
   for (const font of ['fa-brands-400', 'fa-regular-400', 'fa-solid-900', 'fa-v4compatibility']) {
@@ -38,7 +40,11 @@ if (privateBanking) {
     res.set('Referrer-Policy', 'no-referrer');
     next();
   });
-  if (hostname === 'flowpay-private-banking-staging.onrender.com') {
+  if (privateBanking.preview) {
+    router.use(require('./private-beta-preview.cjs')(process.env, privateBanking.frontend));
+    router.get('/', (_req,res)=>res.redirect('/private-banking'));
+  }
+  if (!privateBanking.preview && hostname === 'flowpay-private-banking-staging.onrender.com') {
     const {installNotificationTest} = require('./notification-test.cjs');
     installNotificationTest(router, new URL(privateBanking.frontend).origin);
     for (const file of ['index.html', 'style.css', 'notify.js', 'worker.js', 'alerts.js']) {

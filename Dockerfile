@@ -17,7 +17,7 @@ COPY scripts/guest-payroll*.txt ./scripts/
 COPY scripts/guest-fuel-vehicles.txt scripts/guest-vehicle-catalog.json.gz ./scripts/
 COPY scripts/station-logos/*.svg ./scripts/station-logos/
 COPY scripts/guest-recovery-*.txt ./scripts/
-COPY scripts/guest-financial-accuracy.txt ./scripts/
+COPY scripts/guest-financial-accuracy.txt scripts/guest-money-planning.txt scripts/guest-planning-ui.txt ./scripts/
 COPY scripts/guest-financial-definitions.txt scripts/guest-card-mouse-actions.txt scripts/guest-bill-form.txt ./scripts/
 COPY scripts/guest-statement-model.txt scripts/guest-statement-ui.txt scripts/guest-statement.css ./scripts/
 RUN npm run build:guest && npm run build:private-assets
@@ -25,12 +25,13 @@ RUN npm run build:guest && npm run build:private-assets
 FROM node:24-alpine
 WORKDIR /app
 COPY scripts/debt-logos/ ./scripts/debt-logos/
+COPY scripts/vendor/planning-fonts/ ./scripts/vendor/planning-fonts/
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY --from=build /app/index.html /app/guest-demo.html /app/guest-fuel-averages.html /app/manifest.json /app/icon-192.png /app/icon-512.png /app/server.js /app/private-banking.cjs ./
 COPY --from=build /app/scripts/private-banking.js /app/scripts/private-banking-model.js ./scripts/
 COPY --from=build /app/.private-banking-assets ./.private-banking-assets
-COPY notification-test.cjs ./
+COPY notification-test.cjs private-beta-preview.cjs ./
 COPY notification-test ./notification-test
 EXPOSE 10000
 USER node

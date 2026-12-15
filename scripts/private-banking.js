@@ -4,7 +4,13 @@
   const model = privateBankingModel;
   const dbKey = 'flowpay-private-banking-auth';
   const oauthKey = 'flowpay-private-banking-link';
-  const auth = window.supabase.createClient(config.auth, config.publishableKey, {
+  const previewAuth = {
+    getSession: async () => ({data:{session:{}}}),
+    mfa:{getAuthenticatorAssuranceLevel: async()=>({data:{currentLevel:'aal2',
+      currentAuthenticationMethods:[{method:'password'},{method:'totp'}]}})},
+    onAuthStateChange(){}, signOut:async()=>({})
+  };
+  const auth = config.preview ? previewAuth : window.supabase.createClient(config.auth, config.publishableKey, {
     auth: {storage: sessionStorage, storageKey: dbKey, detectSessionInUrl: false}
   }).auth;
   const root = document.createElement('section');
@@ -42,7 +48,7 @@
       </details>
     </div>`;
   document.body.prepend(root);
-  const field = id => root.querySelector('#private-' + id);
+  const field = id => document.getElementById('private-' + id);
   const status = message => { field('status').textContent = message; };
   const btn = (parent, label, handler) => {
     const node = document.createElement('button');
@@ -70,7 +76,7 @@
     if (!session) throw Error('Sign in to continue.');
     const response = await fetch(config.api + path, {
       method, cache: 'no-store', redirect: 'error',
-      headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json'},
+      headers: {...(config.preview ? {} : {Authorization: 'Bearer ' + session.access_token}), 'Content-Type': 'application/json'},
       ...(data === undefined ? {} : {body: JSON.stringify(data)})
     });
     const body = await response.json();
@@ -217,7 +223,16 @@
     const saved = await api('/user-data');
     if (generation !== sessionGeneration) return;
     revision = saved.revision;
-    privateStorage.hydrate(saved.data?.records || {});
+    const records = saved.data?.records || {};
+    if (config.preview && saved.revision === 0 && !Object.keys(records).length) {
+      const sample = guestSample();
+      sample.balance = 2470;
+      sample.manualBalanceAt = new Date().toISOString();
+      sample.bankAccountId = 'preview-checking';
+      sample.moneyPlanning = guestMoneyPlanning.sample(day(),plusDays);
+      records['flowpay_guest_v2:budget'] = JSON.stringify(sample);
+    }
+    privateStorage.hydrate(records);
     loadGuestBudget();
     document.dispatchEvent(new Event('guest-budget-loaded'));
     ready = true;
@@ -233,7 +248,7 @@
       if (section) section.open = false;
     }
     document.dispatchEvent(new Event('private-banking-authorized'));
-    status('Private workspace ready.');
+    status('');
     try { await readBank(); }
     finally {
       if (new URLSearchParams(location.search).has('oauth_state_id')) setTimeout(() => void run(resumeLink),0);
@@ -427,6 +442,11 @@
   }
 
   async function openLink(connection) {
+    if (config.preview) {
+      await api('/reconnect-complete','POST',connection ? {connection_id:connection} : {});
+      await readBank();
+      return;
+    }
     if (!usage?.banking_enabled) throw Error('Bank connections are disabled.');
     await loadPlaidLink();
     if (!consent && !connection) {
@@ -479,14 +499,51 @@
     const unreviewed = [...transactions.values()].filter(tx => tx.account_id === state.bankAccountId &&
       !tx.pending && tx.currency === 'USD' && !model.validDecision(latest.get(tx.id), tx, state)).length;
     field('estimate').textContent = 'Estimated current balance ' + money(effectiveBalance()) +
-      ' · Daily Safe to Spend estimate ' + money(safeBreakdown().safe) +
-      (state.manualBalanceAt ? ' · Manual observation ' + new Date(state.manualBalanceAt).toLocaleString() : '') +
-      (unresolved ? ' · ' + unresolved + ' changed or unavailable matches to review' : '') +
-      (unreviewed ? ' · '+unreviewed+' posted transactions to review' : '');
+      ' Â· Daily Safe to Spend estimate ' + money(safeBreakdown().safe) +
+      (state.manualBalanceAt ? ' Â· Manual observation ' + new Date(state.manualBalanceAt).toLocaleString() : '') +
+      (unresolved ? ' Â· ' + unresolved + ' changed or unavailable matches to review' : '') +
+      (unreviewed ? ' Â· '+unreviewed+' posted transactions to review' : '');
   };
+  let activeInstitution = '';
+  const institutionKey = item => item.institution_id ? 'institution:' + item.institution_id : 'connection:' + item.id;
+  function selectedConnections() {
+    return new Set(usage.items.filter(item => !activeInstitution || institutionKey(item) === activeInstitution)
+      .map(item => item.id));
+  }
+  function bankNavigation() {
+    const nav = document.getElementById('beta-bank-navigation');
+    if (!nav) return;
+    const institutions = new Map(usage.items.map(item => [institutionKey(item),item.institution_name || 'Connected institution']));
+    if (activeInstitution && !institutions.has(activeInstitution)) activeInstitution = '';
+    if (!institutions.size) institutions.set('', 'Banking');
+    const openGroups = new Set([...nav.querySelectorAll('details[open]')].map(group=>group.dataset.institution));
+    nav.replaceChildren();
+    for (const [key,name] of institutions) {
+      const group = document.createElement('details');
+      group.dataset.institution = key;
+      group.open = key === activeInstitution || openGroups.has(key);
+      const summary = document.createElement('summary');
+      const icon = document.createElement('i');
+      icon.className = 'fa-solid fa-building-columns';
+      icon.setAttribute('aria-hidden','true');
+      summary.append(icon,document.createTextNode(' ' + name));
+      group.append(summary);
+      for (const [page,label] of [['bank-connections','Bank Connections'],['bank-transactions','Bank Transactions']]) {
+        btn(group,label,() => {
+          activeInstitution = key;
+          switchPage(page);
+          document.querySelector('#view-'+page+' h1').focus();
+        }).setAttribute('aria-current',key === activeInstitution && !document.getElementById('view-'+page).classList.contains('hidden') ? 'page' : 'false');
+      }
+      nav.append(group);
+    }
+  }
+
   function drawBank() {
     if (!ready || !usage) return;
     window.privateUpdateEstimate();
+    bankNavigation();
+    const connectionIds = selectedConnections();
     const latest = model.latest(state.bankDecisions);
     const selected = accounts.find(a => a.id === state.bankAccountId);
     field('connect').disabled = !usage.banking_enabled;
@@ -494,7 +551,7 @@
     list.replaceChildren();
     if (!usage.banking_enabled) line(list,'Bank connections are disabled. Manual budgeting is available.');
     else if (!usage.items.length) line(list,'No connected banks.');
-    for (const item of usage.items) {
+    for (const item of usage.items.filter(item=>connectionIds.has(item.id))) {
       const row = document.createElement('article');
       list.append(row);
       line(row, item.institution_name || 'Connected institution');
@@ -518,22 +575,22 @@
         status('Bank disconnected.');
       })).disabled = !usage.banking_enabled;
       if (usage.live_enabled) btn(actions,'Refresh bank balance', () => void run(async () => {
-        if (!(await flowpayConfirm('Request a fresh balance for up to $0.10? This may leave transaction history unchanged.'))) return;
+        if (!(await flowpayConfirm(config.preview ? 'Refresh the fictional bank balance?' : 'Request a fresh balance for up to $0.10? This may leave transaction history unchanged.'))) return;
         status('Requesting bank balances?');
         await api('/live-balance','POST',{connection_id:item.id,confirmed:true});
         await readBank();
         status('Bank balance retrieval finished. Check the balance source and retrieval time.');
       }));
     }
-    drawAccounts(selected);
-    drawTransactions(latest);
+    drawAccounts(selected, connectionIds);
+    drawTransactions(latest, connectionIds);
     drawUsage();
     const history = field('history');
     history.replaceChildren();
     for (const entry of [...(state.bankDecisions || [])].reverse().slice(0,50)) {
       const tx = transactions.get(entry.bankId);
-      line(history, new Date(entry.at).toLocaleString() + ' · ' +
-        (tx?.merchant_name || tx?.description || 'Bank transaction') + ' · ' +
+      line(history, new Date(entry.at).toLocaleString() + ' Â· ' +
+        (tx?.merchant_name || tx?.description || 'Bank transaction') + ' Â· ' +
         ({manual:'Matched to manual entry',paycheck:'Matched to paycheck',bill:'Matched to bill',
           separate:'Kept separate',undo:'Match undone',review:'Returned to review'}[entry.kind] || 'Reviewed'));
     }
@@ -543,17 +600,41 @@
     if (value == null) return 'Unavailable';
     return currencyCode === 'USD' ? money(value) : [value, currencyCode || 'currency unavailable'].join(' ');
   }
-  function drawAccounts(selected) {
+  function drawAccounts(selected, connectionIds) {
     const box = field('accounts');
     box.replaceChildren();
     const source = model.availableBalanceAccount(state, accounts);
-    for (const a of accounts) {
+    for (const a of accounts.filter(account=>connectionIds.has(account.connection_id))) {
       const row = document.createElement('article');
-      const label = a.name + (a.mask ? ' ••'+a.mask : '') + ' · ' + (a.subtype || a.type || 'Account');
+      const label = a.name + (a.mask ? ' â€¢â€¢'+a.mask : '') + ' Â· ' + (a.subtype || a.type || 'Account');
       box.append(row);
       line(row,label);
-      line(row,'Bank-reported current ' + format(a.current_balance,a.currency) +
-        ' · available ' + format(a.available_balance,a.currency));
+      const isCash = a.type === 'depository' && a.currency === 'USD';
+      const balancePanel = document.createElement('div');
+      balancePanel.className = 'beta-balance-pair';
+      const card = (heading,value,kind) => {
+        const panel = document.createElement('div');
+        panel.className = 'beta-balance-card beta-balance-'+kind;
+        line(panel,heading);
+        const amount = document.createElement('strong');
+        amount.textContent = value;
+        panel.append(amount);
+        balancePanel.append(panel);
+        return panel;
+      };
+      const automatic = card(isCash ? 'Automatic available balance' : 'Bank-reported available',
+        format(a.available_balance,a.currency),'auto');
+      line(automatic,'Current balance ' + format(a.current_balance,a.currency));
+      if (isCash && (selected?.id === a.id || source?.id === a.id)) {
+        const manual = card(state.bankBalanceMode === 'manual' ? 'Manual balance (active)' : 'Manual balance',
+          state.manualBalanceAt ? money(state.balance) : 'No manual balance','manual');
+        if (state.manualBalanceAt && Number.isFinite(a.available_balance)) {
+          line(manual,model.cents(state.balance) === model.cents(a.available_balance) ?
+            'Matches automatic balance' : 'Differs from automatic balance');
+        }
+        btn(manual,'Edit manual balance',()=>document.getElementById('open-balance-btn')?.click());
+      }
+      row.append(balancePanel);
       line(row,a.balance_source === 'plaid_live' ? 'Retrieved from Plaid ' + a.balance_retrieved_at :
         'Cached balance stored by FlowPay ' + a.balance_updated_at + ' UTC');
       if (a.institution_balance_updated_at) line(row,'Institution update ' + a.institution_balance_updated_at);
@@ -563,9 +644,8 @@
       else btn(row,'Use for reconciliation', async () => {
         if (state.bankAccountId && !(await flowpayConfirm('Switch the reconciliation account? Review open entries before changing accounts.'))) return;
         const before = structuredClone(state);
-        if (state.bankAnchor) state.balance = model.cashEstimate(state, transactions);
+        if (state.bankAnchor && state.bankBalanceMode !== 'manual') state.balance = model.cashEstimate(state, transactions);
         delete state.bankAnchor;
-        delete state.bankBalanceMode;
         state.bankAccountId = a.id;
         if (!change()) { state = before; render(); }
         drawBank();
@@ -585,12 +665,12 @@
   function drawUsage() {
     const box = field('usage');
     box.replaceChildren();
-    line(box, usage.items.length + ' active Items · ' + money(usage.estimated_active_transactions_cents / 100) + ' estimated monthly Transactions cost');
-    line(box, usage.live_requests + ' live requests reserved this UTC month · ' + money(usage.estimated_balance_cents / 100) + ' estimated maximum cost for these requests');
+    line(box, usage.items.length + ' active Items Â· ' + money(usage.estimated_active_transactions_cents / 100) + ' estimated monthly Transactions cost');
+    line(box, usage.live_requests + ' live requests reserved this UTC month Â· ' + money(usage.estimated_balance_cents / 100) + ' estimated maximum cost for these requests');
     line(box, 'Limits: ' + usage.limits.item + ' per Item, ' + usage.limits.global + ' total per month, ' + usage.limits.cooldown_seconds + ' seconds between requests per Item.');
-    line(box, usage.last_webhook ? 'Latest verified webhook '+usage.last_webhook.received_at+' UTC · '+usage.last_webhook.webhook_code : 'No verified webhook received.');
+    line(box, usage.last_webhook ? 'Latest verified webhook '+usage.last_webhook.received_at+' UTC Â· '+usage.last_webhook.webhook_code : 'No verified webhook received.');
     const errors = usage.items.filter(item => item.last_error_code);
-    for (const item of errors) line(box,(item.institution_name || 'Institution') + ' · ' + item.last_error_code);
+    for (const item of errors) line(box,(item.institution_name || 'Institution') + ' Â· ' + item.last_error_code);
     line(box,'These estimates are separate from your Plaid invoice.');
     if (usage.live_configured) btn(box,usage.live_enabled ? 'Disable paid requests' : 'Enable paid requests', () => void run(async () => {
       await api('/paid-requests','POST',{enabled:!usage.live_enabled});
@@ -598,7 +678,7 @@
     }));
     if (!usage.live_enabled) line(box,'Paid balance requests are disabled.');
   }
-  function drawTransactions(latest) {
+  function drawTransactions(latest, connectionIds) {
     const box = field('transactions');
     box.replaceChildren();
     for (const [id, entry] of latest) {
@@ -608,11 +688,29 @@
       line(row,'A previously reconciled transaction is unavailable or was removed. Its adjustment is paused.');
       btn(row,'Dismiss old match', () => saveDecision({bankId:id,kind:'undo'}));
     }
-    for (const tx of [...transactions.values()].slice(0,visibleCount)) {
+    const eligibleAccounts = new Set(accounts.filter(account=>connectionIds.has(account.connection_id)).map(account=>account.id));
+    const filter = document.getElementById('beta-bank-filter').value;
+    const search = document.getElementById('beta-bank-search').value.trim().toLowerCase();
+    const filtered = [...transactions.values()].filter(tx => {
+      if (!eligibleAccounts.has(tx.account_id)) return false;
+      const matched = model.validDecision(latest.get(tx.id),tx,state);
+      if (filter === 'pending' && !tx.pending || filter === 'review' && (tx.pending || matched) ||
+          filter === 'matched' && !matched) return false;
+      return [tx.merchant_name,tx.description,tx.category].some(value=>String(value ?? '').toLowerCase().includes(search)) || !search;
+    });
+    if (!filtered.length) line(box,'No transactions match this view.');
+    let dateGroup;
+    for (const tx of filtered.slice(0,visibleCount)) {
+      if (tx.transaction_date !== dateGroup) {
+        dateGroup = tx.transaction_date;
+        const heading = document.createElement('h2');
+        heading.textContent = guestFormatDate(dateGroup);
+        box.append(heading);
+      }
       const row = document.createElement('article');
       box.append(row);
-      line(row,(tx.merchant_name || tx.description || 'Transaction') + ' · ' + format(-tx.amount,tx.currency) +
-        ' · ' + tx.transaction_date + (tx.pending ? ' · Pending' : ' · Posted'));
+      line(row,(tx.merchant_name || tx.description || 'Transaction') + ' Â· ' + format(-tx.amount,tx.currency) +
+        ' Â· ' + tx.transaction_date + (tx.pending ? ' Â· Pending' : ' Â· Posted'));
       const entry = latest.get(tx.id);
       if (model.validDecision(entry,tx,state)) {
         line(row,entry.kind === 'separate' ? 'Kept separate' : 'Matched to '+entry.kind);
@@ -629,8 +727,8 @@
         });
       }
     }
-    if (transactions.size > visibleCount) btn(box,'Show older transactions', () => {
-      visibleCount += 40; drawTransactions(latest);
+    if (filtered.length > visibleCount) btn(box,'Show older transactions', () => {
+      visibleCount += 40; drawTransactions(latest, connectionIds);
     });
     if (!transactions.size) line(box,'No transactions imported yet.');
   }
@@ -648,15 +746,15 @@
     for (const row of state.manualTransactions || []) {
       if (row.bankAccountId && row.bankAccountId !== tx.account_id || used('manual',row.id) ||
           row.type !== (tx.amount > 0 ? 'expense' : 'income') || model.cents(row.amount) !== Math.abs(model.cents(tx.amount))) continue;
-      option('manual',row.id,row.name+' · '+row.date+' · manual');
+      option('manual',row.id,row.name+' Â· '+row.date+' Â· manual');
     }
     if (tx.amount < 0) {
       for (const p of state.paychecks) if (!p.taxOnly && !used('paycheck',p.id)) {
-        option('paycheck',p.id,p.name+' · '+p.date+' · '+money(p.amount)+' paycheck');
+        option('paycheck',p.id,p.name+' Â· '+p.date+' Â· '+money(p.amount)+' paycheck');
       }
     } else {
       for (const o of billsBetween(plusDays(tx.transaction_date,-31),plusDays(tx.transaction_date,31))) {
-        if (!isPaid(o)) option('bill',o.key,o.bill.name+' · '+o.date+' · '+money(guestBillRemaining(o)/100)+' remains');
+        if (!isPaid(o)) option('bill',o.key,o.bill.name+' Â· '+o.date+' Â· '+money(guestBillRemaining(o)/100)+' remains');
       }
     }
     form.onsubmit = event => {
@@ -674,7 +772,74 @@
         ...(manual ? {manualSignature:model.manualSignature(manual)} : {})});
     };
   }
+  function mountBankPages() {
+    const main = document.getElementById('guest-main-content');
+    const sidebar = document.querySelector('#app-sidebar nav');
+    const nav = document.createElement('div');
+    nav.id = 'beta-bank-navigation';
+    sidebar.append(nav);
+    const makePage = (page,title) => {
+      const section = document.createElement('section');
+      section.id = 'view-'+page;
+      section.className = 'app-view guest-tool hidden beta-bank-page';
+      const heading = document.createElement('h1');
+      heading.tabIndex = -1;
+      heading.textContent = title;
+      section.append(heading);
+      main.append(section);
+      return section;
+    };
+    const connections = makePage('bank-connections','Bank Connections');
+    connections.append(field('connect').parentElement,field('items'),field('accounts'),field('usage').parentElement);
+    if (config.preview) {
+      const controls = document.createElement('div');
+      controls.className = 'beta-bank-controls';
+      const label = document.createElement('label');
+      const scenarios = document.createElement('select');
+      label.textContent = 'Fictional First Citizens scenario';
+      for (const [value,name] of [['normal','Normal'],['error','Refresh error'],['loading','Slow response'],['stale','Stale balance'],['missing','Missing available balance'],['disconnected','Disconnected bank']]) {
+        scenarios.add(new Option(name,value));
+      }
+      scenarios.onchange = () => void run(async () => {
+        await api('/scenario','POST',{scenario:scenarios.value});
+        await readBank();
+      });
+      label.append(scenarios);
+      controls.append(label);
+      btn(controls,'Reset fictional data',()=>void run(async()=>{
+        if (!await flowpayConfirm('Reset all changes in this fictional workspace?')) return;
+        await api('/scenario','POST',{scenario:'reset'});
+        location.reload();
+      }));
+      connections.insertBefore(controls, connections.children[1]);
+      field('logout').disabled = true;
+    }
+    const activity = makePage('bank-transactions','Bank Transactions');
+    const controls = document.createElement('div');
+    controls.className = 'beta-bank-controls';
+    controls.innerHTML = `
+      <label>Search transactions <input type="search" id="beta-bank-search"></label>
+      <label>Status <select id="beta-bank-filter"><option value="">All</option>
+        <option value="pending">Pending</option><option value="review">Needs Review</option>
+        <option value="matched">Matched</option></select></label>`;
+    controls.addEventListener('input', () => {visibleCount = 40;drawBank();});
+    activity.append(controls,field('transactions'),field('history').parentElement);
+    const previous = switchPage;
+    switchPage = page => {
+      previous(page);
+      if (page === 'bank-connections' || page === 'bank-transactions') {
+        document.getElementById('header-page-title').textContent = document.querySelector('#view-'+page+' h1').textContent;
+      }
+      bankNavigationIfReady();
+      if (page === 'bank-connections' || page === 'bank-transactions') drawBank();
+    };
+  }
+  function bankNavigationIfReady() { if (ready && usage) bankNavigation(); }
+
   document.addEventListener('DOMContentLoaded', () => {
+    mountBankPages();
+    document.getElementById('modal-settings').querySelector('button')?.after(field('logout'));
+    document.getElementById('guest-settings-guide')?.remove();
     const banner = document.getElementById('guest-banner');
     const heading = banner.querySelector('strong');
     const panel = document.createElement('details');

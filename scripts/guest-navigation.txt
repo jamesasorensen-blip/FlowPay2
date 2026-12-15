@@ -293,7 +293,7 @@ function guestToolTabs({tabs, panel, views, button, clearStatus, hasRecords}) {
     const groups = [
       ['Overview', ['dashboard', 'financial-insights']],
       ['Money management', ['calendar', 'guest-activity']],
-      ['Planning', ['projection', 'purchase-planner']],
+      ['Planning', ['projection', 'money-map', 'upkeep', 'purchase-planner']],
       ['Shopping', ['smart-shopping', 'returns-refunds']],
       ['Financial tools', ['credit-debt', 'calculator']],
       ['Settings', ['data-recovery']]

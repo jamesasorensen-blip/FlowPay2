@@ -873,3 +873,242 @@ body:has(#fp-dock) {
 @media (min-width: 1024px) {
   #view-financial-insights [data-totals] .guest-finance-feature { grid-column: span 2; }
 }
+
+@font-face {
+  font-family: "FlowPay Manrope";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/private-assets/planning/manrope.woff2") format("woff2");
+}
+@font-face {
+  font-family: "FlowPay Inter";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/private-assets/planning/inter.woff2") format("woff2");
+}
+
+.guest-planning { display:grid; gap:var(--guest-section-space); min-inline-size:0; }
+.guest-planning.hidden { display:none; }
+.guest-plan-title { font-size:clamp(1.6rem,3vw,2.35rem); font-weight:780; line-height:1.15; margin:0; }
+.guest-plan-muted,.guest-plan-tooltip { color:var(--guest-muted); font-size:.875rem; overflow-wrap:anywhere; }
+.guest-plan-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:.75rem; }
+.guest-plan-stats > div { border-top:2px solid var(--guest-focus); padding:.65rem .15rem; }
+.guest-plan-stats :is(span,strong) { display:block; }
+.guest-plan-stats span { color:var(--guest-muted); font-size:.875rem; }
+.guest-plan-stats strong { font-size:clamp(1.15rem,2vw,1.8rem); font-weight:750; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.guest-plan-stats .guest-plan-shortfall { border-color:var(--guest-negative); color:var(--guest-negative); }
+
+.guest-plan-tooltip { min-block-size:1.2em; }
+.guest-plan-section { border-block-start:1px solid var(--guest-divider); padding:.65rem 0; }
+.guest-plan-section > summary { cursor:pointer; font-weight:700; min-block-size:2rem; padding-block:.25rem; }
+.guest-plan-panel { display:grid; gap:.75rem; padding:.3rem 0; }
+.guest-plan-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); align-items:end; gap:.75rem; }
+.guest-plan-field { display:grid; gap:.25rem; min-inline-size:0; font-size:.875rem; }
+.guest-plan-field :is(input,select) { background:var(--guest-surface); color:var(--guest-ink); border:1px solid var(--guest-field-border); border-radius:.55rem; padding:.5rem; min-height:44px; min-inline-size:0; inline-size:100%; }
+.guest-plan-allocation { display:grid; grid-template-columns:.75rem minmax(0,1fr) minmax(0,1fr); gap:.65rem; align-items:end; padding:.3rem 0; }
+.guest-plan-dot { inline-size:.7rem; block-size:.7rem; border-radius:50%; align-self:center; }
+.guest-plan-allocation .guest-plan-muted { align-self:end; min-height:44px; display:grid; align-items:center; }
+.guest-plan-row { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.7rem; padding:.8rem 0; border-block-end:1px solid var(--guest-divider); }
+.guest-plan-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.guest-plan-actions summary { cursor:pointer; }
+.guest-plan-option { border:1px solid var(--guest-divider); padding:.75rem; display:grid; gap:.5rem; min-inline-size:0; }
+.guest-plan-impact { color:var(--guest-planning); }
+@media(max-width:480px) {
+ .guest-plan-allocation { grid-template-columns:.75rem minmax(0,1fr); }
+ .guest-plan-allocation > .guest-plan-muted { grid-column:2; min-height:0; }
+}
+.guest-plan-diagram {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(7.5rem, 35%, 16rem);
+  column-gap: clamp(.4rem, 2vw, 1.25rem);
+  max-inline-size: 58rem;
+}
+.guest-plan-diagram[hidden] { display: none; }
+.guest-money-chart { position: absolute; grid-area: 1 / 1 / 2 / 2; inset: 0; inline-size: 100%; block-size: 100%; }
+.guest-plan-flow-labels {
+  grid-area: 1 / 2;
+  display: grid;
+  align-content: center;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.guest-plan-flow-labels li {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-block: .3rem;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.guest-plan-flow-labels strong { font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+
+/* Shared financial design tokens. Category identity and status use separate roles. */
+:root {
+  --fp-income:#16866a; --fp-bills:#5267bc; --fp-needs:#a57520; --fp-savings:#197da5;
+  --fp-goals:#8055c5; --fp-upkeep:#b16526; --fp-wants:#ad4b8f; --fp-tax:#3e6997;
+  --fp-warning:#bc3b46; --fp-flexible:#56883b;
+  --fp-status-danger:var(--guest-negative); --fp-status-success:var(--guest-positive);
+  --fp-heading:"FlowPay Manrope", system-ui, sans-serif;
+  --fp-body:"FlowPay Inter", system-ui, sans-serif;
+  --fp-space-1:.5rem; --fp-space-2:1rem; --fp-space-3:1.5rem;
+  --fp-radius-control:.65rem; --fp-radius-panel:1.15rem; --fp-target:44px;
+  --fp-motion-press:100ms; --fp-motion-select:150ms; --fp-motion-panel:220ms; --fp-motion-chart:320ms;
+  --fp-ease:cubic-bezier(.2,.75,.3,1);
+}
+.dark {
+  --fp-income:#54c9a6; --fp-bills:#9baaf6; --fp-needs:#e1b65c; --fp-savings:#67bfdf;
+  --fp-goals:#bda1f0; --fp-upkeep:#f1a96c; --fp-wants:#e891ce; --fp-tax:#91b8e4;
+  --fp-warning:#f69ca3; --fp-flexible:#99c77d;
+}
+[data-tone=income] { --fp-category:var(--fp-income) }
+[data-tone=bills] { --fp-category:var(--fp-bills) }
+[data-tone=needs] { --fp-category:var(--fp-needs) }
+[data-tone=savings] { --fp-category:var(--fp-savings) }
+[data-tone=goals] { --fp-category:var(--fp-goals) }
+[data-tone=upkeep] { --fp-category:var(--fp-upkeep) }
+[data-tone=wants] { --fp-category:var(--fp-wants) }
+[data-tone=tax] { --fp-category:var(--fp-tax) }
+[data-tone=warning] { --fp-category:var(--fp-warning) }
+[data-tone=flexible] { --fp-category:var(--fp-flexible) }
+.guest-planning {
+  color:var(--guest-ink);
+  background:var(--guest-canvas);
+  font-family:var(--fp-body);
+  gap:clamp(1rem,2vw,1.65rem);
+}
+.guest-planning :is(h2,h3,strong) { font-family:var(--fp-heading); }
+.guest-plan-title { letter-spacing:-.035em; }
+.guest-planning > .guest-plan-muted { margin-block-start:-.65rem; }
+.guest-planning [role=status]:empty { display:none; }
+.guest-plan-stats > div { padding:.85rem; border:1px solid var(--guest-divider); border-radius:var(--fp-radius-control); background:var(--guest-surface); }
+.guest-plan-stats > div:first-child { border-block-start:3px solid var(--fp-income); }
+.guest-plan-stats > div:last-child:not(.guest-plan-shortfall) { border-block-start:3px solid var(--fp-flexible); }
+.guest-plan-diagram {
+  max-inline-size:none; padding:clamp(.5rem,3vw,1.75rem);
+  border:1px solid var(--guest-divider); border-radius:var(--fp-radius-panel); background:var(--guest-surface);
+  grid-template-columns:minmax(0,1fr) clamp(8.25rem,36%,20rem);
+}
+.guest-money-chart { cursor:pointer; }
+.guest-planning .guest-plan-endpoint,.guest-planning .guest-plan-segment button,.guest-planning .guest-plan-asset-card {
+  color:var(--guest-ink); background:var(--guest-surface); border:1px solid var(--guest-divider);
+  border-radius:var(--fp-radius-control); min-block-size:var(--fp-target);
+  transition:background-color var(--fp-motion-select) var(--fp-ease), border-color var(--fp-motion-select) var(--fp-ease);
+}
+.guest-planning .guest-plan-endpoint {
+  display:flex; align-items:center; gap:.55rem; padding:.25rem .45rem; inline-size:100%;
+  text-align:start; border-color:transparent; font-size:.9rem; white-space:normal; overflow-wrap:anywhere;
+}
+.guest-plan-endpoint :is(i,strong),.guest-plan-asset-card i,.guest-plan-segment i { color:var(--fp-category,var(--guest-ink)); }
+.guest-plan-endpoint strong { display:block; color:var(--guest-ink); }
+.guest-plan-endpoint > span { min-inline-size:0; }
+.guest-planning :is(button.guest-plan-endpoint,.guest-plan-segment button,.guest-plan-asset-card):hover {
+  background:color-mix(in srgb,var(--fp-category,var(--guest-focus)) 10%,var(--guest-surface));
+  border-color:var(--fp-category,var(--guest-focus));
+}
+.guest-planning [aria-pressed=true] {
+  background:color-mix(in srgb,var(--fp-category,var(--guest-focus)) 15%,var(--guest-surface))!important;
+  border-color:var(--fp-category,var(--guest-focus))!important;
+}
+.guest-plan-focus:not(:empty),.guest-plan-asset-detail {
+  background:var(--guest-surface); border:1px solid var(--guest-divider); border-radius:var(--fp-radius-panel);
+  padding:var(--fp-space-2); display:grid; gap:var(--fp-space-1);
+}
+.guest-plan-focus:empty,.guest-plan-tooltip:empty { display:none; }
+.guest-plan-segment { display:flex; flex-wrap:wrap; gap:var(--fp-space-1); }
+.guest-plan-segment button { padding:.5rem .75rem; white-space:normal; }
+.guest-plan-segment i,.guest-plan-asset-card i { margin-inline-end:.45rem; }
+.guest-plan-section > summary,.guest-plan-menu > summary { min-block-size:var(--fp-target); padding-block:.6rem; }
+.guest-plan-goal-progress { inline-size:100%; accent-color:var(--fp-goals); }
+.guest-plan-asset-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:var(--fp-space-2); }
+.guest-planning .guest-plan-asset-card {
+  display:grid; align-content:start; gap:.4rem; border-block-start:3px solid var(--fp-category); min-block-size:7.5rem;
+  padding:var(--fp-space-2); text-align:start; white-space:normal; overflow-wrap:anywhere;
+}
+.guest-plan-asset-card strong,.guest-plan-asset-detail h3 { font-size:1.2rem; }
+.guest-plan-asset-card img { inline-size:100%; block-size:6rem; object-fit:cover; border-radius:.4rem; }
+.guest-plan-asset-photo { max-inline-size:min(100%,22rem); max-block-size:12rem; border-radius:var(--fp-radius-control); }
+.guest-plan-task-cost { font-variant-numeric:tabular-nums; }
+.guest-plan-timeline { border-inline-start:2px solid var(--fp-upkeep); padding-inline-start:.9rem; }
+.guest-plan-status {
+  background:color-mix(in srgb,var(--fp-category) 14%,var(--guest-surface)); color:var(--guest-ink);
+  border-radius:2rem; padding:.22rem .6rem; font-size:.85rem;
+}
+.guest-plan-menu[open] { display:flex; flex-wrap:wrap; gap:.5rem; }
+.guest-planning :is(button, summary, input, select):focus-visible { outline:2px solid var(--guest-focus); outline-offset:3px; }
+@media (max-width:450px) {
+  .guest-plan-endpoint i { display:none; }
+  .guest-plan-diagram { column-gap:.3rem; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .guest-planning * { transition:none!important; animation:none!important; }
+}
+.guest-planning [hidden] { display:none !important; }
+.guest-plan-status[data-status=complete] { background:var(--guest-positive-surface); color:var(--fp-status-success); }
+.guest-plan-status[data-status=attention] { color:var(--fp-status-danger); font-weight:700; }
+.guest-planning .guest-plan-diagram .guest-plan-endpoint:not(:hover) { border-color:transparent; box-shadow:none; }
+.guest-planning .guest-plan-diagram button.guest-plan-endpoint { border-style:solid; }
+.guest-planning .guest-plan-endpoint:focus-visible { border-color:var(--guest-focus); }
+/* Manual activity and paycheck calculator share the planning design tokens. */
+.guest-ledger,.guest-paycheck-form { color:var(--guest-ink); font-family:var(--fp-body); }
+.guest-ledger { background:var(--guest-canvas); }
+.guest-ledger :is(h2,h3,strong),.guest-paycheck-form :is(h3,strong,dd),#guest-calculator-heading { font-family:var(--fp-heading); }
+.guest-ledger h2 { font-size:clamp(1.5rem,3vw,2.25rem); font-weight:750; }
+.guest-ledger h3,.guest-paycheck-setup h3 { font-size:1.2rem; font-weight:750; }
+.guest-ledger-heading { display:flex; flex-wrap:wrap; gap:.65rem 1rem; justify-content:space-between; align-items:center; }
+.guest-ledger-panel,.guest-paycheck-setup,#guest-add-transaction-dialog {
+  border:1px solid var(--guest-divider); border-radius:var(--fp-radius-panel);
+  background:var(--guest-surface); padding:var(--fp-space-2);
+}
+#guest-add-transaction-dialog {
+  color:var(--guest-ink); width:min(34rem,calc(100% - 2rem)); max-height:88dvh; margin:auto;
+}
+#guest-add-transaction-dialog::backdrop { background:rgb(15 23 42 / .62); }
+#guest-add-transaction-dialog :is(form,p,button) { margin-block-start:.6rem; }
+#guest-add-transaction-dialog :is(input,select) {
+  background:var(--guest-surface); color:var(--guest-ink); border:1px solid var(--guest-field-border); min-block-size:var(--fp-target);
+}
+.guest-ledger [hidden],.guest-paycheck-form [hidden] { display:none!important; }
+.guest-ledger-filters > summary,.guest-paycheck-details > summary,.guest-paycheck-assumptions > summary {
+  cursor:pointer; min-block-size:var(--fp-target); padding-block:.55rem; font-weight:650;
+}
+.guest-ledger-filters[open] { margin-block-end:.8rem; }
+.guest-ledger-row {
+  width:100%; min-height:54px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  text-align:start; gap:.75rem; padding:.65rem .35rem; color:var(--guest-ink); border-block-end:1px solid var(--guest-divider);
+}
+.guest-ledger-row:hover { background:var(--guest-action-surface); }
+.guest-ledger-row > span { display:grid; overflow-wrap:anywhere; }
+.guest-ledger-row i { display:grid; place-items:center; width:2rem; height:2rem; border-radius:.55rem;
+  background:color-mix(in srgb,var(--ledger-accent) 12%,var(--guest-surface)); color:var(--ledger-accent); }
+.guest-ledger [data-kind=income] { --ledger-accent:var(--fp-income); }
+.guest-ledger [data-kind=expense] { --ledger-accent:var(--fp-bills); }
+.guest-ledger .guest-plan-stats > [data-kind] { border-block-start:3px solid var(--ledger-accent,var(--guest-divider)); }
+.guest-ledger [data-kind=income] .guest-ledger-amount { color:var(--guest-positive); }
+.guest-ledger-amount { font-variant-numeric:tabular-nums; }
+.guest-paycheck-setup { display:grid; gap:.85rem; }
+.guest-paycheck-setup > button { justify-self:start; }
+.guest-paycheck-example { color:var(--guest-muted); }
+.guest-paycheck-example:empty { display:none; }
+.guest-paycheck-modes button {
+  background:var(--guest-surface); color:var(--guest-ink); border:1px solid var(--guest-field-border);
+  padding:.5rem .8rem; border-radius:var(--fp-radius-control); font-weight:650;
+}
+.guest-paycheck-modes button[aria-pressed=true] { background:var(--guest-action-surface); border-color:var(--guest-focus); }
+.guest-paycheck-form .guest-paycheck-estimate {
+  background:var(--guest-summary-navy); color:var(--guest-summary-text); border:0;
+  padding:clamp(1rem,3vw,1.5rem); border-radius:var(--fp-radius-panel);
+}
+.guest-paycheck-form .guest-paycheck-estimate :is(dt,#guest-payroll-assumptions) { color:var(--guest-summary-muted); }
+.guest-paycheck-form .guest-paycheck-estimate[data-result=positive] .guest-paycheck-net { color:var(--guest-positive-on-navy); }
+.guest-paycheck-form .guest-paycheck-estimate[data-result=negative] .guest-paycheck-net { color:var(--guest-negative-on-navy); }
+.guest-paycheck-split { block-size:.5rem; background:#57648d; border-radius:1rem; overflow:hidden; margin-block:.65rem; }
+.guest-paycheck-split span { display:block; height:100%; background:#86efac; transition:inline-size var(--fp-motion-select) var(--fp-ease); }
+.guest-paycheck-details { padding:.25rem .75rem; border-block-start:1px solid var(--guest-divider); }
+@media (prefers-reduced-motion:reduce) { .guest-paycheck-split span { transition:none; } }
+.guest-paycheck-warning { color:#fbd38a; margin-block-start:.5rem; font-weight:650; }
+.guest-paycheck-warning:empty { display:none; }
+#guest-fictional-label { color:var(--guest-planning); font-size:.875rem; font-weight:650; }
+#guest-calculator-close { white-space:nowrap; }

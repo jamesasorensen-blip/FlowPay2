@@ -4,23 +4,24 @@ const {randomBytes} = require('node:crypto');
 const path = require('node:path');
 
 function configurePrivateBanking(env) {
-  if (env.FLOWPAY_FULL_GUEST_STAGING !== 'true') return null;
+  const preview = env.FLOWPAY_DEVELOPER_PREVIEW === 'true';
+  if (env.FLOWPAY_FULL_GUEST_STAGING !== 'true' && !preview) return null;
   const origin = value => {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.origin !== value) throw Error('Invalid private banking origin');
     return url.origin;
   };
-  const api = origin(env.FLOWPAY_BANKING_API);
   const frontend = origin(env.FLOWPAY_BANKING_ORIGIN);
-  const auth = origin(env.FLOWPAY_BANKING_SUPABASE_URL);
+  const api = preview ? '/preview-api' : origin(env.FLOWPAY_BANKING_API);
+  const auth = preview ? null : origin(env.FLOWPAY_BANKING_SUPABASE_URL);
   const publishableKey = env.FLOWPAY_BANKING_SUPABASE_KEY;
   if (frontend === 'https://flowpay-6aay.onrender.com' ||
-      !/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(auth) ||
-      !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey || '')) {
+      (!preview && (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(auth) ||
+      !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey || '')))) {
     throw Error('Invalid private banking frontend configuration');
   }
   const billLogos = [["google", "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIwLjk4ZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjU2IDI2MiI+PHBhdGggZmlsbD0iIzQyODVmNCIgZD0iTTI1NS44NzggMTMzLjQ1MWMwLTEwLjczNC0uODcxLTE4LjU2Ny0yLjc1Ni0yNi42OUgxMzAuNTV2NDguNDQ4aDcxLjk0N2MtMS40NSAxMi4wNC05LjI4MyAzMC4xNzItMjYuNjkgNDIuMzU2bC0uMjQ0IDEuNjIybDM4Ljc1NSAzMC4wMjNsMi42ODUuMjY4YzI0LjY1OS0yMi43NzQgMzguODc1LTU2LjI4MiAzOC44NzUtOTYuMDI3Ii8+PHBhdGggZmlsbD0iIzM0YTg1MyIgZD0iTTEzMC41NSAyNjEuMWMzNS4yNDggMCA2NC44MzktMTEuNjA1IDg2LjQ1My0zMS42MjJsLTQxLjE5Ni0zMS45MTNjLTExLjAyNCA3LjY4OC0yNS44MiAxMy4wNTUtNDUuMjU3IDEzLjA1NWMtMzQuNTIzIDAtNjMuODI0LTIyLjc3My03NC4yNjktNTQuMjVsLTEuNTMxLjEzbC00MC4yOTggMzEuMTg3bC0uNTI3IDEuNDY1QzM1LjM5MyAyMzEuNzk4IDc5LjQ5IDI2MS4xIDEzMC41NSAyNjEuMSIvPjxwYXRoIGZpbGw9IiNmYmJjMDUiIGQ9Ik01Ni4yODEgMTU2LjM3Yy0yLjc1Ni04LjEyMy00LjM1MS0xNi44MjctNC4zNTEtMjUuODJjMC04Ljk5NCAxLjU5NS0xNy42OTcgNC4yMDYtMjUuODJsLS4wNzMtMS43M0wxNS4yNiA3MS4zMTJsLTEuMzM1LjYzNUM1LjA3NyA4OS42NDQgMCAxMDkuNTE3IDAgMTMwLjU1czUuMDc3IDQwLjkwNSAxMy45MjUgNTguNjAyeiIvPjxwYXRoIGZpbGw9IiNlYjQzMzUiIGQ9Ik0xMzAuNTUgNTAuNDc5YzI0LjUxNCAwIDQxLjA1IDEwLjU4OSA1MC40NzkgMTkuNDM4bDM2Ljg0NC0zNS45NzRDMTk1LjI0NSAxMi45MSAxNjUuNzk4IDAgMTMwLjU1IDBDNzkuNDkgMCAzNS4zOTMgMjkuMzAxIDEzLjkyNSA3MS45NDdsNDIuMjExIDMyLjc4M2MxMC41OS0zMS40NzcgMzkuODkxLTU0LjI1MSA3NC40MTQtNTQuMjUxIi8+PC9zdmc+", "Google"], ["xbox", "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48IS0tISBGb250IEF3ZXNvbWUgRnJlZSA2LjQuMCBieSBAZm9udGF3ZXNvbWUgLSBodHRwczovL2ZvbnRhd2Vzb21lLmNvbSBMaWNlbnNlIC0gaHR0cHM6Ly9mb250YXdlc29tZS5jb20vbGljZW5zZS9mcmVlIChJY29uczogQ0MgQlkgNC4wLCBGb250czogU0lMIE9GTCAxLjEsIENvZGU6IE1JVCBMaWNlbnNlKSBDb3B5cmlnaHQgMjAyMyBGb250aWNvbnMsIEluYy4gLS0+PHBhdGggZmlsbD0iIzEwN2MxMCIgZD0iTTM2OS45IDMxOC4yYzQ0LjMgNTQuMyA2NC43IDk4LjggNTQuNCAxMTguNy03LjkgMTUuMS01Ni43IDQ0LjYtOTIuNiA1NS45LTI5LjYgOS4zLTY4LjQgMTMuMy0xMDAuNCAxMC4yLTM4LjItMy43LTc2LjktMTcuNC0xMTAuMS0zOUM5My4zIDQ0NS44IDg3IDQzOC4zIDg3IDQyMy40YzAtMjkuOSAzMi45LTgyLjMgODkuMi0xNDIuMSAzMi0zMy45IDc2LjUtNzMuNyA4MS40LTcyLjYgOS40IDIuMSA4NC4zIDc1LjEgMTEyLjMgMTA5LjV6TTE4OC42IDE0My44Yy0yOS43LTI2LjktNTguMS01My45LTg2LjQtNjMuNC0xNS4yLTUuMS0xNi4zLTQuOC0yOC43IDguMS0yOS4yIDMwLjQtNTMuNSA3OS43LTYwLjMgMTIyLjQtNS40IDM0LjItNi4xIDQzLjgtNC4yIDYwLjUgNS42IDUwLjUgMTcuMyA4NS40IDQwLjUgMTIwLjkgOS41IDE0LjYgMTIuMSAxNy4zIDkuMyA5LjktNC4yLTExLS4zLTM3LjUgOS41LTY0IDE0LjMtMzkgNTMuOS0xMTIuOSAxMjAuMy0xOTQuNHptMzExLjYgNjMuNUM0ODMuMyAxMjcuMyA0MzIuNyA3NyA0MjUuNiA3N2MtNy4zIDAtMjQuMiA2LjUtMzYgMTMuOS0yMy4zIDE0LjUtNDEgMzEuNC02NC4zIDUyLjhDMzY3LjcgMTk3IDQyNy41IDI4My4xIDQ0OC4yIDM0NmM2LjggMjAuNyA5LjcgNDEuMSA3LjQgNTIuMy0xLjcgOC41LTEuNyA4LjUgMS40IDQuNiA2LjEtNy43IDE5LjktMzEuMyAyNS40LTQzLjUgNy40LTE2LjIgMTUtNDAuMiAxOC42LTU4LjcgNC4zLTIyLjUgMy45LTcwLjgtLjgtOTMuNHpNMTQxLjMgNDNDMTg5IDQwLjUgMjUxIDc3LjUgMjU1LjYgNzguNGMuNy4xIDEwLjQtNC4yIDIxLjYtOS43IDYzLjktMzEuMSA5NC0yNS44IDEwNy40LTI1LjItNjMuOS0zOS4zLTE1Mi43LTUwLTIzMy45LTExLjctMjMuNCAxMS4xLTI0IDExLjktOS40IDExLjJ6Ii8+PC9zdmc+", "Xbox"], ["affirm", "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA3MCAzMyI+PHJlY3Qgd2lkdGg9IjcwIiBoZWlnaHQ9IjMzIiByeD0iNSIgZmlsbD0id2hpdGUiLz48cGF0aCBkPSJNMzMgMTNhMTUgMTUgMCAwIDEgMzAgMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNTA0NmVkIiBzdHJva2Utd2lkdGg9IjMiLz48dGV4dCB4PSI1IiB5PSIyNiIgZmlsbD0iIzE1MTUxNSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtc2l6ZT0iMjIiIGZvbnQtd2VpZ2h0PSJib2xkIj5hZmZpcm08L3RleHQ+PC9zdmc+", "Affirm"], ["klarna", "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA3MiAzOCI+PHJlY3Qgd2lkdGg9IjcyIiBoZWlnaHQ9IjM4IiByeD0iOCIgZmlsbD0iI2ZmYjNjNyIvPjx0ZXh0IHg9IjYiIHk9IjI2IiBmaWxsPSIjMTcxNzE3IiBmb250LWZhbWlseT0iQXJpYWwsc2Fucy1zZXJpZiIgZm9udC1zaXplPSIyMCIgZm9udC13ZWlnaHQ9ImJvbGQiPktsYXJuYS48L3RleHQ+PC9zdmc+", "Klarna"]];
-  const config = JSON.stringify({api, auth, publishableKey, billLogos}).replace(/</g, '\\u003c');
+  const config = JSON.stringify({api, auth, publishableKey: preview ? undefined : publishableKey, billLogos, preview}).replace(/</g, '\\u003c');
   const template = readFileSync(path.join(__dirname, 'guest-demo.html'), 'utf8');
   function replace(html, marker, value) {
     if (!html.includes(marker)) throw Error('Private banking template changed: ' + marker);
@@ -96,6 +97,27 @@ function configurePrivateBanking(env) {
     #private-banking summary {cursor:pointer;padding:.65rem 0}
     #private-banking-tools > summary,#private-budgeting-tools > summary {cursor:pointer;font-weight:700}
     #private-budgeting-tools > summary {padding:.25rem 0}
+    #beta-bank-navigation details {padding:.45rem 0}
+    #beta-bank-navigation summary {cursor:pointer;font-weight:700}
+    #beta-bank-navigation button {display:block;margin:.35rem 0 .35rem 1rem}
+    #beta-bank-navigation [aria-current=page] {background:var(--guest-action-surface);color:var(--guest-primary)}
+    .beta-bank-page {display:grid;gap:1rem}
+    .beta-bank-page.hidden {display:none}
+    .beta-bank-page h1 {font-size:var(--guest-heading);font-weight:750;color:var(--guest-ink)}
+    .beta-bank-page article {padding:.8rem 0;border-block-end:1px solid var(--guest-divider)}
+    .beta-bank-page article p:first-child,.beta-bank-page h2 {font-weight:700}
+    .beta-bank-controls {display:flex;flex-wrap:wrap;gap:.75rem;padding:1rem;background:var(--guest-action-surface);border-radius:var(--guest-radius)}
+    html[data-banking-authorized] :is(#private-banking > header,#private-content,#guest-banner) {display:none}
+    #private-status:empty {display:none}
+    html[data-banking-authorized] #private-banking:has(> #private-status:empty) {padding:0;margin:0}
+    .beta-balance-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.75rem;margin-block:.65rem}
+    .beta-balance-card {padding:1rem;border-radius:var(--guest-radius);color:#fff}
+    .beta-balance-auto {background:#135b47}
+    .beta-balance-manual {background:#4b3283}
+    .beta-balance-card strong {display:block;font-size:clamp(1.3rem,3vw,2rem);font-variant-numeric:tabular-nums}
+    .beta-bank-controls label {display:grid;gap:.3rem;min-width:0}
+    .beta-bank-controls input,.beta-bank-controls select {min-height:44px;padding:.4rem .65rem;border:1px solid var(--guest-field-border);border-radius:.5rem;background:var(--guest-surface)}
+
     #private-banking [hidden] {display:none!important}
     #guest-sample,#guest-load-full-sample,#guest-restore,[data-page="data-recovery"],
     [data-guest-guide-page="data-recovery"],#guest-settings-recovery {display:none!important}
@@ -164,8 +186,9 @@ function configurePrivateBanking(env) {
   shortcut('Tax Center', taxIcon);
   shortcut('2026 Refund Estimate', refundIcon);
   shortcut('Open Future Paycheck Calculator', '<i class="fa-solid fa-calculator" aria-hidden="true"></i>');
+  if (preview) html = html.replace(/<script src="[^"]*(?:plaid\.com|supabase\.js)[^"]*"><\/script>/g, '');
   return {
-    frontend,
+    frontend, preview,
     html,
     document() {
       const nonce = randomBytes(18).toString('base64');
@@ -173,13 +196,13 @@ function configurePrivateBanking(env) {
         html: html.replace(/<script(?=[\s>])/gi, `<script nonce="${nonce}"`),
         csp: [
           "default-src 'none'",
-          `script-src 'self' 'nonce-${nonce}' https://cdn.plaid.com/link/v2/stable/link-initialize.js`,
+          `script-src 'self' 'nonce-${nonce}' ${preview ? '' : 'https://cdn.plaid.com/link/v2/stable/link-initialize.js'}`,
           "style-src 'self' 'unsafe-inline'",
           "font-src 'self'",
           "img-src 'self' data:",
           "manifest-src 'self'",
-          "frame-src https://cdn.plaid.com",
-          `connect-src ${api} ${auth} https://production.plaid.com`,
+          preview ? "frame-src 'none'" : "frame-src https://cdn.plaid.com",
+          preview ? "connect-src 'self'" : `connect-src ${api} ${auth} https://production.plaid.com`,
           "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'", "object-src 'none'"
         ].join('; ')
       };

@@ -1,0 +1,115 @@
+const guestMoneyPlanning = (() => {
+  const categories = [
+    ['bills','Monthly bills', '#587bbd'], ['necessities','Everyday necessities','#a3782c'],
+    ['minimumDebt','Minimum debt payments','#9e5b55'], ['needs','Other needs','#827049'],
+    ['irregular','Annual and irregular expenses','#ae7258'], ['emergency','Emergency savings','#278872'],
+    ['upkeep','Upkeep reserve','#397f93'], ['tax','Tax reserve','#6975a5'],
+    ['goals','Personal goals','#8961b0'], ['extraDebt','Additional debt payments','#a86486'],
+    ['purchases','Planned purchases','#587ab0'], ['education','Education and career','#8b7528'],
+    ['savings','Savings, CDs and retirement','#347f70'], ['wants','Wants','#a46536'],
+    ['enjoyment','Entertainment and giving','#a06288']
+  ];
+  const cents = value => Math.round(Number(value) * 100);
+  const amount = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000000;
+  const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+  const text = (value, max = 240) => typeof value === 'string' && value.length <= max;
+  const validPhoto = value => value === '' || (text(value,96000) && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(value));
+  const named = value => text(value,120) && !!value.trim();
+  const optionalDate = value => value === '' || date(value);
+  const finite = value => Number.isFinite(value) && value >= 0 && value <= 1e9;
+  const ids = list => Array.isArray(list) && list.length <= 250 &&
+    list.every(row => row && named(row.id)) && new Set(list.map(row=>row.id)).size === list.length;
+  const empty = () => ({version:1, goals:[], assets:[], tasks:[], services:[], quotes:[], reserves:[], scenarios:[]});
+  const read = budget => budget.moneyPlanning ?? empty();
+  function validScenario(row) {
+    return named(row.name) && date(row.from) && date(row.to) && row.from <= row.to &&
+      ['other','hypothetical','lost','surprise','hourly','purchase'].every(key=>amount(row[key] ?? 0)) &&
+      row.allocations && typeof row.allocations === 'object' &&
+      Object.entries(row.allocations).every(([key,value])=>categories.some(category=>category[0]===key) && amount(value));
+  }
+  function validate(value) {
+    if (!value || value.version !== 1 || !Object.keys(empty()).filter(key=>key!=='version').every(key=>ids(value[key]))) return false;
+    const {assets,tasks,services,quotes,reserves,scenarios,goals}=value;
+    const asset = id => assets.some(row=>row.id===id);
+    return assets.reduce((sum,row)=>sum+(typeof row.photo==='string'?row.photo.length:0),0)<=500000 &&
+      assets.every(row=>named(row.name)&&named(row.category)&&validPhoto(row.photo??'')&&
+      ['make','model','condition','warranty','receipt','notes'].every(key=>text(row[key],500))&&
+      ['purchased','warrantyEnds','supportEnds'].every(key=>optionalDate(row[key]))&&
+      amount(row.price)&&amount(row.replacement)&&['usage','life','annualUses','annualCosts'].every(key=>finite(row[key]))) &&
+      tasks.every(row=>asset(row.assetId)&&named(row.name)&&['date','mileage','usage','seasonal'].includes(row.mode)&&
+        optionalDate(row.due)&&finite(row.at)&&finite(row.interval)&&amount(row.cost)&&typeof row.complete==='boolean'&&text(row.reference,500)) &&
+      services.every(row=>asset(row.assetId)&&named(row.name)&&named(row.provider)&&date(row.date)&&finite(row.usage)&&
+        ['location','items','warranty','experience','notes','receipt','taskId'].every(key=>text(row[key],500))&&
+        ['parts','labor','fees'].every(key=>amount(row[key]))&&['verified','estimate'].includes(row.status)) &&
+      quotes.every(row=>asset(row.assetId)&&named(row.name)&&named(row.provider)&&date(row.date)&&amount(row.cost)&&text(row.notes,500)&&['quote','estimate'].includes(row.status)) &&
+      goals.every(row=>named(row.name)&&['target','saved','monthly'].every(key=>amount(row[key]))) &&
+      scenarios.every(validScenario) &&
+      reserves.every(row=>named(row.name)&&['goal','upkeep','allocation'].includes(row.kind)&&named(row.sourceId)&&
+        (row.kind==='upkeep'?tasks.some(task=>task.id===row.sourceId):row.kind==='goal'?goals.some(goal=>goal.id===row.sourceId):categories.some(category=>category[0]===row.sourceId))&&
+        amount(row.amount)&&row.amount>0&&date(row.date)&&text(row.expenseId,120)&&typeof row.approved==='boolean') &&
+      new Set(reserves.map(row=>row.kind+':'+row.sourceId+':'+row.date.slice(0,7))).size===reserves.length &&
+      new Set(reserves.filter(row=>row.expenseId).map(row=>row.expenseId)).size===reserves.filter(row=>row.expenseId).length;
+  }
+  const monthsTo = (from,to) => Math.max(1, (Number(to.slice(0,4))-Number(from.slice(0,4)))*12 +
+    Number(to.slice(5,7))-Number(from.slice(5,7)) + (to.slice(8)>from.slice(8)?1:0));
+  const monthlyReserve = (cost,from,to) => Math.ceil(cost/(date(to)?monthsTo(from,to):1));
+  const goalMonths = ({target,saved,monthly}) => target<=saved?0:monthly>0?Math.ceil((target-saved)/monthly):null;
+  function taskStatus(task,asset,today) {
+    if(task.complete)return 'Completed';
+    if(task.mode==='mileage'||task.mode==='usage'){
+      if(asset.usage>=task.at)return 'Due';
+      return (task.at-asset.usage).toLocaleString('en-US')+(task.mode==='mileage'?' miles remaining':' units remaining');
+    }
+    return !task.due?'Date needed':task.due<today?'Overdue':task.due===today?'Due today':'Scheduled';
+  }
+  function reserve(budget, today) {
+    return read(budget).reserves.filter(row=>row.approved && row.date.slice(0,7)===today.slice(0,7) &&
+      !row.expenseId && (row.kind!=='upkeep'||read(budget).tasks.some(task=>task.id===row.sourceId&&!task.complete)))
+      .reduce((total,row)=>total+row.amount,0);
+  }
+  function upsertReserve(model,row) {
+    const duplicate=model.reserves.find(item=>item.kind===row.kind&&item.sourceId===row.sourceId&&item.date.slice(0,7)===row.date.slice(0,7));
+    if(duplicate?.expenseId)throw Error('This reserve already has a recorded expense.');
+    return {...model,reserves:[...model.reserves.filter(item=>item.id!==duplicate?.id&&item.id!==row.id),{...row,id:duplicate?.id??row.id}]};
+  }
+  function removeAsset(model,id) {
+    const tasks = model.tasks.filter(row=>row.assetId!==id);
+    return {...model,assets:model.assets.filter(row=>row.id!==id),tasks,
+      services:model.services.filter(row=>row.assetId!==id),quotes:model.quotes.filter(row=>row.assetId!==id),
+      goals:model.goals.filter(row=>row.id!=='asset-goal-'+id),
+      reserves:model.reserves.filter(row=>row.sourceId!=='asset-goal-'+id&&
+        (row.kind!=='upkeep'||tasks.some(task=>task.id===row.sourceId)))};
+  }
+  function allocate({current,expected,other=0,hypothetical=0,lost=0,surprise=0,allocations={}}) {
+    const projected=Math.max(0,expected+other-lost);
+    const total=current+projected+hypothetical;
+    const lines=categories.map(([id,name,color])=>({id,name,color,planned:allocations[id]??0}));
+    const spent=lines.reduce((sum,line)=>sum+line.planned,surprise);
+    let funds=Math.max(0,total);
+    for(const line of lines){line.funded=Math.min(line.planned,funds);funds-=line.funded;}
+    return {current,projected,hypothetical,total,spent,flexible:total-spent,lines};
+  }
+  function sampleAssets(today,addDays) {
+    const asset=(id,name,category,fields={})=>({id,name,category,make:'',model:'',condition:'Good',warranty:'',receipt:'',
+      notes:'Fictional sample record',purchased:'',warrantyEnds:'',supportEnds:'',price:0,replacement:0,usage:0,life:0,annualUses:0,annualCosts:0,...fields});
+    const assets=[
+      asset('sample-vehicle','2006 Suzuki Forenza','Vehicle',{make:'Suzuki',model:'Forenza',usage:118200,condition:'Regular use',annualCosts:125000}),
+      asset('sample-laptop','Laptop','Electronics',{condition:'Battery runs shorter',replacement:80000,life:3}),
+      asset('sample-mattress','Mattress','Furniture',{condition:'Comfortable',replacement:75000}),
+      asset('sample-fridge','Refrigerator','Appliance',{condition:'Working normally',annualCosts:9000})
+    ];
+    const task=(id,assetId,name,offset,cost)=>({id,assetId,name,mode:'date',due:addDays(today,offset),
+      at:0,interval:0,cost,complete:false,reference:'Illustrative schedule; verify for your asset.'});
+    const tasks=[task('sample-oil','sample-vehicle','Oil change and tire rotation',18,9500),
+      task('sample-filter','sample-fridge','Filter and maintenance',40,4000),
+      task('sample-repair','sample-vehicle','Vehicle maintenance reserve',180,60000)];
+    return {assets,tasks};
+  }
+  function sample(today,addDays){
+    return {...empty(),...sampleAssets(today,addDays),goals:[{id:'sample-course',name:'Career course',target:120000,saved:15000,monthly:17500}],
+      reserves:[{id:'sample-upkeep-draft',name:'Vehicle maintenance reserve',kind:'upkeep',sourceId:'sample-repair',
+        amount:10000,date:today,expenseId:'',approved:false}]};
+  }
+  return {validPhoto,sample,sampleAssets,categories,cents,date,validScenario,read,validate,monthlyReserve,goalMonths,taskStatus,reserve,upsertReserve,removeAsset,allocate};
+})();

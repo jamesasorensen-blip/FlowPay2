@@ -57,7 +57,7 @@ export async function handleBankingAdmin({
     limits.item > 0 && limits.global > 0 && limits.cooldown_seconds > 0;
   if (path === "/banking-usage" && request.method === "GET") {
     const [items, usage, settings, webhook] = await env.DB.batch([
-      env.DB.prepare(`SELECT c.id, c.institution_name, c.institution_id IS NOT NULL AS verified_institution,
+      env.DB.prepare(`SELECT c.id, c.institution_name, c.institution_id, c.institution_id IS NOT NULL AS verified_institution,
         c.last_synced_at, j.last_error_code,
         j.generation > j.processed_generation AS sync_pending,
         (SELECT COUNT(*) FROM real_live_balance_requests r WHERE r.item_id=c.item_id
