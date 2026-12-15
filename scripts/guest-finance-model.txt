@@ -78,7 +78,7 @@ function financeModel() {
  function project(rows,cash=false){
   return rows.flatMap(t=>{
    if(!cash&&(t.type==='transfer'||t.incoming&&!earned(t.type)))return [];
-   
+
    return [{date:t.date,cents:cash||t.incoming?t.cents:t.personal,kind:t.incoming?'income':'expense',
     transactionId:t.id,description:t.description,employer:t.incoming?(t.employer||labels[t.type]):undefined,category:t.category}];
   });
