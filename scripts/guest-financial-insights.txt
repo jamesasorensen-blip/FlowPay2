@@ -66,6 +66,7 @@
 
   if (typeof window !== 'undefined') window.flowpayGuestExpenseRows = insightsRows;
 
+  /* finance */
   function insightMonthOffset(month, offset) {
     const [year, number] = month.split('-').map(Number);
     const date = new Date(Date.UTC(year, number - 1 + offset, 1));
@@ -230,15 +231,19 @@
             bar.className = (values[i][kind] < 0 ? 'insight-bar-income' : color) + ' inline-block h-2 rounded-full';
             bar.style.width = (100 * Math.abs(values[i][kind]) / max) + '%';
             bar.setAttribute('aria-hidden', 'true');
-            item.append(bar);
+            const track=document.createElement('span');
+            track.className='insight-track';track.append(bar);item.append(track);
           }
           row.append(item);
         }
         if (row.childElementCount>1) region('history').append(row);
       }
     }
+    const controls=financeControls(view,renderInsights);
     function renderInsights() {
-      const today = day(), rows = insightsRows(state);
+      const today=day(), data=financeData(state,today), cash=controls.cash();
+      controls.scope(data);
+      const rows=cash?data.cash:data.personal;
       const currentYear = today.slice(0, 4), currentMonth = today.slice(5, 7);
       const previousYear = year.value;
       const years = [...new Set([currentYear, ...rows.map(row => row.date.slice(0, 4))])].filter(value => value <= currentYear).sort().reverse();
@@ -247,16 +252,18 @@
       for (const option of month.options) option.disabled = year.value === currentYear && option.value > currentMonth;
       if (!month.value || month.selectedOptions[0].disabled) month.value = currentMonth;
       const selected = year.value + '-' + month.value;
+      controls.update(data,selected);
       const result = insightsComparison(rows, selected, today);
       const {totals} = result;
+      if(cash&&(totals.income!==null||totals.expense!==null))totals.remaining=(totals.income||0)-(totals.expense||0);
       const signedTone = value => value > 0 ? 'insight-favorable' : value < 0 ? 'insight-unfavorable' : '';
       const tiles = [
-        ['Remaining income',totals.remaining,signedTone(totals.remaining)],
-        ['Received income',totals.income,'insight-favorable'],
-        ['Recorded expenses',totals.expense],
+        [cash?'Net cash movement':'Remaining income',totals.remaining,signedTone(totals.remaining)],
+        [cash?'Deposits':'Received income',totals.income,'insight-favorable'],
+        [cash?'Withdrawals':'Recorded expenses',totals.expense],
         ['Unlinked refunds',totals.refund,'insight-favorable']
       ].filter(([,value])=>value!==null).map(([label,value,tone])=>tile(label,format(value),tone));
-      if (totals.savingsRate!==null) tiles.push(tile('Savings rate',percent.format(totals.savingsRate),signedTone(totals.savingsRate)));
+      if (!cash&&totals.savingsRate!==null) tiles.push(tile('Savings rate',percent.format(totals.savingsRate),signedTone(totals.savingsRate)));
       region('totals').replaceChildren(...tiles);
       region('totals-note').textContent = totals.remaining===null
         ? 'Record income and expenses for this month to see what remains and calculate your savings rate.' : '';
@@ -274,6 +281,8 @@
         .filter(([,value])=>value!==null).map(([label,value,tone])=>tile(label,format(value),tone)));
       region('planned-note').textContent = totals.expected===null&&totals.potential===null
         ? 'Schedule a paycheck from the Dashboard to see planned income for this month.' : '';
+      region('planned').closest('section').hidden=cash;
+      view.querySelector('.insight-explanation').hidden=cash;
       history(rows, selected, today);
       renderDetails(rows, selected, today);
     }

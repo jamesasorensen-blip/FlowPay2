@@ -1,0 +1,111 @@
+// All monetary amounts below are integer cents. Source records are read-only.
+function financeModel() {
+ const labels={review:'Needs review',employment:'Employment',freelance:'Freelance / self-employment',
+  shared:'Shared contribution',reimbursement:'Personal reimbursement',gift:'Gift / personal payment',
+  refund:'Merchant refund',transfer:'Internal transfer',expense:'Expense'};
+ const norm=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const sum=(a,f)=>a.reduce((n,x)=>n+f(x),0);
+ const earned=k=>k==='employment'||k==='freelance';
+ function split(total,parts=[]){
+  let fixed=0,pct=0;
+  const names=new Set(['you']);
+  const shares=parts.map(({name,value,unit})=>{
+   const key=norm(name);
+   if(!key||names.has(key)||!Number.isSafeInteger(value)||value<=0||!['%','$'].includes(unit))throw Error('Use distinct names and positive shares.');
+   names.add(key);
+   if(unit==='%')pct+=value;else fixed+=value;
+   return {name,due:unit==='%'?Math.floor(total*value/10000):value};
+  });
+  if(pct>10000||fixed>total*(10000-pct)/10000)throw Error('Shares exceed this payment.');
+  // Round the combined percentage once, then distribute by largest remainder.
+  let extra=Math.floor(total*pct/10000)+fixed-sum(shares,p=>p.due);
+  for(const i of parts.map((_,i)=>i).filter(i=>parts[i].unit==='%')
+    .sort((a,b)=>total*parts[b].value%10000-total*parts[a].value%10000)){
+   if(extra-->0)shares[i].due++;
+  }
+  return {personal:total-sum(shares,p=>p.due),shares};
+ }
+ function matches(t,r,all){
+  if(r.disabled||t.incoming!==r.incoming||t.date<r.start||r.end&&t.date>r.end||
+   r.min!=null&&t.cents<r.min||r.max!=null&&t.cents>r.max||
+   r.bill&&t.bill!==r.bill&&(t.bill||!r.party)||r.party&&norm(t.party)!==norm(r.party)||
+   r.description&&!norm(t.description).includes(norm(r.description))||
+   r.memo&&!norm(t.memo).includes(norm(r.memo)))return false;
+  if(r.frequency){
+   const prior=all.filter(p=>p.date<t.date&&p.incoming===t.incoming&&norm(p.party)===norm(t.party));
+   if(!prior.some(p=>Math.abs((Date.parse(t.date)-Date.parse(p.date))/86400000-r.frequency)<= (r.frequency===30?4:1)))return false;
+  }
+  return true;
+ }
+ function evaluate(source,book={},today){
+  const all=[...new Map(source.filter(t=>!t.pending&&t.date<=today&&t.cents>0).map(t=>[t.key,t])).values()];
+  const overrides=new Map(book.entries||[]);
+  const rows=all.map(t=>{
+   const manual=overrides.get(t.key);
+   const candidates=(book.rules||[]).filter(r=>matches(t,r,all)&&(!r.exclude?.includes(t.key)));
+   const rule=candidates.length===1?candidates[0]:null;
+   const ambiguous=rule&&t.incoming&&!rule.memo&&rule.min==null&&rule.max==null&&
+    (!rule.description||norm(rule.description)===norm(t.party)||/^(zelle|venmo|cash app|paypal)$/.test(norm(rule.description)));
+   const decision=manual||(!ambiguous&&rule);
+   let type=decision?.type||(candidates.length?'review':t.base);
+   let allocation;
+   try{allocation=split(t.cents,decision?.parts);}
+   catch{type='review';allocation=split(t.cents);}
+   return {...t,...allocation,parts:decision?.parts,type,manual:!!manual,suggestion:ambiguous?rule.type:null,
+    links:manual?.links||[],received:0,net:t.incoming?-t.cents:t.cents};
+  });
+  const byKey=new Map(rows.map(t=>[t.key,t]));
+  for(const t of rows){
+   if(!t.incoming||!['shared','reimbursement','refund'].includes(t.type))continue;
+   let left=t.cents;
+   for(const l of t.links){
+    const e=byKey.get(l.key);
+    if(!e||e.incoming||e.type!=='expense'||!Number.isSafeInteger(l.amount)||l.amount<=0||l.amount>left)continue;
+    const participant=e.shares.find(p=>p.name===l.name);
+    if(e.shares.length&&!participant||!e.shares.length&&l.name)continue;
+    if(participant)participant.paid=(participant.paid||0)+l.amount;
+    else e.personal=Math.max(0,e.personal-l.amount);
+    e.received+=l.amount;e.net-=l.amount;left-=l.amount;
+   }
+   t.unlinked=left;
+  }
+  for(const t of rows){
+   t.outstanding=sum(t.shares,p=>Math.max(0,p.due-(p.paid||0)));
+   t.over=sum(t.shares,p=>Math.max(0,(p.paid||0)-p.due))+(t.shares.length?0:Math.max(0,-t.net));
+  }
+  return rows;
+ }
+ function project(rows,cash=false){
+  return rows.flatMap(t=>{
+   if(!cash&&(t.type==='transfer'||t.incoming&&!earned(t.type)))return [];
+   
+   return [{date:t.date,cents:cash||t.incoming?t.cents:t.personal,kind:t.incoming?'income':'expense',
+    transactionId:t.id,description:t.description,employer:t.incoming?(t.employer||labels[t.type]):undefined,category:t.category}];
+  });
+ }
+ // Only cancel both legs when a transfer has been identified explicitly on
+ // both accounts. An unmatched leg still affects the consolidated balance.
+ function consolidate(rows){
+  const paired=new Set();
+  for(const t of rows){
+   if(!t.transfer||t.kind!=='expense')continue;
+   const candidates=rows.filter(p=>p.transfer&&p.kind==='income'&&p.account!==t.account&&
+    p.cents===t.cents&&!paired.has(p)&&Math.abs(Date.parse(p.date)-Date.parse(t.date))<=3*86400000);
+   if(candidates.length===1){paired.add(t);paired.add(candidates[0]);}
+  }
+  return rows.filter(t=>!paired.has(t));
+ }
+ function change(book,patch,title,time){
+  const {history=[],...current}=book;
+  const before=Object.fromEntries(Object.keys(patch).map(k=>[k,current[k]||[]]));
+  return {...current,...patch,history:[...history,{title,time,before}]};
+ }
+ function undo(book,time){
+  const events=book.history.slice(),index=events.findLastIndex(e=>e.before&&!e.undone);
+  if(index<0)return book;
+  const event=events[index];
+  events[index]={...event,undone:true};
+  return {...book,...event.before,history:[...events,{title:'Undid '+event.title,time}]};
+ }
+ return {consolidate,labels,split,evaluate,project,change,undo,matches,norm,sum,earned};
+}

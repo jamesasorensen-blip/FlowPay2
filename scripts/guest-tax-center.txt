@@ -7,7 +7,8 @@ function guestTaxBreakdown(p){
  return {...t,tax,afterTax:t.gross-tax};
 }
 function guestTaxRecords(s){
- const statement=s.statementTransactions?.length?guestStatements.payrollRows(s).map(guestStatements.paycheck):[];
+ const allowed=s.finance&&typeof window!=='undefined'?window.financePayrollIds?.(s):null;
+ const statement=s.statementTransactions?.length?guestStatements.payrollRows(s).filter(t=>!allowed||allowed.has('s:'+t.id)).map(guestStatements.paycheck):[];
  return [...(s.paychecks||[]),...(s.taxHistory||[]),...statement];
 }
 function guestTaxTotals(paychecks,year,month,today){
@@ -53,6 +54,14 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
  function refresh(){
   const today=day(), records=guestTaxRecords(state);
   const t=guestTaxTotals(records,year.value,month.value,today);
+  if(window.financeSummary){
+   const period=year.value+(month.value?'-'+month.value:'');
+   const values=window.financeSummary(period,period+'-99');
+   const note=dialog.querySelector('[data-classified]')||document.createElement('p');
+   note.dataset.classified='';
+   note.textContent='For review · freelance deposits '+money(values.freelance/100)+' · shared contributions and reimbursements '+money(values.returned/100)+'. Verify work records separately. These classifications do not determine tax treatment or add tax entries.';
+   summary.after(note);
+  }
   const matching=records.filter(p=>p.status==='received'&&typeof p.date==='string'&&p.date<=today&&p.date.startsWith(year.value+'-')&&(!month.value||p.date.slice(5,7)===month.value));
   const completeness=dialog.querySelector('[data-completeness]');
   const breakdown=dialog.querySelector('[data-breakdown]');

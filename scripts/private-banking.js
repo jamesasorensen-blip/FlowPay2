@@ -397,6 +397,12 @@
       if (model.validDecision(entry, tx, budget)) yield [entry, tx];
     }
   };
+  window.financeAccounts = () => accounts.filter(a=>a.currency==='USD').map(a=>[a.id,a.name+' · '+a.mask]);
+  window.financeBank = budget => {
+    const decisions = new Map([...activeDecisions(budget)].map(([entry,tx])=>[tx.id,entry]));
+    return [...transactions.values()].filter(t=>t.account_id===budget.bankAccountId && !t.pending && t.currency==="USD")
+      .map(t=>({...t,match:decisions.get(t.id)}));
+  };
   window.privatePaycheckReceived = p => [...activeDecisions()].some(([entry]) =>
     entry.kind === 'paycheck' && entry.target === String(p.id));
   window.privateReceivedPaycheck = p => [...activeDecisions()].find(([entry]) =>
