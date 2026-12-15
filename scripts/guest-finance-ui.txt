@@ -1,0 +1,280 @@
+const finance=financeModel();
+function financeData(budget,today,book=budget.finance||{}){
+ const bank=[...new Map((window.financeBank?.(budget)||[]).filter(t=>!t.pending&&t.transaction_date<=today).map(t=>[t.id,t])).values()];
+ const matched=new Map(bank.filter(t=>t.match?.kind==='manual').map(t=>[t.match.target,t]));
+ const checks=new Set(bank.filter(t=>t.match?.kind==='paycheck').map(t=>t.match.target));
+ const source=[],special=[];
+ const add=(key,id,date,cents,incoming,base,description,party,memo,category,bill,employer)=>{
+  if(insightsDate(date)&&Number.isSafeInteger(cents))source.push({key,id,date,cents,incoming,base,description,
+   party:party||description,memo,category,bill,employer});
+ };
+ const transfer=t=>t.isTransfer||[t.type,t.source,t.category].some(s=>finance.norm(s)==='transfer');
+ const paycheckIds=new Set((budget.paychecks||[]).filter(p=>p.status==='received').map(p=>String(p.id)));
+ for(const t of budget.manualTransactions||[]){
+  if(t.taxOnly||t.paycheckId!=null&&paycheckIds.has(String(t.paycheckId)))continue;
+  if(['returns-refund','debt-payment'].includes(t.source)){special.push(t);continue;}
+  if(!['expense','income'].includes(t.type))continue;
+  const b=matched.get(String(t.id)),incoming=t.type==='income';
+  add('m:'+t.id,t.id,t.date,Math.round(t.amount*100),incoming,transfer(t)?'transfer':incoming?'review':'expense',
+   t.name,b?.merchant_name||t.sender,t.memo,t.category,t.billKey?.split('|')[0]);
+ }
+ const accepted=new Set(budget.statementTransactions?.length?guestStatements.payrollRows(budget).map(t=>t.id):[]);
+ for(const t of budget.statementTransactions||[]){
+  if(t.kind==='payroll'&&!accepted.has(t.id))continue;
+  add('s:'+t.id,'s:'+t.id,t.date,Math.abs(t.signedCents),t.signedCents>0,
+   ({transfer:'transfer',payroll:'employment',refund:'refund'})[t.kind]||(t.signedCents>0?'review':'expense'),
+   t.description,t.employer,t.memo,guestStatements.choices(t.signedCents>0).find(([k])=>k===t.kind)?.[1],null,t.employer);
+ }
+ for(const t of bank){
+  const m=t.match;
+  if(!m||m.kind==='manual')continue;
+  const bill=m.kind==='bill'?m.target.split('|')[0]:null;
+  add('b:'+t.id,'b:'+t.id,t.transaction_date,Math.abs(Math.round(t.amount*100)),t.amount<0,
+   m.kind==='paycheck'?'employment':t.amount<0?'review':'expense',t.description,t.merchant_name,t.memo,
+   budget.bills?.find(b=>String(b.id)===bill)?.category,bill);
+ }
+ const rows=finance.evaluate(source,book,today);
+ const legacy=insightsRows({...budget,statementTransactions:[],paychecks:(budget.paychecks||[]).filter(p=>!checks.has(String(p.id)))});
+ const expenses=new Map(rows.filter(t=>t.key.startsWith('m:')).map(t=>[String(t.id),t]));
+ const extras=legacy.filter(r=>r.transactionId==null||r.refund||special.some(t=>String(t.id)===r.transactionId)).flatMap(r=>{
+  const linked=r.refund&&expenses.get(r.transactionId);
+  if(!linked)return [r];
+  if(linked.type==='transfer')return [];
+  if(!linked.parts?.length)return [r];
+  // A merchant credit on a shared purchase reverses only the personal share.
+  const previous=linked.refunded||0;
+  linked.refunded=Math.min(linked.cents,previous-r.cents);
+  linked.net+=r.cents;
+  const share=n=>Math.round(n*linked.personal/linked.cents);
+  const credit=share(linked.refunded)-share(previous);
+  return [{...r,cents:-credit}];
+ });
+ const personal=[...extras,...finance.project(rows)];
+ const marked=new Set(rows.filter(t=>t.type==='transfer').map(t=>t.key));
+ const cash=budget.bankAccountId&&window.financeBank?bank.map(t=>({date:t.transaction_date,cents:Math.abs(Math.round(t.amount*100)),
+  account:t.account_id,transfer:marked.has(t.match?.kind==='manual'?'m:'+t.match.target:'b:'+t.id),
+  kind:t.amount<0?'income':'expense',category:t.merchant_name,description:t.description})):
+  [...legacy.filter(r=>r.kind==='income'&&r.transactionId==null),...finance.project(rows,true),
+   ...special.map(t=>({date:t.date,cents:Math.round(t.amount*100),kind:t.type,category:t.category}))];
+ return {rows,personal,cash,waiting:bank.filter(t=>!t.match).length};
+}
+window.flowpayGuestExpenseRows=budget=>budget.finance||window.financeBank?financeData(budget,day()).personal:insightsRows(budget);
+window.financePayrollIds=budget=>new Set(financeData(budget,day()).rows.filter(t=>t.type==='employment').map(t=>t.key));
+window.financeSummary=(start,end)=>{
+ const data=financeData(state,day()),period=t=>t.date>=start&&t.date<=end;
+ const total=(list,f)=>finance.sum(list.filter(period).filter(f),t=>t.cents);
+ return {expense:total(data.personal,t=>t.kind==='expense'),income:total(data.personal,t=>t.kind==='income'),
+  freelance:total(data.rows,t=>t.type==='freelance'),returned:total(data.rows,t=>['shared','reimbursement'].includes(t.type))};
+};
+function financeControls(view,refresh){
+ const box=document.createElement('section');
+ box.className='insight-group finance-controls';
+ box.innerHTML=`
+ <label>View<select data-mode><option>Personal Finances</option><option>Bank Cash Flow</option></select></label>
+ <label hidden>Cash accounts<select data-accounts></select></label>
+ <p data-note></p><p data-stats></p>
+ <details><summary><i class="fa-solid fa-code-branch" aria-hidden="true"></i> Classify &amp; split transactions</summary>
+ <label>Transaction<select data-row></select></label>
+ <label>Classification<select data-type></select></label>
+ <div data-editor></div><button class="fp-ui-btn" data-preview>Preview correction</button>
+ <button class="fp-ui-btn" data-reset>Use automatic classification</button>
+ <details><summary>Recurring splits &amp; rules</summary>
+ <label>Rule<select data-rules></select></label>
+ <label>Direction<select data-direction><option>Withdrawal</option><option>Deposit</option></select></label>
+ <label>Apply as<select data-action></select></label>
+ <label>Recurring bill<select data-bill></select></label><p>Matches reconciled bill payments. For other records, enter the exact merchant as a fallback.</p>
+ <div class="finance-grid">
+ <label>Sender or merchant<input data-party></label><label>Description contains<input data-description></label>
+ <label>Memo contains<input data-memo></label><label>Frequency<select data-frequency><option value="">Any</option><option value="7">Weekly</option><option value="14">Biweekly</option><option value="30">Monthly</option></select></label>
+ <label>Minimum $<input type="number" step=".01" min="0" data-min></label><label>Maximum $<input type="number" step=".01" min="0" data-max></label>
+ <label>From<input type="date" data-start></label><label>Through<input type="date" data-end></label></div>
+ <div data-allocation></div><button class="fp-ui-btn" data-rule>Preview rule</button>
+ <button class="fp-ui-btn" data-disable>Disable</button><button class="fp-ui-btn" data-delete>Delete</button></details>
+ <div data-changes aria-live="polite"></div><p role="alert" data-error></p>
+ <details><summary>Change history</summary><div data-log></div><button class="fp-ui-btn" data-undo>Undo latest change</button></details>
+ </details>`;
+ view.querySelector('.insight-heading').after(box);
+ const q=k=>box.querySelector('[data-'+k+']'),fmt=c=>money(c/100);
+ const el=(parent,tag,text)=>{const node=document.createElement(tag);node.textContent=text||'';parent.append(node);return node;};
+ const btn=(parent,text,fn)=>{const b=el(parent,'button',text);b.className='fp-ui-btn';b.onclick=fn;return b;};
+ const options=(input,items,value)=>{input.replaceChildren(...items.map(([v,s])=>new Option(s,v)));if(items.some(([v])=>v===value))input.value=value;};
+ const types=(input,incoming,value)=>options(input,Object.entries(finance.labels).filter(([k])=>['review','transfer'].includes(k)||incoming!==(k==='expense')),value);
+ const title=t=>t.date+' · '+t.description+' · '+fmt(t.cents);
+ const read=input=>Math.round(Number(input.value)*100);
+ const field=(parent,name,value,type='text')=>{
+  const input=el(el(parent,'label',name),'input');input.type=type;input.value=value??'';
+  if(type==='number'){input.min='0';input.step='.01';input.inputMode='decimal';}
+  return input;
+ };
+ let data,book,serialized;
+ const row=()=>data.rows.find(t=>t.key===q('row').value);
+ const rule=()=>book.rules?.find(r=>r.id===q('rules').value);
+ const clear=()=>{q('changes').replaceChildren();q('error').textContent='';};
+ const safe=fn=>()=>{clear();try{fn();}catch(e){q('error').textContent=e.message;}};
+ const now=()=>new Date().toISOString();
+ function commit(next){
+  if(JSON.stringify(state.finance||{})!==serialized)throw Error('Workspace changed. Reopen Insights.');
+  state.finance=next;save();refresh();
+ }
+ function preview(next,apply=true){
+  const out=q('changes');out.replaceChildren();
+  const after=financeData(state,day(),next),prior=new Map(data.rows.map(t=>[t.key,t]));
+  const totals=d=>['income','expense'].map(k=>fmt(finance.sum(d.personal.filter(t=>t.kind===k),t=>t.cents))).join(' / ');
+  el(out,'strong','All dates · earned / spending');
+  el(out,'p',totals(data)+' → '+totals(after));
+  const desc=t=>finance.labels[t.type]+(t.incoming?(t.unlinked?' · unlinked '+fmt(t.unlinked):''):' · you '+fmt(t.personal)+' · due '+fmt(t.outstanding)+' · net '+fmt(t.net));
+  for(const t of after.rows){
+   const old=prior.get(t.key);
+   if(JSON.stringify(old)!==JSON.stringify(t))el(out,'p',title(t)+' · '+desc(old)+' → '+desc(t));
+  }
+  if(apply)btn(out,'Confirm & save',safe(()=>commit(next)));
+ }
+ function parts(parent,initial,total){
+  const list=el(parent,'div'),chart=el(parent,'div'),items=[];
+  const get=()=>items.map(i=>({name:i.name.value.trim(),value:read(i.value),unit:i.unit.value}));
+  function draw(){
+   clear();chart.replaceChildren();
+   if(!total)return;
+   try{
+    const a=finance.split(total,get()),bar=el(chart,'div');bar.className='finance-bar';
+    [{name:'You',due:a.personal},...a.shares].forEach(({name,due},i)=>{
+     const segment=el(bar,'span');segment.style.width=100*due/total+'%';
+     segment.style.background=['#5267bc','#16866a','#ae7258','#9165bb','#b54e68'][i%5];
+     el(chart,'span',(i+1)+'. '+name+' '+fmt(due)+'  ');
+    });
+   }catch(e){chart.textContent=e.message;}
+  }
+  function add(p={}){
+   const line=el(list,'div');line.className='finance-grid';
+   const name=field(line,'Participant',p.name),value=field(line,'Share',p.value==null?'':p.value/100,'number');
+   const unit=el(el(line,'label','Unit'),'select');options(unit,[['%','%'],['$','$']],p.unit);
+   const item={name,value,unit};items.push(item);
+   btn(line,'Remove',()=>{items.splice(items.indexOf(item),1);line.remove();draw();});draw();
+  }
+  initial.forEach(add);btn(parent,'+ Participant',()=>add());list.oninput=draw;draw();return get;
+ }
+ let getParts,getRuleParts,getLinks;
+ function edit(){
+  clear();const t=row(),parent=q('editor'),type=q('type').value;
+  parent.replaceChildren();getParts=getLinks=()=>[];
+  if(!t)return;
+  if(t.suggestion)el(parent,'p','Suggested · '+finance.labels[t.suggestion]);
+  if(type==='expense'){
+   const existing=new Map(book.entries||[]).get(t.key)?.parts||t.parts||[];
+   getParts=parts(parent,existing,t.cents);
+   el(parent,'p','Saved · received '+fmt(t.received)+' · outstanding '+fmt(t.outstanding)+' · excess '+fmt(t.over)+' · net outflow '+fmt(t.net));
+   for(const p of t.shares)el(parent,'p',p.name+' · paid '+fmt(p.paid||0)+' of '+fmt(p.due));
+  }else if(['shared','reimbursement','refund'].includes(type)){
+   const items=[],choices=data.rows.filter(e=>e.type==='expense').flatMap(e=>(e.shares.length?e.shares:[{name:''}]).map(p=>({key:e.key,name:p.name,label:title(e)+' '+p.name})));
+   function add(l){
+    clear();const line=el(parent,'div'),select=el(el(line,'label','Expense & participant'),'select');
+    options(select,[['','Choose expense'],...choices.map((c,i)=>[String(i),c.label])],String(choices.findIndex(c=>c.key===l?.key&&c.name===l?.name)));
+    const amount=field(line,'Payment $',(l?.amount??t.cents)/100,'number');
+    const item={select,amount};items.push(item);
+    btn(line,'Remove',()=>{items.splice(items.indexOf(item),1);line.remove();clear();});
+   }
+   t.links.forEach(add);btn(parent,'+ Link payment',()=>add());
+   el(parent,'p','Unlinked '+fmt(t.unlinked??t.cents)+' · pick any billing date.');
+   getLinks=()=>{
+    const links=items.map(i=>{const c=choices[i.select.value];if(!c||read(i.amount)<=0)throw Error('Choose an expense and payment.');return {key:c.key,name:c.name,amount:read(i.amount)};});
+    if(finance.sum(links,l=>l.amount)>t.cents)throw Error('Links exceed the deposit.');
+    return links;
+   };
+  }
+ }
+ function select(){const t=row();types(q('type'),!!t?.incoming,t?.type);edit();}
+ function correct(reset){
+  const t=row(),entries=new Map(book.entries||[]);if(!t)return;
+  const allocation=reset?[]:getParts();finance.split(t.cents,allocation);
+  if(reset)entries.delete(t.key);else entries.set(t.key,{type:q('type').value,parts:allocation,links:getLinks()});
+  preview(finance.change(book,{entries:[...entries]},title(t),now()));
+ }
+ const fields=['party','description','memo','start','end','frequency','bill'];
+ function allocation(){
+  const parent=q('allocation');parent.replaceChildren();getRuleParts=()=>[];
+  if(q('action').value==='expense')getRuleParts=parts(parent,rule()?.parts||[],row()?.incoming?0:row()?.cents);
+ }
+ function direction(){types(q('action'),!!q('direction').selectedIndex,rule()?.type||'expense');allocation();}
+ function loadRule(){
+  clear();const r=rule();
+  q('disable').hidden=q('delete').hidden=!r;q('disable').textContent=r?.disabled?'Enable':'Disable';
+  q('direction').selectedIndex=Number(!!r?.incoming);
+  for(const k of fields)q(k).value=r?.[k]||'';
+  for(const k of ['min','max'])q(k).value=r?.[k]==null?'':r[k]/100;
+  direction();
+ }
+ function applyRule(action){
+  const prior=rule(),rules=(book.rules||[]).filter(r=>r!==prior);
+  const next=r=>finance.change(book,{rules:r?[...rules,r]:rules},action+' rule · '+finance.labels[(r||prior).type],now());
+  if(action==='Delete')return preview(next());
+  if(action==='Toggle')return preview(next({...prior,disabled:!prior.disabled}));
+  const r={id:prior?.id||uid(),type:q('action').value,incoming:!!q('direction').selectedIndex,parts:getRuleParts()};
+  for(const k of fields)r[k]=q(k).value.trim();
+  for(const k of ['min','max'])r[k]=q(k).value===''?null:read(q(k));
+  r.frequency=Number(r.frequency);
+  if([r.description,r.memo,r.party].some(v=>v&&!finance.norm(v)))throw Error('Use letters or digits in text filters.');
+  if(!r.bill&&![r.party,r.description,r.memo].some(finance.norm))throw Error('Choose a bill or enter matching text.');
+  if(r.end&&r.end<r.start||r.max!=null&&r.min>r.max||r.min<0||r.max<0)throw Error('Check the date and amount ranges.');
+  if(r.bill&&r.incoming)throw Error('Recurring bills require a withdrawal.');
+  finance.split(100000000000,r.parts);
+  if(r.parts.length&&r.bill){
+   const bill=state.bills.find(b=>String(b.id)===r.bill);
+   if(bill)finance.split(Math.round(bill.amount*100),r.parts);
+  }
+  const matches=data.rows.filter(t=>!t.manual&&finance.matches(t,r,data.rows));
+  const section=el(q('changes'),'div');
+  el(section,'p','Select historical matches. Future matches apply automatically. Conflicts require review.');
+  const checks=matches.map(t=>{
+   const label=el(section,'label',title(t)),c=el(label,'input');c.type='checkbox';
+   c.checked=!!prior&&!prior.exclude?.includes(t.key)&&finance.matches(t,prior,data.rows);
+   return c;
+  });
+  function update(){
+   r.exclude=matches.filter((t,i)=>!checks[i].checked).map(t=>t.key);
+   preview(next(r));q('changes').prepend(section);
+  }
+  section.onchange=update;section.oninput=e=>e.stopPropagation();update();
+ }
+ box.oninput=e=>{if(!q('changes').contains(e.target))clear();};
+ q('accounts').onchange=refresh;q('mode').onchange=refresh;q('row').onchange=select;q('type').onchange=edit;
+ q('preview').onclick=safe(()=>correct(false));q('reset').onclick=safe(()=>correct(true));
+ q('rules').onchange=loadRule;q('direction').onchange=direction;q('action').onchange=allocation;
+ for(const [key,action] of [['rule','Save'],['disable','Toggle'],['delete','Delete']])q(key).onclick=safe(()=>applyRule(action));
+ q('undo').onclick=safe(()=>preview(finance.undo(book,now())));
+ return {
+  cash:()=>!!q('mode').selectedIndex,
+  scope(d){
+   const accounts=window.financeAccounts?.()||[];
+   const select=q('accounts');
+   select.parentElement.hidden=!q('mode').selectedIndex||!accounts.length;
+   options(select,[['','Budget account'],...accounts,['*','All USD accounts']],select.value);
+   if(select.parentElement.hidden||!select.value)return;
+   const list=accounts.filter(([id])=>select.value==='*'||id===select.value);
+   const movements=list.flatMap(([id])=>financeData({...state,bankAccountId:id},day()).cash);
+   d.cash=select.value==='*'?finance.consolidate(movements):movements;
+  },
+  update(d,month){
+   data=d;book=state.finance||{};serialized=JSON.stringify(book);
+   const cash=!!q('mode').selectedIndex,rows=d.rows.filter(t=>t.date.startsWith(month));
+   q('note').textContent=(cash?(q('accounts').value==='*'?'All posted USD movements except matched internal transfer pairs.':state.bankAccountId||q('accounts').value?'Selected bank account · posted USD, including transfers.':'Recorded cash movements including transfers.'):
+    'Earned income and your share of spending. Unclassified deposits stay out of income.')+
+    (d.waiting?' Reconcile '+d.waiting+' posted transactions in Banking for personal totals.':'');
+   const total=f=>fmt(finance.sum(rows,f));
+   const annual=d.personal.filter(t=>t.date.startsWith(month.slice(0,4))&&t.date<=day());
+   const months=month.slice(0,4)===day().slice(0,4)?Number(day().slice(5,7)):12;
+   const avg=k=>fmt(Math.round(finance.sum(annual.filter(t=>t.kind===k),t=>t.cents)/months));
+   q('stats').textContent=cash?'Net cash movement '+fmt(finance.sum(d.cash.filter(t=>t.date.startsWith(month)&&t.date<=day()),t=>t.kind==='income'?t.cents:-t.cents)):
+    'Gifts '+total(t=>t.type==='gift'?t.cents:0)+' · contributions & repayments '+total(t=>['shared','reimbursement'].includes(t.type)?t.cents:0)+
+    ' · outstanding '+total(t=>t.outstanding)+' · shared net outflow '+total(t=>t.shares.length?t.net:0)+
+    ' · review '+rows.filter(t=>t.type==='review').length+' · monthly averages this year including empty months · earned '+avg('income')+' · cost of living '+avg('expense');
+   options(q('row'),d.rows.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>[t.key,title(t)+' · '+finance.labels[t.type]]),q('row').value);
+   options(q('bill'),[['','Any'],...(state.bills||[]).map(b=>[String(b.id),b.name])]);
+   options(q('rules'),[['','New rule'],...(book.rules||[]).map(r=>[r.id,(r.disabled?'Paused · ':'')+finance.labels[r.type]+' · '+(r.party||r.description||r.memo||state.bills.find(b=>String(b.id)===r.bill)?.name||'Bill')])],q('rules').value);
+   q('log').replaceChildren();for(const e of [...book.history||[]].reverse())el(q('log'),'p',e.time+' · '+e.title);
+   q('row').closest('details').hidden=cash;
+   q('preview').disabled=q('reset').disabled=!d.rows.length;
+   q('undo').disabled=!book.history?.some(e=>e.before&&!e.undone);
+   select();loadRule();
+  }
+ };
+}

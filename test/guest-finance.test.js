@@ -1,0 +1,78 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
+const read=name=>fs.readFileSync('scripts/guest-'+name+'.txt','utf8');
+const model=Function(read('finance-model')+';return financeModel()')();
+const today='2026-12-31',part=(value=5000,name='Lee',unit='%')=>({name,unit,value});
+const expense=(key,cents,date='2026-03-01')=>({key,cents,date,bill:'home',base:'expense',incoming:false});
+const deposit=(key,cents,date='2026-04-01')=>({key,cents,date,party:'Zelle – Taylor',base:'review',incoming:true});
+const rule={bill:'home',type:'expense',incoming:false,parts:[part()],start:'2026-03-01'};
+const evaluate=(rows,entries=[],rules=[rule])=>model.evaluate(rows,{entries,rules},today);
+const link=(key,amount,name='Lee')=>({key,amount,name});
+const payment=(key,...links)=>[key,{type:'shared',links}];
+test('variable bills, inclusive start and end dates and odd cents conserve every cent',()=>{
+ const rows=evaluate([expense('old',100,'2026-02-28'),expense('a',110103),expense('b',119009,'2026-04-30'),expense('c',900,'2026-05-01')],[],[{...rule,end:'2026-04-30'}]);
+ assert.deepEqual(rows.map(t=>t.personal),[100,55052,59505,900]);
+ for(const t of rows)assert.equal(t.personal+t.outstanding,t.cents);
+});
+test('fixed plus custom percentages and largest remainders',()=>{
+ assert.deepEqual(model.split(101,[part(5000),part(5000,'Jo')]).shares.map(p=>p.due),[51,50]);
+ assert.equal(model.split(1099,[part(300,'A','$'),part(2500)]).personal,525);
+ assert.throws(()=>model.split(101,[part(51,'A','$'),part()]));
+ assert.throws(()=>model.split(101,[part(),part(5000,'lee')]));
+});
+test('early, partial, late and spanning payments reduce cash exactly once, never personal share',()=>{
+ const source=[expense('a',10000),expense('b',12000,'2026-04-01'),deposit('x',3000,'2026-02-14'),deposit('y',4000,'2026-05-08')];
+ const before=JSON.stringify(source);
+ const rows=evaluate(source,[payment('x',link('a',3000)),payment('y',link('a',2500),link('b',1500))]);
+ assert.deepEqual(rows.slice(0,2).map(t=>[t.personal,t.net,t.received,t.outstanding,t.over]),[[5000,4500,5500,0,500],[6000,10500,1500,4500,0]]);
+ assert.deepEqual(model.project(rows).map(t=>t.cents),[5000,6000]);
+ assert.deepEqual(model.project(rows,true).map(t=>t.cents),[10000,12000,3000,4000]);
+ assert.equal(JSON.stringify(source),before);
+});
+test('unsplit reimbursement offsets the original expense once and cannot reuse a deposit',()=>{
+ const rows=evaluate([expense('a',1000),expense('b',900),deposit('x',600)],[['x',{type:'reimbursement',links:[link('a',600,''),link('b',600,'')]}]],[]);
+ assert.deepEqual(model.project(rows).map(t=>t.cents),[400,900]);
+});
+test('duplicate imports, pending replacements and unpaid shares',()=>{
+ const a=expense('a',5000),b=deposit('b',2500);
+ const entries=[payment('b',link('a',2500))];
+ assert.equal(evaluate([a,{...b,pending:true}],entries)[0].outstanding,2500);
+ const rows=evaluate([a,a,{...b,key:'pending',pending:true},b,b],entries);
+ assert.equal(rows.length,2);assert.equal(rows[0].outstanding,0);
+});
+test('normalized sender alone suggests, memo disambiguates, conflicts review, manual wins',()=>{
+ const a={...deposit('a',9000),memo:'Invoice 57'},b=deposit('b',9000);
+ const r={incoming:true,type:'freelance',party:'zelle taylor',start:''};
+ assert.equal(evaluate([a],[],[r])[0].suggestion,'freelance');
+ const work={...r,memo:'invoice',min:8000,max:9000};
+ assert.deepEqual(evaluate([a,b],[],[work]).map(t=>t.type),['freelance','review']);
+ assert.equal(evaluate([a],[],[work,r])[0].type,'review');
+ assert.equal(evaluate([a],[['a',{type:'gift'}]],[work])[0].type,'gift');
+ assert.equal(evaluate([a],[],[{...work,disabled:true}])[0].type,'review');
+});
+test('historical selection, audit and undo leave source data unchanged',()=>{
+ const rows=[expense('a',5000),expense('b',8000)];
+ const book=model.change({},{rules:[{...rule,exclude:['b']}]},'save',today);
+ assert.deepEqual(model.evaluate(rows,book,today).map(t=>t.personal),[2500,8000]);
+ const undo=model.undo(book,today);
+ assert.equal(undo.history.length,2);assert.equal(book.history[0].undone,undefined);
+ assert.deepEqual(model.evaluate(rows,undo,today).map(t=>t.personal),[5000,8000]);
+});
+test('selected bank cash uses posted USD records independently of reconciled personal data',()=>{
+ const bank=[{id:'a',amount:100.01,transaction_date:today,match:{kind:'bill',target:'home|'+today}},
+ {id:'b',amount:-80,transaction_date:today,match:{kind:'separate'}},
+ {id:'c',amount:-45,transaction_date:today,match:{kind:'manual',target:'m'}},
+ {id:'d',amount:-75,transaction_date:today,pending:true}];
+ const window={financeBank:()=>[...bank,bank[1]]};
+ const data=Function('window','return '+read('financial-insights').split("  document.addEventListener('DOMContentLoaded'")[0]+read('finance-model')+read('finance-ui')+';return financeData;})()')(window);
+ const budget={bankAccountId:'test',manualTransactions:[{id:'m',type:'income',amount:45,date:today,name:'Zelle'}],finance:{rules:[rule],entries:[['m:m',{type:'freelance'}]]}};
+ const result=data(budget,today);
+ assert.deepEqual(result.personal.map(t=>t.cents),[4500,5001]);
+ assert.deepEqual(result.cash.map(t=>t.cents),[10001,8000,4500]);
+});
+test('consolidation retains unmatched transfers and equal unrelated deposits',()=>{
+ const a={transfer:true,account:'one',date:today,cents:400,kind:'expense'};
+ const b={...a,account:'two',kind:'income'},c={...b,transfer:false};
+ assert.deepEqual(model.consolidate([a,b,c]),[c]);
+ assert.deepEqual(model.consolidate([a,c]),[a,c]);
+});

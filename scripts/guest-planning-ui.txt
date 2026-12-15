@@ -210,6 +210,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   const start=from.value,end=to.value,data=db();
   from.disabled=to.disabled=period.value==='month';
   if(!model.date(start)||!model.date(end)||start>end){map.status.textContent='Choose a valid planning period.';return;}
+  if(window.financeSummary){
+   const actual=window.financeSummary(start,end);
+   const note=map.view.querySelector("[data-personal-spending]")||document.createElement("p");
+   note.dataset.personalSpending="";note.textContent="Personal spending recorded · "+money(actual.expense/100)+" · Cash coverage uses full bills.";
+   map.status.after(note);
+  }
   const expectedChecks=state.paychecks.filter(p=>guestIncomeProjection(p)&&p.date>=day()&&p.date>=start&&p.date<=end);
   const expected=expectedChecks.reduce((n,p)=>n+model.cents(p.amount),0);
   const cash=model.cents(effectiveBalance());
