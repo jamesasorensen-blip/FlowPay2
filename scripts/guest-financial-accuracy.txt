@@ -75,27 +75,61 @@ function projected(start,end,includePaycheck=guestIncomeProjection){
 function unpaidMonth(month){
  return billsBetween(month+'-01',plusDays(plusMonths(month+'-01',1),-1)).filter(o=>!isPaid(o));
 }
+// Full Guest only. Read the same dated projection as the forecast, including
+// prior months and arrears. Never add transaction display rows to its balance.
+function guestCalendarPeriod(first, end) {
+  const today = day();
+  const rows = projected(today, end).series.filter(row => row.date >= first);
+  const balances = new Map(rows.map(row => [row.date, row.balance]));
+  const events = new Map();
+  const allocations = guestBillAllocations();
+  let bills = 0;
+  function add(key, event) {
+    if (!events.has(key)) events.set(key, []);
+    events.get(key).push(event);
+  }
+  for (const occurrence of billsBetween(first, end)) {
+    const {bill, date} = occurrence;
+    const paid = isPaid(occurrence);
+    const remaining = guestBillRemaining(occurrence, allocations);
+    if (!paid && date >= today) bills += remaining;
+    const partial = remaining < guestCents(bill.amount);
+    add(date, {
+      name: bill.name, kind: 'bill', amount: paid ? bill.amount : remaining / 100,
+      status: paid ? 'Paid' : date < today ? 'Overdue' : partial ? 'Remaining' : 'Scheduled'
+    });
+  }
+  for (const p of state.paychecks) {
+    if (p.taxOnly || !p.date || p.date < first || p.date > end) continue;
+    const received = p.status === 'received';
+    const expected = guestIncomeProjection(p);
+    add(p.date, {
+      name: p.name, amount: p.amount,
+      kind: received ? 'received' : expected ? 'expected' : 'possible',
+      status: received ? 'Received' : expected ? 'Expected' : 'Potential · excluded from forecast'
+    });
+  }
+  return {rows, balances, events, bills: bills / 100,
+    income: rows.reduce((sum, row) => sum + guestCents(row.in), 0) / 100};
+}
+
+let guestCalendarView;
 function renderCalendar(){
+ if(guestCalendarView)return guestCalendarView();
+ renderDesktopCalendar();
+}
+function renderDesktopCalendar(period){
  const grid=$('financial-calendar-grid');
  grid.innerHTML='';
  const [year,month]=calendarMonth.split('-').map(Number);
  const offset=new Date(year,month-1,1).getDay();
  const days=new Date(year,month,0).getDate();
  const today=day(), first=calendarMonth+'-01', end=calendarMonth+'-'+days;
- const historyStart=first<today?first:today;
- const projection=new Map(projected(today,end).series.map(row=>[row.date,row]));
+ const data=period || guestCalendarPeriod(first,end);
+ const projection=new Map(data.rows.map(row=>[row.date,row]));
  const conditional=potentialIncomeThrough(end)>0
   ?new Map(projected(today,end,p=>guestIncomeProjection(p)||p.status==='potential').series.map(row=>[row.date,row.balance]))
   :null;
- const events={};
- for(const {bill,date} of billsBetween(historyStart,end)){
-  (events[date]??=[]).push({name:bill.name,value:'-'+money(bill.amount),tone:'text-rose-500'});
- }
- for(const paycheck of state.paychecks){
-  if(paycheck.date>=historyStart&&paycheck.date<=end){
-   (events[paycheck.date]??=[]).push({name:paycheck.name,value:'+'+money(paycheck.amount),tone:'text-emerald-600'});
-  }
- }
  for(let i=0;i<offset;i++)grid.append(document.createElement('div'));
  for(let date=1;date<=days;date++){
   const key=calendarMonth+'-'+String(date).padStart(2,'0');
@@ -106,15 +140,15 @@ function renderCalendar(){
   const closing=row&&(row.in||row.out)
    ?`<div class="guest-calendar-balance guest-calendar-closing${balanceTone(row.balance)}" aria-label="Closing balance ${money(row.balance)}">${money(row.balance)}</div>`
    :'';
-  const entries=events[key]??[];
-  const items=entries.slice(0,2).map(({name,value,tone})=>
-   `<div class="guest-calendar-entry ${tone}"><span class="guest-calendar-entry-name" title="${esc(name)}">${esc(name)}</span><span class="guest-calendar-entry-amount">${value}</span></div>`
+  const entries=data.events.get(key)??[];
+  const items=entries.slice(0,2).map(({name,amount,kind,status})=>
+   `<div class="guest-calendar-entry ${kind}" data-status="${status}"><span class="guest-calendar-entry-name" title="${esc(name)}">${esc(name)}</span><span class="guest-calendar-entry-amount">${kind==='bill'?'-':'+'}${money(amount)}</span></div>`
   ).join('');
   const more=entries.length>2?`<div class="guest-calendar-more">+${entries.length-2} more</div>`:'';
   const potential=conditional?.has(key)&&potentialIncomeThrough(key)>0
    ?safeBreakdown(key,conditional.get(key),true).safe
    :null;
-  const potentialLine=potential===null?'':`<div class="guest-calendar-potential ${potential<0?'text-rose-500':'text-emerald-600'}">Potential safe: ${potentialSafeLabel(potential)}</div>`;
+  const potentialLine=potential===null?'':`<div class="guest-calendar-potential ${potential<0?'text-rose-500':'text-emerald-600'}">Potential safe: <span class="fc-money">${potentialSafeLabel(potential)}</span></div>`;
   const cell=document.createElement('button');
   cell.type='button';
   cell.dataset.calendarDate=key;

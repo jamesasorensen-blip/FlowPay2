@@ -196,6 +196,7 @@ header:has(#header-page-title)>div:first-child>button,header:has(#header-page-ti
  .guest-dismissible-dialog-header{position:sticky;top:0;z-index:1;background-color:inherit;display:flex;align-items:center;justify-content:space-between;gap:.75rem}
  .guest-dialog-close{flex:none;min-width:44px;min-height:44px;padding:0;font-size:1.5rem;line-height:1}
 ${guestDesign}
+${readFileSync(new URL('./guest-calendar.css',import.meta.url),'utf8')}
 ${insightsTheme}
 </style></head>`);
 html=html.replace('</main>', '<section id="guest-pay-visible-anchor" class="rounded-2xl border border-indigo-300 bg-indigo-50 dark:bg-slate-800 p-4 my-4"><h2 class="font-bold text-lg">Upcoming Paychecks</h2><p class="text-sm">Loading paycheck manager…</p></section></main>');
@@ -394,21 +395,14 @@ html=replaceOnce(html,
   match=>match.replace('<h2 ', '<h2 id="guest-bill-schedule-heading" tabindex="-1" '));
 html=replaceOnce(html,"if(page==='bills'){switchPage('dashboard');$id('widget-bills')?.scrollIntoView({behavior:'smooth',block:'start'});return}",
   "if(page==='bills'){guestOpenBillSchedule();return}");
-html=replaceOnce(html,"const pays=state.paychecks.filter(p=>payOnDate(p)===date&&p.status!=='received');",
-  "const pays=state.paychecks.filter(p=>payOnDate(p)===date&&!p.taxOnly&&(guestIncomeProjection(p)||p.status==='potential'&&guestCents(p.amount)>0));");
-html=replaceOnce(html,'const spent=bills.filter(o=>!isPaid(o)).reduce((a,o)=>a+num(o.bill.amount),0);',
-  'const allocations=guestBillAllocations();const spent=bills.filter(o=>!isPaid(o)).reduce((a,o)=>a+guestBillRemaining(o,allocations),0);');
-html=replaceOnce(html,'const income=pays.reduce((a,p)=>a+num(p.amount),0);',
-  "const income=pays.filter(guestIncomeProjection).reduce((a,p)=>a+guestCents(p.amount),0);const potential=pays.filter(p=>p.status==='potential').reduce((a,p)=>a+guestCents(p.amount),0);");
-html=replaceOnce(html,"[['Expected income',money(income)],['Unpaid bills',money(spent)],['Net change',money(income-spent)]]",
-  "[['Expected income',money(income/100)],['Potential income',money(potential/100)],['Bills still due',money(spent/100)],['Projected net change',money((income-spent)/100)]]");
-const calendarBillDetail=html.match(/for\(const o of bills\)\{const e=make\('div',[^\r\n]+details\.append\(e\)\}/)?.[0];
-const calendarPayDetail=html.match(/for\(const p of pays\)details\.append\(make\('div',[^\r\n]+/ )?.[0];
-if(!calendarBillDetail||!calendarPayDetail) throw new Error('Guest build source marker missing: Calendar day rows');
-html=replaceOnce(html,calendarBillDetail,
-  "for(const o of bills){const paid=isPaid(o);const remaining=guestBillRemaining(o,allocations);details.append(make('div',o.bill.name+' · '+(paid?'Paid ('+money(o.bill.amount)+')':money(remaining/100)+' still due')));}");
-html=replaceOnce(html,calendarPayDetail,
-  "for(const p of pays)details.append(make('div',p.name+' · '+money(p.amount)+' · '+(p.status==='potential'?'Potential':'Expected')));");
+// The guest calendar owns date selection. Keep the existing paycheck editor
+// available only via an explicit action in the agenda.
+const legacyLegend=html.indexOf("const legend=make('div');legend.className='fp3-legend'");
+const forecastStart=html.indexOf("const forecast=make('section')",legacyLegend);
+if(legacyLegend<0||forecastStart<0) throw new Error('Guest calendar details source changed');
+html=html.slice(0,legacyLegend)+html.slice(forecastStart);
+html=html.replace(/^ .*calInfo\.textContent='Select a day to see its bills and income\.'.*$/gm,'');
+html=replaceOnce(html,"bind('calendar-month-select','change',e=>{calendarMonth=e.target.value;renderCalendar()});bind('financial-calendar-grid','click',e=>{const c=e.target.closest('[data-calendar-date]');if(c)openDate(c.dataset.calendarDate)});",'');
 html=replaceOnce(html,'forecast.replaceChildren();',
   "const wasExpanded=forecast.querySelector('details')?.open??false;forecast.replaceChildren();");
 html=replaceOnce(html,"document.querySelectorAll('[data-page=\"projection\"]').forEach(btn=>btn.addEventListener('click',()=>queueMicrotask(refresh)));",
@@ -486,7 +480,7 @@ html=replaceOnce(html,"bind('hamburger-menu-btn','click',",`for(const id of ['mo
  });
 }
 bind('hamburger-menu-btn','click',`);
-const navigationRuntime=readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
+const navigationRuntime=readFileSync(new URL('./guest-calendar.txt',import.meta.url),'utf8')+'\n'+readFileSync(new URL('./guest-navigation.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-navigation-script">\n'+navigationRuntime+'\n</script>\n</body>');
 const cardMouseRuntime=readFileSync(new URL('./guest-card-mouse-actions.txt',import.meta.url),'utf8');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-card-mouse-actions-script">\n'+cardMouseRuntime+'\n</script>\n</body>');

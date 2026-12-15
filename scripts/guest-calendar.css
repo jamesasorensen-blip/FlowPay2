@@ -1,0 +1,110 @@
+#view-calendar {
+  --rose:#be123c; --teal:#0f706e; --emerald:#047047;
+  padding-bottom:calc(5rem + env(safe-area-inset-bottom));
+}
+.dark #view-calendar { --rose:#fda4af; --teal:#5eead4; --emerald:#86efac }
+.flow-calendar {
+  color:var(--guest-ink); background:var(--guest-surface);
+  font-size:1rem; line-height:1.4; font-variant-numeric:tabular-nums;
+  border-radius:var(--guest-radius); padding:clamp(8px,2vw,24px);
+  box-shadow:0 6px 28px #312e810a;
+}
+.flow-calendar :is(button,select) {
+  min-height:44px; min-width:0; border-radius:12px; font-weight:650;
+  color:var(--guest-focus); background:transparent; cursor:pointer;
+}
+.flow-calendar :focus-visible { outline:3px solid var(--guest-focus); outline-offset:1px }
+.flow-calendar button:disabled {opacity:.45}
+.fc-nav {display:grid; grid-template-columns:44px minmax(0,1fr) 44px auto; align-items:center}
+.fc-nav select {font-size:1rem; text-align:center; width:100%; background:var(--guest-surface)}
+.fc-nav button {font-size:1.75rem}
+#fc-today, #fp3-calendar-info button {font-size:.875rem; padding:0 8px; background:var(--guest-action-surface)}
+#fc-summary {margin:10px 0; color:var(--guest-muted); font-size:.875rem}
+.fc-hero {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  padding:14px 16px; border-radius:16px; color:#eeeefe;
+  background:radial-gradient(ellipse at 90% 120%,#6946df,transparent 62%),linear-gradient(115deg,#231957,#4338ca);
+}
+.fc-money {white-space:nowrap; font-weight:750}
+.fc-hero b {display:block; font-size:1.65rem; color:white; letter-spacing:-.03em}
+.fc-hero button {display:flex; gap:6px; align-items:center; color:white; background:#ffffff20; padding:0 10px}
+#fc-chart {color:var(--guest-focus); padding:12px; text-align:center}
+#fc-chart svg {width:100%; height:90px; overflow:visible}
+#fc-chart input {width:100%; height:44px; accent-color:var(--guest-focus)}
+.fc-totals,.fc-line,#fp3-calendar-info h3,.fc-key {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px}
+.fc-totals {padding:12px 4px 4px; font-weight:600}
+.fc-totals b {display:block; font-size:1.125rem}
+.fc-totals div:last-child {text-align:right}
+.flow-calendar .bill {color:var(--rose)}
+.flow-calendar .received {color:var(--emerald)}
+.flow-calendar .expected {color:var(--teal)}
+.flow-calendar .possible {color:var(--guest-potential)}
+.flow-calendar .warning {color:var(--guest-obligation); font-weight:700}
+#fc-summary .warning {padding:8px; background:var(--guest-obligation-surface); border-radius:10px}
+.fc-tabs {display:grid; grid-template-columns:repeat(3,1fr); padding:4px; border-radius:16px; background:var(--guest-action-surface)}
+.fc-tabs button[aria-pressed=true] {background:#4938c9; color:white; box-shadow:0 2px 5px #312e8126}
+#fc-body {touch-action:pan-y pinch-zoom}
+.fc-seven {display:grid; grid-template-columns:repeat(7,minmax(0,1fr))}
+.fc-days {text-align:center; color:var(--guest-muted); font-size:.8rem; font-weight:650; margin:14px 0 6px}
+#financial-calendar-grid.compact button {
+  height:48px; align-items:center; justify-content:center; color:var(--guest-ink);
+  font-size:.95rem; padding:0; gap:3px; border:0;
+}
+#financial-calendar-grid.compact button span {display:flex; height:7px; gap:2px}
+.fc-mark {display:inline-block; width:6px; height:6px; background:currentColor; border-radius:50%}
+.fc-mark.bill {border-radius:1px}
+.fc-mark.expected {border:2px solid; background:none}
+.fc-mark.possible {border-radius:0; transform:rotate(45deg)}
+.fc-mark.warning {background:#d97706; border-radius:0; clip-path:polygon(50% 0,100% 100%,0 100%)}
+#financial-calendar-grid button[aria-current] {box-shadow:inset 0 0 0 2px var(--guest-focus)}
+#view-calendar #financial-calendar-grid button[aria-pressed=true] {background:var(--guest-action-surface); outline:none}
+#view-calendar #financial-calendar-grid button:focus-visible {outline:3px solid var(--guest-focus); outline-offset:-2px}
+#financial-calendar-grid.compact [aria-pressed=true] strong {background:#4938c9; color:white; line-height:28px; width:28px; border-radius:50%}
+.fc-key {justify-content:center; gap:6px 14px; font-size:.8125rem; color:var(--guest-muted); margin:10px 0}
+.fc-key span {display:flex; align-items:center; gap:5px}
+#view-calendar #fp3-calendar-info {padding:0; background:none; border:0; margin:0; border-radius:0}
+#fp3-calendar-info section {padding:12px 4px; border-top:1px solid var(--guest-divider)}
+#fp3-calendar-info h3 {font-weight:750; font-size:1rem}
+#fp3-calendar-info p {color:var(--guest-muted); margin:10px 0; font-size:.9rem}
+.fc-line {margin-top:12px}
+.fc-line span {flex:1 1 8rem; overflow-wrap:anywhere; font-weight:600; color:var(--guest-ink)}
+.fc-line small {display:block; font-size:.85rem}
+.fc-line b {margin-left:auto}
+.fc-line span small {color:var(--guest-muted)}
+.fc-balance {color:var(--guest-focus); font-weight:650; padding-top:10px; border-top:1px dashed var(--guest-border)}
+#financial-calendar-grid:not(.compact) {gap:4px}
+#financial-calendar-grid:not(.compact) button {color:var(--guest-ink); opacity:1; min-height:150px}
+.flow-calendar :is(.guest-calendar-balance,.guest-calendar-entry-amount,.guest-calendar-potential) {white-space:nowrap}
+.flow-calendar .guest-calendar-potential {white-space:normal; overflow-wrap:normal}
+@media(max-width:480px){
+  #view-calendar {margin-inline:-8px}
+  .fc-nav select {font-size:.9375rem}
+  .fc-totals {font-size:.8125rem}
+}
+@media(min-width:800px){
+  #fc-summary {display:grid; grid-template-columns:1fr 1.4fr; gap:16px; align-items:center}
+  .fc-totals {justify-content:space-around; grid-area:1/2}
+  #fc-chart,#fc-summary p {grid-column:1/-1}
+  #fp3-calendar-info section {padding:16px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .flow-calendar button {transition:background-color .16s,color .16s}
+}
+.fc-totals svg {display:inline-block; vertical-align:-3px}
+.fc-totals .expected svg {transform:rotate(180deg)}
+.fc-flags {display:flex; height:6px; gap:4px}
+#view-calendar .guest-calendar-balance {color:var(--guest-focus)}
+#view-calendar .guest-calendar-balance.text-rose-500 {color:var(--guest-obligation)}
+#view-calendar .guest-calendar-potential {color:var(--guest-potential)}
+#view-calendar .guest-calendar-day-heading {display:flex; flex-wrap:wrap; justify-content:space-between}
+#view-calendar .guest-calendar-entry {display:flex; flex-direction:column; gap:0}
+#view-calendar .guest-calendar-entry-name {max-width:100%}
+#fc-desktop {text-align:right}
+#fc-desktop button {font-size:.875rem; padding:0 12px}
+#view-calendar #financial-calendar-grid [hidden] {display:none}
+#view-calendar #financial-calendar-grid:not(.compact) {grid-auto-rows:1fr}
+#view-calendar .guest-calendar-entry[data-status]::before {
+  content:attr(data-status); font-weight:650; font-size:.7rem; text-align:left;
+}
+#view-calendar .guest-calendar-entry.possible::before {content:'Potential'}
+#fp3-calendar-info {scroll-margin-bottom:calc(5rem + env(safe-area-inset-bottom))}
