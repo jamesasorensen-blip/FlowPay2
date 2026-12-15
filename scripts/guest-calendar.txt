@@ -1,0 +1,265 @@
+function mountGuestCalendar() {
+  const root = $('view-calendar');
+  const panel = root.firstElementChild;
+  // Keep the native month options and desktop renderer. Replace the old
+  // button listeners that opened the editing dialog on every date tap.
+  const month = $('calendar-month-select').cloneNode(true);
+  month.className = '';
+  month.setAttribute('aria-label', 'Calendar month');
+  const modes = ['Month', 'Week', 'Agenda'];
+  const preference = 'flowpay_guest_v2:calendar-view';
+  let mode = 'Month', selected = day(), graphOpen = false, wide = false;
+  try {
+    const saved = localStorage.getItem(preference);
+    if (modes.includes(saved)) mode = saved;
+  } catch {}
+  panel.className = 'flow-calendar';
+  panel.innerHTML = `
+    <h2 class="sr-only">Cash Flow Calendar</h2>
+    <div class="fc-nav">
+      <button id="fc-prev">‹</button><button id="fc-next">›</button>
+      <button id="fc-today">Today</button>
+    </div>
+    <div id="fc-summary"></div>
+    <div class="fc-tabs" role="group" aria-label="Calendar view">
+      ${modes.map(name => `<button data-mode="${name}">${name}</button>`).join('')}
+    </div>
+    <div id="fc-desktop" hidden>
+      <button id="fc-past" aria-controls="financial-calendar-grid">Hide previous weeks</button>
+      <button id="fc-collapse" aria-controls="fc-month">Collapse</button>
+    </div>
+    <div id="fc-body">
+      <div id="fc-month">
+        <div class="fc-seven fc-days" aria-hidden="true">${'Sun Mon Tue Wed Thu Fri Sat'.split(' ').map(d => '<span>'+d+'</span>').join('')}</div>
+        <div class="fc-seven" id="financial-calendar-grid"></div>
+        <div class="fc-key"></div>
+      </div>
+      <div id="fp3-calendar-info"></div>
+    </div>`;
+  const prev = $('fc-prev'), next = $('fc-next'), grid = $('financial-calendar-grid');
+  const info = $('fp3-calendar-info'), summary = $('fc-summary');
+  next.before(month);
+  const kinds = {bill:'Bill', received:'Received', expected:'Expected', possible:'Potential', warning:'Shortfall'};
+  const marker = kind => `<i aria-hidden="true" class="fc-mark ${kind}"></i>`;
+  const amount = value => `<b class="fc-money">${money(value)}</b>`;
+  const label = key => date(key).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'});
+  const initial = value => value === monthKey(day()) ? day() : value + '-01';
+
+  function navigate(direction) {
+    if ((direction < 0 ? prev : next).disabled) return;
+    selected = mode === 'Week' ? plusDays(selected, 7) : initial(plusMonths(calendarMonth+'-01', direction).slice(0,7));
+    calendarMonth = monthKey(selected);
+    renderCalendar();
+  }
+  prev.onclick = () => navigate(-1);
+  next.onclick = () => navigate(1);
+  month.onchange = () => {
+    calendarMonth = month.value;
+    selected = initial(calendarMonth);
+    renderCalendar();
+  };
+  $('fc-today').onclick = () => {
+    hidePast = collapsed = false;
+    selected = day();
+    calendarMonth = monthKey(selected);
+    renderCalendar();
+    if (mode === 'Agenda') info.querySelector('[aria-current]')?.scrollIntoView({block:'center'});
+  };
+  for (const button of panel.querySelectorAll('[data-mode]')) {
+    button.onclick = () => {
+      mode = button.dataset.mode;
+      try { localStorage.setItem(preference, mode); } catch {}
+      renderCalendar();
+    };
+  }
+
+  let start;
+  const body = $('fc-body');
+  body.addEventListener('touchstart', e => {
+    start = e.touches.length === 1 ? e.touches[0] : null;
+  }, {passive:true});
+  body.addEventListener('touchcancel', () => { start = null; });
+  body.addEventListener('touchend', e => {
+    if (!start || mode === 'Agenda') return;
+    const end = e.changedTouches[0], dx = end.clientX - start.clientX;
+    const dy = end.clientY - start.clientY;
+    start = null;
+    if (Math.abs(dx) > 54 && Math.abs(dx) > 2 * Math.abs(dy)) navigate(dx < 0 ? 1 : -1);
+  }, {passive:true});
+
+  const arrow = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3 13L13 3M4 3H13V12" stroke="currentColor" fill="none" stroke-width="2"/></svg>';
+  function overview({rows, bills, income}) {
+    if (!rows.length) {
+      summary.textContent = 'Past month · no historical balance forecast';
+      return;
+    }
+    const low = rows.reduce((a,b) => a.balance < b.balance ? a : b);
+    const last = rows.at(-1);
+    summary.innerHTML = `
+      <div class="fc-hero">
+        <div>Projected month-end${amount(last.balance)}</div>
+        <button aria-expanded="${graphOpen}" aria-controls="fc-chart">
+          <svg width="22" height="18" viewBox="0 0 22 18" aria-hidden="true"><path d="M1 15L8 7L12 11L21 2M14 2H21V9" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          Trend
+        </button>
+      </div>
+      <div id="fc-chart" ${graphOpen ? '' : 'hidden'}></div>
+      <div class="fc-totals">
+        <div class="expected">${arrow} Expected income${amount(income)}</div>
+        <div class="bill">${arrow} Upcoming bills${amount(bills)}</div>
+      </div>
+      ${low.balance < 0 ? `<p class="warning">⚠ Projected low · ${label(low.date)} ${amount(low.balance)}</p>` : ''}`;
+    const chart = $('fc-chart');
+    summary.querySelector('button').onclick = e => {
+      graphOpen = !graphOpen;
+      chart.hidden = !graphOpen;
+      e.currentTarget.setAttribute('aria-expanded', graphOpen);
+    };
+    const high = Math.max(...rows.map(r => r.balance));
+    const span = high - low.balance;
+    const points = rows.map((r,i) => [i * 300 / Math.max(rows.length-1,1), span ? 5+60*(high-r.balance)/span : 35]);
+    chart.innerHTML = `<svg viewBox="0 0 300 70" preserveAspectRatio="none" aria-hidden="true">
+      <polyline points="${points.join(' ')}" stroke="currentColor" fill="none" stroke-width="2"/>
+      <circle r="4" fill="currentColor"/></svg>
+      <input type="range" min="0" max="${rows.length-1}" value="${rows.length-1}" aria-label="Projected balance by day">
+      <output></output>`;
+    const slider = chart.querySelector('input');
+    slider.oninput = () => {
+      const index = Number(slider.value), row = rows[index];
+      const dot = chart.querySelector('circle');
+      dot.setAttribute('cx', points[index][0]);
+      dot.setAttribute('cy', points[index][1]);
+      slider.setAttribute('aria-valuetext', label(row.date)+' '+money(row.balance));
+      chart.querySelector('output').innerHTML = label(row.date)+' · Projected '+amount(row.balance);
+    };
+    slider.oninput();
+  }
+
+  function daily(key, data) {
+    const balance = data.balances.get(key);
+    const entries = data.events.get(key) || [];
+    return `<section ${key === day() ? 'aria-current="date"' : ''}>
+      <h3>${label(key)}${key === day() ? ' · Today' : ''}
+        <button data-open="${key}" aria-label="Add paycheck on ${label(key)}">+ Paycheck</button>
+      </h3>
+      ${entries.map(item => `<div class="fc-line ${item.kind}">
+        <span>${esc(item.name)}<small>${item.kind === 'bill' ? 'Bill' : 'Income'} · ${item.status}</small></span>
+        ${amount(item.amount)}
+      </div>`).join('') || '<p>No scheduled bills or income</p>'}
+      ${balance == null ? '' : `<div class="fc-line ${balance < 0 ? 'warning' : 'fc-balance'}">
+        ${balance < 0 ? '⚠ Projected shortfall' : 'Projected balance'} ${amount(balance)}</div>`}
+    </section>`;
+  }
+  info.onclick = e => {
+    const key = e.target.closest('[data-open]')?.dataset.open;
+    if (key) openDate(key);
+  };
+
+  function animate(element) {
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      element.animate([{opacity:.5,transform:'translateY(4px)'},{opacity:1,transform:'none'}], {duration:160});
+  }
+  function showDate(key, data) {
+    selected = key;
+    for (const cell of grid.querySelectorAll('button'))
+      cell.setAttribute('aria-pressed', cell.dataset.calendarDate === key);
+    info.innerHTML = daily(key, data);
+    animate(info);
+  }
+
+  let hidePast = false, collapsed = false;
+  function desktopControls() {
+    const desktop = wide && mode === 'Month';
+    const cutoff = plusDays(day(),-date(day()).getDay());
+    $('fc-desktop').hidden = !desktop;
+    $('fc-past').hidden = calendarMonth !== monthKey(day()) || monthKey(cutoff) !== calendarMonth || cutoff.endsWith('-01');
+    $('fc-past').textContent = hidePast ? 'Show previous weeks' : 'Hide previous weeks';
+    $('fc-collapse').textContent = collapsed ? 'Expand' : 'Collapse';
+    $('fc-collapse').setAttribute('aria-expanded', !collapsed);
+    $('fc-month').hidden = mode !== 'Month' || (desktop && collapsed);
+    if (desktop) {
+      for (const cell of grid.children)
+        cell.hidden = hidePast && !$('fc-past').hidden && (cell.dataset.calendarDate || '') < cutoff;
+    }
+  }
+  $('fc-past').onclick = () => { hidePast = !hidePast; desktopControls(); };
+  $('fc-collapse').onclick = () => { collapsed = !collapsed; desktopControls(); };
+
+  function drawMonth(first, end, data) {
+    const used = new Set();
+    if (wide) renderDesktopCalendar(data);
+    else grid.replaceChildren();
+    grid.classList.toggle('compact', !wide);
+    for (let key = first; key <= end; key = plusDays(key,1)) {
+      const entries = data.events.get(key) || [];
+      const flags = new Set(entries.map(item => item.kind));
+      if (data.balances.get(key) < 0) flags.add('warning');
+      for (const flag of flags) used.add(flag);
+      const cell = wide ? grid.querySelector(`[data-calendar-date="${key}"]`) : document.createElement('button');
+      if (!wide) {
+        cell.dataset.calendarDate = key;
+        if (key === first) cell.style.gridColumnStart = date(first).getDay()+1;
+        cell.innerHTML = `<strong>${Number(key.slice(-2))}</strong><span>${[...flags].map(marker).join('')}</span>`;
+        grid.append(cell);
+      }
+      if (wide) {
+        const markers = document.createElement('span');
+        markers.className = 'fc-flags';
+        markers.innerHTML = [...flags].map(marker).join('');
+        cell.prepend(markers);
+      }
+      if (key === day()) cell.setAttribute('aria-current','date');
+      const description = entries.map(item => item.status+' '+item.name+' '+money(item.amount)).join(', ');
+      cell.setAttribute('aria-label', [label(key), description, flags.has('warning') ? 'Projected shortfall' : ''].filter(Boolean).join(', '));
+    }
+    panel.querySelector('.fc-key').innerHTML = Object.keys(kinds).filter(k => used.has(k))
+      .map(k => `<span>${marker(k)}${kinds[k]}</span>`).join('');
+    grid.onclick = e => {
+      const key = e.target.closest('button')?.dataset.calendarDate;
+      if (!key) return;
+      showDate(key, data);
+      // Reveal details above the fixed dock without moving keyboard focus.
+      if (!wide && e.detail && info.getBoundingClientRect().bottom > innerHeight - 84)
+        info.scrollIntoView({block:'nearest', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    };
+    showDate(selected, data);
+  }
+
+  guestCalendarView = () => {
+    if (root.classList.contains('hidden')) return;
+    $('header-page-title').textContent = 'Cash Flow Calendar';
+    month.value = calendarMonth;
+    if (monthKey(selected) !== calendarMonth) selected = initial(calendarMonth);
+    const first = calendarMonth+'-01', end = plusDays(plusMonths(first,1),-1);
+    const week = mode === 'Week';
+    const from = week ? plusDays(selected,-date(selected).getDay()) : first;
+    const to = week ? plusDays(from,6) : end;
+    prev.disabled = week ? monthKey(plusDays(selected,-7)) < month.options[0].value : month.selectedIndex <= 0;
+    next.disabled = week ? monthKey(plusDays(selected,7)) > month.options[month.length-1].value : month.selectedIndex >= month.length-1;
+    prev.setAttribute('aria-label', week ? 'Previous week' : 'Previous month');
+    next.setAttribute('aria-label', week ? 'Next week' : 'Next month');
+    for (const button of panel.querySelectorAll('[data-mode]'))
+      button.setAttribute('aria-pressed', button.dataset.mode === mode);
+    const data = guestCalendarPeriod(first,end);
+    overview(data);
+    $('fc-month').hidden = mode !== 'Month';
+    info.setAttribute('aria-live', mode === 'Month' ? 'polite' : 'off');
+    if (mode === 'Month') drawMonth(first,end,data);
+    else {
+      const range = week ? guestCalendarPeriod(from,to) : data;
+      let list = '';
+      for (let key = from; key <= to; key = plusDays(key,1)) {
+        if (week || range.events.has(key) || key === day() || (range.balances.get(key) < 0 && !(range.balances.get(plusDays(key,-1)) < 0)))
+          list += daily(key, range);
+      }
+      info.innerHTML = list || '<p>No scheduled events this month.</p>';
+    }
+    desktopControls();
+    animate(body);
+  };
+  new ResizeObserver(([entry]) => {
+    const spacious = entry.contentRect.width >= 1050;
+    if (wide !== spacious) { wide = spacious; renderCalendar(); }
+  }).observe(panel);
+  renderCalendar();
+}
