@@ -107,5 +107,10 @@ function financeModel() {
   events[index]={...event,undone:true};
   return {...book,...event.before,history:[...events,{title:'Undid '+event.title,time}]};
  }
- return {consolidate,labels,split,evaluate,project,change,undo,matches,norm,sum,earned};
+ const searchText=value=>value.normalize('NFKD').toLowerCase().replace(/[\p{M}$,]/gu,'').trim();
+ function search(choices,query){
+  const terms=searchText(query).split(/\s+/);
+  return choices.filter(([, ,text])=>terms.every(term=>text.includes(term)));
+ }
+ return {search,searchText,consolidate,labels,split,evaluate,project,change,undo,matches,norm,sum,earned};
 }

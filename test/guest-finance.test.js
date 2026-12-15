@@ -76,3 +76,14 @@ test('consolidation retains unmatched transfers and equal unrelated deposits',()
  assert.deepEqual(model.consolidate([a,b,c]),[c]);
  assert.deepEqual(model.consolidate([a,c]),[a,c]);
 });
+
+test('transaction search combines terms and preserves dropdown order when cleared',()=>{
+ const choices=['2026-06-10 Café $1,200.50 River shared','2026-05-01 River freelance'].map((s,i)=>[i,s,model.searchText(s)]);
+ const find=query=>model.search(choices,query).map(([id])=>id);
+ assert.deepEqual(find(' RIVER  cafe '),[0]);
+ assert.deepEqual(find('1200.50'),[0]);
+ assert.deepEqual(find('$1,200.50'),[0]);
+ assert.deepEqual(find('2026-05 freelance'),[1]);
+ assert.deepEqual(find('missing'),[]);
+ assert.deepEqual(find(''),[0,1]);
+});
