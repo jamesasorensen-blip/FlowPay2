@@ -75,6 +75,8 @@ function financeControls(view,refresh){
  <p data-note></p><p data-stats></p>
  <details><summary><i class="fa-solid fa-code-branch" aria-hidden="true"></i> Classify &amp; split transactions</summary>
  <label>Transaction<select data-row></select></label>
+ <label>Search transactions<input data-search type="search" autocomplete="off" placeholder="Name, memo, amount or date" aria-describedby="finance-results"></label>
+ <small id="finance-results" role="status" data-results></small>
  <label>Classification<select data-type></select></label>
  <div data-editor></div><button class="fp-ui-btn" data-preview>Preview correction</button>
  <button class="fp-ui-btn" data-reset>Use automatic classification</button>
@@ -182,6 +184,17 @@ function financeControls(view,refresh){
    };
   }
  }
+ let choices=[];
+ function filterTransactions(){
+  const input=q('row'),previous=input.value;
+  const matches=finance.search(choices,q('search').value);
+  options(input,matches.length?matches:[['','No transactions']],previous);
+  input.disabled=q('type').disabled=q('preview').disabled=q('reset').disabled=!matches.length;
+  q('results').textContent=matches.length?matches.length+' of '+choices.length+' transactions':
+   choices.length?'No matches. Try another search.':'No transactions available.';
+  if(previous!==input.value)select();
+ }
+ q('search').oninput=filterTransactions;
  function select(){const t=row();types(q('type'),!!t?.incoming,t?.type);edit();}
  function correct(reset){
   const t=row(),entries=new Map(book.entries||[]);if(!t)return;
@@ -267,12 +280,15 @@ function financeControls(view,refresh){
     'Gifts '+total(t=>t.type==='gift'?t.cents:0)+' · contributions & repayments '+total(t=>['shared','reimbursement'].includes(t.type)?t.cents:0)+
     ' · outstanding '+total(t=>t.outstanding)+' · shared net outflow '+total(t=>t.shares.length?t.net:0)+
     ' · review '+rows.filter(t=>t.type==='review').length+' · monthly averages this year including empty months · earned '+avg('income')+' · cost of living '+avg('expense');
-   options(q('row'),d.rows.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>[t.key,title(t)+' · '+finance.labels[t.type]]),q('row').value);
+   choices=d.rows.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>{
+    const label=title(t)+' · '+finance.labels[t.type];
+    return [t.key,label,finance.searchText([label,t.party,t.memo,t.category,(t.cents/100).toFixed(2)].join(' '))];
+   });
+   filterTransactions();
    options(q('bill'),[['','Any'],...(state.bills||[]).map(b=>[String(b.id),b.name])]);
    options(q('rules'),[['','New rule'],...(book.rules||[]).map(r=>[r.id,(r.disabled?'Paused · ':'')+finance.labels[r.type]+' · '+(r.party||r.description||r.memo||state.bills.find(b=>String(b.id)===r.bill)?.name||'Bill')])],q('rules').value);
    q('log').replaceChildren();for(const e of [...book.history||[]].reverse())el(q('log'),'p',e.time+' · '+e.title);
    q('row').closest('details').hidden=cash;
-   q('preview').disabled=q('reset').disabled=!d.rows.length;
    q('undo').disabled=!book.history?.some(e=>e.before&&!e.undone);
    select();loadRule();
   }
