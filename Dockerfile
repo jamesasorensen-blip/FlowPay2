@@ -22,6 +22,9 @@ COPY scripts/guest-financial-accuracy.txt scripts/guest-calendar.* scripts/guest
 COPY scripts/guest-financial-definitions.txt scripts/guest-card-mouse-actions.txt scripts/guest-bill-form.txt ./scripts/
 COPY scripts/guest-statement-model.txt scripts/guest-statement-ui.txt scripts/guest-statement.css ./scripts/
 RUN npm run build:guest && npm run build:private-assets
+COPY private-beta-preview.cjs ./
+COPY test/guest-finance.test.js test/preview-finance.test.js test/private-beta-preview.test.js ./test/
+RUN node --test test/guest-finance.test.js test/preview-finance.test.js test/private-beta-preview.test.js
 
 FROM node:24-alpine
 WORKDIR /app
