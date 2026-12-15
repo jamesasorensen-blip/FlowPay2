@@ -593,6 +593,29 @@ document.addEventListener('DOMContentLoaded',()=>{
   },'No quotes yet.');
   costs();drawMap();
  }
+ const planningAnchor=document.querySelector('#app-sidebar [data-page="projection"]');
+ if(planningAnchor){
+  let previous=planningAnchor;
+  for(const [key,label,symbol,view] of [
+   ['money-map','Money Map','fa-map',map.view],
+   ['upkeep','Upkeep','fa-screwdriver-wrench',upkeep.view]
+  ]){
+   const link=planningAnchor.cloneNode(true);
+   link.removeAttribute('id');
+   link.dataset.page=key;
+   link.querySelector('span').textContent=label;
+   const linkIcon=link.querySelector('i');
+   if(linkIcon)linkIcon.className='fa-solid '+symbol;
+   const heading=view.querySelector('h2');
+   heading.tabIndex=-1;
+   link.addEventListener('click',()=>{
+    switchPage(key);
+    heading.focus();
+   });
+   previous.after(link);
+   previous=link;
+  }
+ }
  const previousSwitch=switchPage;
  switchPage=function(page){
   previousSwitch(page);
