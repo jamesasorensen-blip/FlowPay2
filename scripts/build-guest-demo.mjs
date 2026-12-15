@@ -22,7 +22,8 @@ const recoveryUI=readFileSync(new URL('./guest-recovery-ui.txt',import.meta.url)
 const recoveryRuntime=replaceOnce(recoverySource,'/* recovery-storage */',()=>recoveryStorage);
 const dateRuntime=readFileSync(new URL('./guest-date-format.txt',import.meta.url),'utf8');
 const taxPlanningRuntime=readFileSync(new URL('./guest-tax-planning.txt',import.meta.url),'utf8');
-const insightsRuntime=readFileSync(new URL('./guest-financial-insights.txt',import.meta.url),'utf8');
+const financeRuntime=['model','ui'].map(name=>readFileSync(new URL('./guest-finance-'+name+'.txt',import.meta.url),'utf8')).join('\n');
+const insightsRuntime=readFileSync(new URL('./guest-financial-insights.txt',import.meta.url),'utf8').replace('/* finance */',()=>financeRuntime);
 const guestDesign=readFileSync(new URL('./guest-design.css',import.meta.url),'utf8');
 const insightsTheme=readFileSync(new URL('./guest-insights-theme.css',import.meta.url),'utf8');
 const insightsDetailRuntime=readFileSync(new URL('./guest-insights-detail.txt',import.meta.url),'utf8');
