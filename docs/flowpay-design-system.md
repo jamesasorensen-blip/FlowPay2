@@ -55,3 +55,7 @@ Borrow principles and verify whether they help the FlowPay task. Use original la
 ## Planning review
 
 Money Map keeps approval separate from planning. Changing a chart amount or financial perspective must leave cash, obligations, and approved reserves intact. Upkeep groups tasks, quotes, history, and decision tools around a selected asset. Photo previews are optional, processed locally into bounded images, and follow existing browser backup and recovery. Show maintenance status, projected costs, and recorded payments as distinct information. Asset age alone never determines a recommendation.
+
+## Dates and times
+
+Use the shared FlowPay date and time formatters and follow the repository standard in [AGENTS.md](../AGENTS.md). Use a separate line for the last retrieval timestamp beneath the balance source. Keep institution update timestamps independently labeled.

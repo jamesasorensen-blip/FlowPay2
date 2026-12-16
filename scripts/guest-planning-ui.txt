@@ -524,7 +524,7 @@ document.addEventListener('DOMContentLoaded',()=>{
      !tx.billKey&&!data.reserves.some(x=>x.expenseId===String(tx.id)));
     if(matches.length){
      const link=make('details');link.append(make('summary','Match expense'));
-     const select=field(link,'Recorded expense','select',[['','Choose an expense'],...matches.map(tx=>[String(tx.id),tx.date+' · '+tx.name+' · '+money(tx.amount)])]);
+     const select=field(link,'Recorded expense','select',[['','Choose an expense'],...matches.map(tx=>[String(tx.id),guestFormatDate(tx.date)+' · '+tx.name+' · '+money(tx.amount)])]);
      link.append(button('Link expense',()=>{if(select.value)changeReserve(r,{expenseId:select.value,approved:false},'Expense matched. Reserve released.');}));
      actions.push(link);
     }

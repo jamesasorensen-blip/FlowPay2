@@ -101,7 +101,7 @@ function financeControls(view,refresh){
  const btn=(parent,text,fn)=>{const b=el(parent,'button',text);b.className='fp-ui-btn';b.onclick=fn;return b;};
  const options=(input,items,value)=>{input.replaceChildren(...items.map(([v,s])=>new Option(s,v)));if(items.some(([v])=>v===value))input.value=value;};
  const types=(input,incoming,value)=>options(input,Object.entries(finance.labels).filter(([k])=>['review','transfer'].includes(k)||incoming!==(k==='expense')),value);
- const title=t=>t.date+' · '+t.description+' · '+fmt(t.cents);
+ const title=t=>guestFormatDate(t.date)+' · '+t.description+' · '+fmt(t.cents);
  const read=input=>Math.round(Number(input.value)*100);
  const field=(parent,name,value,type='text')=>{
   const input=el(el(parent,'label',name),'input');input.type=type;input.value=value??'';
@@ -287,7 +287,7 @@ function financeControls(view,refresh){
    filterTransactions();
    options(q('bill'),[['','Any'],...(state.bills||[]).map(b=>[String(b.id),b.name])]);
    options(q('rules'),[['','New rule'],...(book.rules||[]).map(r=>[r.id,(r.disabled?'Paused · ':'')+finance.labels[r.type]+' · '+(r.party||r.description||r.memo||state.bills.find(b=>String(b.id)===r.bill)?.name||'Bill')])],q('rules').value);
-   q('log').replaceChildren();for(const e of [...book.history||[]].reverse())el(q('log'),'p',e.time+' · '+e.title);
+   q('log').replaceChildren();for(const e of [...book.history||[]].reverse())el(q('log'),'p',guestFormatTimestamp(e.time)+' · '+e.title);
    q('row').closest('details').hidden=cash;
    q('undo').disabled=!book.history?.some(e=>e.before&&!e.undone);
    select();loadRule();

@@ -1,16 +1,44 @@
 function guestFormatDate(value){
- const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value||''));
- return match?match[2]+'/'+match[3]+'/'+match[1]:String(value||'');
+ const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value??''));
+ if(!match || match[1]==='0000')return '';
+ const day=new Date(match[0]+'T00:00:00Z');
+ return Number.isFinite(day.getTime()) && day.toISOString().startsWith(match[0]+'T')
+  ? match[2]+'/'+match[3]+'/'+match[1] : '';
+}
+function guestTimestampDate(value){
+ if(value instanceof Date)return Number.isFinite(value.getTime())?value:null;
+ if(typeof value==='string'){
+  const match=/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value);
+  if(!match||!guestFormatDate(match[1])||!guestFormatTime(match[2]))return null;
+ }else if(typeof value!=='number')return null;
+ const date=new Date(value);
+ return Number.isFinite(date.getTime())?date:null;
+}
+function guestFormatTime(value){
+ const match=/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(String(value??''));
+ if(!match)return '';
+ const hour=Number(match[1]);
+ return (hour%12||12)+':'+match[2]+(hour<12?' AM':' PM');
+}
+function guestFormatTimestamp(value,timeZone){
+ const date=guestTimestampDate(value);
+ if(!date)return '';
+ const parts=new Intl.DateTimeFormat('en-US',{
+  timeZone,year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'numeric',minute:'2-digit',hourCycle:'h12'
+ }).formatToParts(date);
+ const fields=Object.fromEntries(parts.map(({type,value})=>[type,value]));
+ return fields.month+'/'+fields.day+'/'+fields.year.padStart(4,'0')+', '+fields.hour+':'+fields.minute+' '+fields.dayPeriod;
+}
+function guestFormatDatabaseTimestamp(value){
+ // SQLite CURRENT_TIMESTAMP uses UTC and omits the offset.
+ const sqlite=/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+ return guestFormatTimestamp(sqlite.test(value)?value.replace(' ','T')+'Z':value);
 }
 function guestParseDate(value){
  const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(value||''));if(!m)return '';
  const d=new Date(Number(m[3]),Number(m[1])-1,Number(m[2]));
  return d.getFullYear()===Number(m[3])&&d.getMonth()===Number(m[1])-1&&d.getDate()===Number(m[2])?m[3]+'-'+m[1]+'-'+m[2]:'';
-}
-function guestFormatTimestamp(value){
- const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';
- const day=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
- return guestFormatDate(day)+' '+d.toLocaleTimeString();
 }
 function guestDateEdit(value,position,deleting=false){
  const digits=value.replace(/[^0-9]/g,'').slice(0,8);
