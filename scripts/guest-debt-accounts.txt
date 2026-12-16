@@ -1,24 +1,32 @@
     function accountEditor(a,type) {
       const card=type===debtTypes[0];
       const fields=[['name','Account name','text',true],['issuer',card?'Issuer':'Lender'],
-        ['balance',card?'Current balance ($)':'Remaining principal ($)',card?['number',-100000000,100000000,'0.01']:number,true],
+        ['balance',card?'Current balance ($)':'Balance amount ($)',card?['number',-100000000,100000000,'0.01']:number,true],
         ['apr','Standard APR (%)',rate],['payment',card?'Minimum payment ($)':'Payment per period ($)',number],
         ['due','Next payment due','date'],['priority','Custom payoff priority',['number',1,999,1]],
         ['promo','Promotional APR (%)',rate],['promoEnd','Promotional APR expiration','date']];
       if (a?.bankCardId) fields.splice(fields.findIndex(([name])=>name==='balance'),1);
       if (card) fields.push(['lastFour','Optional last four digits'],['limit','Credit limit ($)',number],
-        ['closing','Statement closing date','date'],['annual','Annual fee ($)',number]);
+        ['closing','Statement closing date','date'],['annual','Annual fee ($)',number],
+        ['annualStatus','Annual fee status',[['','Use amount if known'],['none','No annual fee']]]);
       else fields.push(['type','Debt type',debtTypes.slice(1),true],['original','Original principal ($)',number],
         ['frequency','Payment frequency',Object.keys(periods),true],['origination','Origination date','date'],['maturity','Maturity date','date']);
+      if(!card)fields.push(['merchant','Merchant'],['provider','Financing provider'],
+        ['balanceBasis','Balance basis',[['','Unspecified'],['principal','Remaining principal'],['scheduled','Total remaining installments']]],
+        ['contractRate','Contractual interest rate (%)',rate],
+        ['interestMethod','Interest calculation',[['','Standard periodic estimate'],['daily','Daily simple interest'],['precomputed','Precomputed finance charges']]]);
       const current=a??{id:crypto.randomUUID(),type,frequency:'Monthly',history:[],events:[]};
-      const amounts=['balance','apr','payment','promo','limit','annual','original'];
+      const amounts=['balance','apr','payment','promo','limit','annual','original','contractRate'];
       const initial=Object.fromEntries(amounts.map(k=>[k,current[k]==null?'':current[k]/100]));
-      edit(a?'Edit account':card?'Add credit card':'Add loan',fields,{...current,...initial},data=>{
+      edit(a?'Edit account':card?'Add credit card':'Add loan',fields,{...current,...initial,annualStatus:current.annual===0?'none':''},data=>{
         if (!data.name) throw Error('Enter an account name.');
         if (data.lastFour&&!/^\d{4}$/.test(data.lastFour)) throw Error('Enter only four digits.');
         if (!!data.promoEnd!==(data.promo!=='')) throw Error('Enter both the promotional rate and its expiration.');
         if (data.origination&&data.maturity&&data.origination>data.maturity) throw Error('Maturity precedes origination.');
         const next={...current,...data,...Object.fromEntries(amounts.filter(k=>Object.hasOwn(data,k)).map(k=>[k,optional(data[k])])),priority:data.priority?Number(data.priority):null};
+        if(data.annualStatus==='none')next.annual=0;
+        else if(current.annual===0 && data.annual==='0')next.annual=null;
+        delete next.annualStatus;
         if (a?.bankCardId) next.bankDetailsEdited=true;
         if (!a||next.balance!==a.balance) next.history=[...current.history.filter(row=>row.date!==day()),{date:day(),balance:next.balance}];
         return put('accounts',next);
@@ -57,6 +65,223 @@
         return save({...book,accounts:book.accounts.filter(row=>row!==card).map(row=>row===manual?merged:row)});
       });
     }
+    function debtCard(a, appearance=a.appearance, preview=false) {
+      const {left,right,angle,brand}=debtGradient(a,appearance);
+      const card=tag('section','','flowpay-debt-card');
+      card.style.backgroundImage='linear-gradient('+angle+'deg,'+left+','+right+')';
+      const heading=tag('div','','flowpay-debt-heading');
+      const icon=tag('i','','fa-solid '+(isCard(a)?'fa-credit-card':'fa-landmark'));
+      icon.setAttribute('aria-hidden','true');
+      const exactLogo=appearance?.logoChoice!=='none' && appearance?.logoChoice!=='brand' && debtLogo(appearance?.logo)?appearance.logo:
+        appearance?.logoChoice!=='none' && appearance?.logoChoice!=='custom' && window.privateCreditCards && brand.logo?'/private-assets/'+brand.logo:null;
+      if(exactLogo){
+        const img=tag('img','','flowpay-debt-logo');
+        img.src=exactLogo;
+        img.alt=exactLogo.startsWith('data:')?'':brand.name;
+        if(brand.name==='Capital One')img.classList.add('flowpay-debt-logo-light');
+        heading.append(img);
+      }else heading.append(icon);
+      heading.append(tag('h3',a.name));
+      if(a.lastFour)heading.append(tag('span','Ending in '+a.lastFour,'flowpay-debt-id'));
+      card.append(heading,tag('p',[a.type,a.issuer,brand.provider?.name,a.provider].filter((v,i,all)=>v&&all.indexOf(v)===i).join(' / ')));
+      const amountLabel=isCard(a)?(a.balance<0?'Card credit':'Current balance'):a.balanceBasis==='scheduled'?'Remaining installments':
+        a.original>0&&a.balance>a.original&&a.balanceBasis!=='principal'?'Outstanding balance':'Remaining principal';
+      const amount=tag('div','','flowpay-debt-amount');
+      amount.append(tag('span',amountLabel),tag('strong',dollars(Math.abs(a.balance))));
+      card.append(amount);
+      const progress=debtProgress(a);
+      const ambiguous=!isCard(a)&&a.original>0&&a.balance>a.original&&a.balanceBasis!=='principal';
+      if(ambiguous)progress.ratio=null;
+      const progressLabel=progress.ratio==null?'Unavailable':percent(progress.ratio);
+      const meter=tag('div','','flowpay-debt-meter');
+      meter.append(tag('p',progress.label+': '+progressLabel));
+      if(progress.ratio!=null){
+        const bar=tag('progress','',isCard(a)&&progress.ratio>=.75?'flowpay-utilization-high':'');
+        bar.max=1;bar.value=Math.max(0,Math.min(1,progress.ratio));
+        bar.setAttribute('aria-label',progress.label);
+        meter.append(bar);
+        if(isCard(a)&&progress.ratio>1)meter.append(tag('p','Over limit'));
+        if(!isCard(a))meter.append(tag('p',progress.paid<0?'Balance exceeds original principal by '+dollars(-progress.paid):
+          dollars(progress.paid)+' principal paid'));
+      }
+      card.append(meter);
+      if(preview)return card;
+      const estimate=debtPayoff(a,day());
+      const metrics=tag('dl','','flowpay-debt-metrics');
+      const add=(label,value,host=metrics)=>{
+        const item=tag('div','');item.append(tag('dt',label),tag('dd',value));host.append(item);
+      };
+      add('Scheduled payment',a.payment==null?'Unknown':dollars(a.payment)+' / '+(a.frequency||'Monthly').toLowerCase());
+      add('Next payment',a.due?date(a.due):'Unknown');
+      add('Estimated payments left',estimate.payments==null?'Unavailable':String(estimate.payments));
+      add('Estimated remaining interest',dollars(estimate.interest));
+      card.append(metrics);
+      if(estimate.reason)card.append(tag('p',estimate.reason,'flowpay-debt-note'));
+      if(a.balance>0)card.append(button('Simulate payoff',()=>debtScenario(a)));
+      const details=tag('details','','flowpay-debt-details');
+      details.append(tag('summary','Account and interest details'));
+      const secondary=tag('dl','','flowpay-debt-metrics');
+      add('APR',a.apr==null?'Unknown':(a.apr/100).toFixed(2)+'%',secondary);
+      if(a.contractRate!=null)add('Contractual interest rate',(a.contractRate/100).toFixed(2)+'%',secondary);
+      if(a.promoEnd)add('Promotional APR',(a.promo/100).toFixed(2)+'% until '+date(a.promoEnd),secondary);
+      if(isCard(a)){
+        add('Credit limit',dollars(a.limit),secondary);
+        add('Available credit',dollars(a.limit==null?null:Math.max(0,a.limit-a.balance)),secondary);
+        add('Annual fee',debtAnnualFee(a,dollars),secondary);
+        if(a.closing)add('Statement closes',date(a.closing),secondary);
+      }else{
+        add('Original principal',dollars(a.original),secondary);
+        if(a.origination)add('Opened',date(a.origination),secondary);
+        if(a.maturity)add('Contractual maturity',date(a.maturity),secondary);
+      }
+      if(estimate.payoff){
+        add('Estimated interest this month',dollars(Math.round(Math.max(0,a.balance)*(a.contractRate??a.apr)/120000)),secondary);
+        add('Estimated payoff date',date(estimate.payoff),secondary);
+        add('Estimated first-period interest',dollars(estimate.firstInterest),secondary);
+        add('Estimated total remaining payments',dollars(estimate.total),secondary);
+      }
+      const recorded=(a.events||[]).filter(event=>Number.isSafeInteger(event.interest));
+      const recordedPrincipal=recorded.reduce((sum,event)=>sum+(event.principal||0),0);
+      if(!isCard(a)&&estimate.payoff&&a.original>0&&a.original-a.balance===recordedPrincipal){
+        const charges=recorded.reduce((sum,event)=>sum+event.interest+(event.fees||0),0);
+        add('Estimated borrowing cost including principal',dollars(a.original+charges+estimate.interest),secondary);
+      }
+      add('Interest in recorded payments',recorded.length?dollars(recorded.reduce((sum,event)=>sum+event.interest,0)):'Unknown',secondary);
+      details.append(secondary,tag('p',estimate.approximate?
+        'Estimate uses APR as the interest rate. APR may include fees. Assumes no new borrowing or fees.':
+        'Estimates assume scheduled payments and no new borrowing or fees. Recorded interest covers logged payments only.','flowpay-debt-note'));
+      card.append(details);
+      return card;
+    }
+
+    function debtScenario(a) {
+      const dialog=tag('dialog','','guest-dialog flowpay-debt-editor');
+      dialog.setAttribute('aria-label','Debt payoff simulator');
+      dialog.append(tag('h2','Debt payoff simulator','font-bold'),tag('p',a.name));
+      const form=tag('div','','flowpay-debt-editor-grid');
+      const input=(label,type,value,max)=>{
+        const wrapper=tag('label',label), control=tag('input','',fieldClass);
+        control.type=type;control.min=0;control.max=max;control.step='.01';control.value=value;
+        wrapper.append(control);form.append(wrapper);return control;
+      };
+      const frequency=(a.frequency||'Monthly').toLowerCase();
+      const payment=input('Scheduled '+frequency+' payment ($)','number',a.payment==null?'':a.payment/100,100000000);
+      const extra=input('Extra per payment ($)','range',0,Math.max(100,(a.payment||0)/100*2));
+      const oneTime=input('One-time extra payment ($)','number',0,100000000);
+      const results=tag('div','','flowpay-debt-scenario-results');
+      results.setAttribute('aria-live','polite');
+      const base=debtPayoff(a,day());
+      function update(){
+        const scenario=debtPayoff(a,day(),{payment:cents(payment.value),extra:cents(extra.value),oneTime:cents(oneTime.value)});
+        results.replaceChildren(tag('p','Extra per payment: '+money(Number(extra.value))));
+        if(scenario.reason){results.append(tag('p',scenario.reason));return;}
+        results.append(tag('p',scenario.payments+' payments / estimated payoff '+date(scenario.payoff)),
+          tag('p','Remaining interest: '+dollars(scenario.interest)+' / Total remaining payments: '+dollars(scenario.total)));
+        const bar=tag('progress','');bar.max=scenario.total;bar.value=a.balance;bar.setAttribute('aria-label','Principal share of remaining payments');
+        results.append(bar,tag('p','Principal '+dollars(a.balance)+' / Interest '+dollars(scenario.interest)));
+        if(base.payoff){
+          const saved=base.interest-scenario.interest;
+          const periodsSaved=base.payments-scenario.payments;
+          results.append(tag('p',dollars(Math.abs(saved))+(saved<0?' more interest':' interest saved')+
+            ' / '+Math.abs(periodsSaved)+(periodsSaved<0?' more payments':' fewer payments')));
+        }
+      }
+      form.addEventListener('input',update);
+      dialog.append(form,results,tag('p','This estimate does not change your account or linked bill.'),button('Close',()=>dialog.close()));
+      dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+      document.body.append(dialog);update();dialog.showModal();
+    }
+
+    function debtAppearance(a) {
+      const dialog=tag('dialog','','guest-dialog flowpay-debt-editor');
+      dialog.setAttribute('aria-label','Customize debt card appearance');
+      let draft={mode:'automatic',darkness:55,direction:'horizontal',...a.appearance};
+      const preview=tag('div','');
+      const controls=tag('div','','flowpay-debt-editor-grid');
+      const field=(label,control)=>{const wrapper=tag('label',label);wrapper.append(control);controls.append(wrapper);return control;};
+      const select=(label,key,choices)=>{
+        const control=field(label,tag('select','',fieldClass));
+        choices.forEach(([value,text])=>control.add(new Option(text,value)));
+        control.value=draft[key];control.onchange=()=>{draft[key]=control.value;drawPreview();};return control;
+      };
+      const mode=select('Brand appearance','mode',[['automatic','Automatic'],['merchant','Merchant'],['lender','Lender or provider'],['custom','Custom']]);
+      const direction=select('Gradient direction','direction',[['horizontal','Horizontal'],['diagonal','Diagonal']]);
+      const logos=select('Show logo','logoChoice',[['auto','Automatic logo'],['brand','Brand logo'],['custom','Uploaded logo'],['none','Generic icon']]);
+      if(!logos.value)logos.value='auto';
+      const color=(label,key,type)=>{
+        const control=field(label,tag('input','',fieldClass));control.type=type;
+        control.value=draft[key]||debtGradient(a,draft)[key];
+        if(type==='text')control.pattern='#[0-9A-Fa-f]{6}';
+        control.oninput=()=>{
+          if(!debtHex(control.value))return;
+          draft[key]=control.value;draft.mode='custom';mode.value='custom';drawPreview();
+        };return control;
+      };
+      const right=color('Primary color','right','color'), left=color('Left color','left','color');
+      const hex=color('Custom hex color','right','text');
+      const darkness=field('Gradient darkness',tag('input','',fieldClass));
+      darkness.type='range';darkness.min=15;darkness.max=85;darkness.value=draft.darkness;
+      darkness.oninput=()=>{draft.darkness=Number(darkness.value);drawPreview();};
+      const swatches=tag('div','','flowpay-debt-swatches');
+      for(const value of ['#30537e','#667786','#008680','#3f5cf0','#6940c3','#a66b1f','#b52c42','#278056']){
+        const swatch=button('',()=>{draft.right=value;delete draft.left;draft.mode='custom';mode.value='custom';drawPreview();});
+        swatch.setAttribute('aria-label','Use '+value);swatch.style.backgroundColor=value;swatches.append(swatch);
+      }
+      const file=field('Upload or replace logo',tag('input','',fieldClass));
+      file.type='file';file.accept='image/png,image/jpeg,image/webp';
+      const zoom=field('Logo crop zoom',tag('input','',fieldClass));zoom.type='range';zoom.min=1;zoom.max=3;zoom.step=.05;zoom.value=1;zoom.disabled=true;
+      const error=tag('p','');error.setAttribute('role','status');
+      let bitmap=null;
+      function crop(){
+        if(!bitmap)return;
+        const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+        const size=Math.min(bitmap.width,bitmap.height)/Number(zoom.value);
+        canvas.getContext('2d').drawImage(bitmap,(bitmap.width-size)/2,(bitmap.height-size)/2,size,size,0,0,128,128);
+        const data=canvas.toDataURL('image/png');
+        if(!debtLogo(data))throw Error('This logo could not be saved.');
+        draft.logo=data;draft.logoChoice='custom';logos.value='custom';drawPreview();
+      }
+      zoom.oninput=crop;
+      file.onchange=async()=>{
+        const upload=file.files[0];if(!upload)return;
+        error.textContent='';
+        try{
+          if(!['image/png','image/jpeg','image/webp'].includes(upload.type)||upload.size>2*1024*1024)throw Error('Choose a PNG, JPEG, or WebP under 2 MB.');
+          const signature=new Uint8Array(await upload.slice(0,12).arrayBuffer());
+          const ascii=String.fromCharCode(...signature);
+          if(!(upload.type==='image/png'&&ascii.startsWith('PNG\r\n\u001a\n')||
+             upload.type==='image/jpeg'&&signature[0]===255&&signature[1]===216&&signature[2]===255||
+             upload.type==='image/webp'&&ascii.startsWith('RIFF')&&ascii.slice(8,12)==='WEBP'))throw Error('The image does not match its file type.');
+          const decoded=await createImageBitmap(upload);
+          if(decoded.width<32||decoded.height<32||decoded.width>4096||decoded.height>4096){decoded.close();throw Error('Use an image between 32 and 4096 pixels per side.');}
+          if(!dialog.open){decoded.close();return;}
+          bitmap?.close();bitmap=decoded;zoom.disabled=false;zoom.value=1;crop();
+        }catch(e){error.textContent=e.message;}
+      };
+      function drawPreview(){
+        preview.replaceChildren(debtCard(a,draft,true));
+        const gradient=debtGradient(a,draft);
+        right.value=draft.right||gradient.right;left.value=draft.left||gradient.left;
+        if(document.activeElement!==hex)hex.value=draft.right||gradient.right;
+      }
+      dialog.append(tag('h2','Customize card appearance','font-bold'),preview,swatches,controls,error,
+        button('Remove uploaded logo',()=>{delete draft.logo;bitmap?.close();bitmap=null;zoom.disabled=true;file.value='';drawPreview();}),
+        button('Reset to automatic',()=>{
+          draft={mode:'automatic',direction:'horizontal',darkness:55};
+          bitmap?.close();bitmap=null;zoom.disabled=true;file.value='';
+          mode.value='automatic';direction.value='horizontal';darkness.value=55;logos.value='auto';drawPreview();
+        }),
+        button('Save appearance',()=>{
+          const current=book.accounts.find(row=>row.id===a.id);
+          if(!current){error.textContent='This account is no longer available.';return;}
+          if(!hex.checkValidity()){error.textContent='Enter a six-digit hex color.';return;}
+          try{if(put('accounts',{...current,appearance:draft}))dialog.close();}
+          catch(e){error.textContent=e.message;}
+        }),button('Cancel',()=>dialog.close()));
+      dialog.addEventListener('close',()=>{bitmap?.close();dialog.remove();},{once:true});
+      document.body.append(dialog);drawPreview();dialog.showModal();
+    }
+
     function accounts() {
       const total=book.accounts.reduce((sum,a)=>sum+Math.max(0,a.balance),0);
       const overview=tag('div','','guest-planner-overview');
@@ -69,70 +294,10 @@
       const connectedIds=new Set((window.privateCreditCards?.()||[]).map(card=>card.id));
       const candidates=book.accounts.filter(card=>connectedIds.has(card.bankCardId) && !card.archived && !card.billId && !card.bankDetailsEdited && !card.events.length);
       for (const a of book.accounts) {
-        const capitalOne=window.privateCreditCards && isCard(a) && /^capital one\b/i.test(a.issuer||'');
-        const upstart=window.privateCreditCards && !isCard(a) &&
-          [a.issuer,a.name].some(value=>/^upstart\b/i.test(value||''));
-        const design=upstart?'upstart':capitalOne && a.name.match(/\b(quicksilver|platinum)\b/i)?.[1].toLowerCase();
-        const terms=[a.apr==null?'APR unknown':(a.apr/100).toFixed(2)+'% APR',
-          a.promoEnd?(a.promo/100).toFixed(2)+'% promotional APR until '+date(a.promoEnd):''];
-        let item;
-        if(design){
-          item=tag('article','','guest-record-row space-y-2 break-words');
-          const summary=tag('div','','private-credit-summary private-credit-'+design);
-          const identity=tag('div','','private-credit-identity');
-          const title=tag('div','','private-credit-title');
-          const logo=tag('img','','private-credit-brand'+(capitalOne?' private-credit-brand-capital':''));
-          logo.alt=upstart?'Upstart':'Capital One';
-          logo.src=upstart?'/private-assets/upstart.png':'/private-assets/capital-one.svg';
-          title.append(logo,tag('h3',upstart&&/^upstart$/i.test(a.name.trim())?a.type:a.name));
-          identity.append(title);
-          if(a.lastFour)identity.append(tag('span','Ending in '+a.lastFour,'private-credit-mask'));
-          const balance=tag('div','','private-credit-balance');
-          balance.append(tag('p',upstart?'Remaining principal:':a.balance<0?'Card credit:':'Current balance:'),tag('strong',dollars(Math.abs(a.balance))));
-          const details=tag('dl','','private-credit-details');
-          const fields=[
-            ['APR:',a.apr==null?'Unknown':(a.apr/100).toFixed(2)+'%'],
-            ...(upstart?[
-              ['Original principal:',dollars(a.original)],
-              ['Payoff progress:',percent(a.original?Math.max(0,1-a.balance/a.original):null)],
-              ['Opened:',a.origination?date(a.origination):'Unknown'],
-              ['Matures:',a.maturity?date(a.maturity):'Unknown']
-            ]:[
-              ['Limit:',dollars(a.limit)],
-              ['Available credit:',dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))],
-              ['Utilization:',percent(utilization([a]))],
-              ['Annual fee:',a.annual===0?'None':dollars(a.annual)]
-            ]),
-            ['Scheduled payment:',a.payment==null?'Unknown':dollars(a.payment)+' '+a.frequency.toLowerCase()],
-            ['Due date:',a.due?date(a.due):'Unknown']
-          ];
-          if(upstart&&a.frequency!=='Monthly')fields.push(['Monthly equivalent:',dollars(monthly(a))]);
-          if(a.promoEnd)fields.push(['Promotional APR:',(a.promo/100).toFixed(2)+'% until '+date(a.promoEnd)]);
-          if(a.closing)fields.push(['Statement closes:',date(a.closing)]);
-          for(const [label,value] of fields){
-            const detail=tag('div','','private-credit-detail');
-            detail.append(tag('dt',label),tag('dd',value));
-            details.append(detail);
-          }
-          const amounts=tag('div','','private-credit-amounts');
-          amounts.append(balance,details);
-          summary.append(identity,amounts);
-          item.append(summary);
-        }else{
-          item=box(a.name,[a.type,a.issuer,a.lastFour?'???? '+a.lastFour:'',
-            a.balance<0?dollars(-a.balance)+' card credit':dollars(a.balance)+' outstanding',...terms].filter(Boolean).join(' ? '));
-        }
-        if(!design)item.append(tag('p',isCard(a)?'Limit '+dollars(a.limit)+' · Available credit '+dollars(a.limit==null?null:Math.max(0,a.limit-a.balance))+
-          ' · Utilization '+percent(utilization([a]))+' · Annual fee '+dollars(a.annual)+(a.closing?' · Statement closes '+date(a.closing):''):
-          'Original principal '+dollars(a.original)+' · Payoff progress '+percent(a.original?Math.max(0,1-a.balance/a.original):null)+
-          (a.origination?' · Opened '+date(a.origination):'')+(a.maturity?' · Matures '+date(a.maturity):'')));
-        if(!design&&a.bankCardId) item.append(tag('p',
-          (connectedIds.has(a.bankCardId)?'Connected card':'Disconnected card / last saved balance')+
-          (a.bankBalanceAt?' (balance stored '+date(a.bankBalanceAt.slice(0,10))+')':''),'text-sm'));
-        const bill=linkedBill(a), dueSoon=a.balance>0&&a.due&&a.due<=plusDays(day(),14);
-        if(!design)item.append(tag('p','Scheduled payment: '+dollars(a.payment)+' '+a.frequency.toLowerCase()+(a.frequency!=='Monthly'?' · Monthly equivalent '+dollars(monthly(a)):'')+(a.due?' · '+(a.due<day()?'Overdue ':'Due ')+date(a.due):'')+
-          (bill?' · Linked bill '+bill.name:''),dueSoon?'font-semibold '+(a.due<day()?'guest-record-overdue':'guest-record-pending'):''));
-        item.append(button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)));
+        const item=tag('article','','guest-record-row space-y-2 break-words');
+        item.append(debtCard(a));
+        const bill=linkedBill(a);
+        item.append(button(a.archived?'Restore account':'Edit account',()=>a.archived?put('accounts',{...a,archived:false}):accountEditor(a,a.type)),button('Link bill',()=>linkBill(a)),button('Appearance',()=>debtAppearance(a)));
         if(!a.bankCardId)item.append(button('Record payment',()=>recordPayment(a)));
         if (isCard(a)&&!a.archived&&!a.bankCardId&&candidates.length) {
           item.append(button('Match connected card',()=>linkConnectedCard(a,candidates)));
@@ -145,7 +310,6 @@
         }else if(a.balance===0&&!bill)item.append(button('Archive account',async ()=>{
           if((await flowpayConfirm('Archive this account and keep its financial history?')))put('accounts',{...a,archived:true});
         }));
-        else item.append(tag('p','Accounts can be archived after settling the balance and unlinking the active bill.'));
         const history=tag('details','','space-y-2');
         history.append(tag('summary','Recorded balance history and activity','font-semibold cursor-pointer'));
         const records=(a.history??[]).filter(row=>row&&typeof row.date==='string'&&Number.isSafeInteger(row.balance))

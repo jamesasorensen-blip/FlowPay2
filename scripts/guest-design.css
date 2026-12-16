@@ -873,3 +873,26 @@ body:has(#fp-dock) {
 @media (min-width: 1024px) {
   #view-financial-insights [data-totals] .guest-finance-feature { grid-column: span 2; }
 }
+
+.flowpay-debt-card { display:grid; gap:.85rem; color:white; border-radius:1rem; padding:clamp(1rem,3vw,1.5rem); }
+.flowpay-debt-heading { display:flex; flex-wrap:wrap; align-items:center; gap:.65rem; }
+.flowpay-debt-heading h3 { font-weight:750; font-size:clamp(1.2rem,3vw,1.8rem); }
+.flowpay-debt-id { margin-inline-start:auto; padding:.2rem .55rem; border:1px solid currentColor; border-radius:.5rem; font-size:.875rem; }
+.flowpay-debt-logo { height:2rem; width:auto; max-width:9rem; object-fit:contain; }
+.flowpay-debt-logo-light { background:white; padding:.2rem .4rem; border-radius:.3rem; }
+.flowpay-debt-amount strong { display:block; font-size:clamp(1.65rem,4vw,2.7rem); line-height:1.15; font-variant-numeric:tabular-nums; }
+.flowpay-debt-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:.65rem; }
+.flowpay-debt-metrics > div { padding:.55rem; background:rgb(0 0 0 / .18); border-radius:.6rem; }
+.flowpay-debt-metrics dd { font-weight:700; margin:0; }
+.flowpay-debt-meter progress,.flowpay-debt-scenario-results progress { display:block; width:100%; height:.75rem; margin:.4rem 0; accent-color:#72e5b7; }
+.flowpay-debt-meter progress.flowpay-utilization-high { accent-color:#ffd191; }
+.flowpay-debt-note { font-size:.875rem; }
+.flowpay-debt-details summary { cursor:pointer; font-weight:700; }
+.flowpay-debt-details[open] summary { margin-bottom:.65rem; }
+.flowpay-debt-card > button { justify-self:start; }
+.flowpay-debt-editor { width:min(44rem,calc(100% - 1.5rem)); max-height:85vh; padding:1rem; overflow:auto; }
+.flowpay-debt-editor > * + * { margin-top:.65rem; }
+.flowpay-debt-editor-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:.65rem; }
+.flowpay-debt-editor-grid label { min-width:0; }
+.flowpay-debt-swatches { display:flex; flex-wrap:wrap; gap:.4rem; }
+.flowpay-debt-swatches button { width:44px; min-height:44px; padding:0; border-radius:50%; }

@@ -35,6 +35,85 @@
     const end = new Date(Date.UTC(year,month+offset,0)).getUTCDate();
     return new Date(Date.UTC(year,month+offset-1,Math.min(end,date))).toISOString().slice(0,10);
   }
+  const debtBrands = [
+    {name:'Capital One', aliases:/\bcapital\s+one\b/i, kind:'lender', domain:'capitalone.com', color:'#30537e', logo:'capital-one.svg', assetSource:'Existing private lender asset'},
+    {name:'Upstart', aliases:/\bupstart\b/i, kind:'lender', domain:'upstart.com', color:'#008680', logo:'upstart.png', assetSource:'Existing private lender asset'},
+    {name:'Affirm', aliases:/\baffirm\b/i, kind:'provider', domain:'affirm.com', color:'#5046aa'},
+    {name:'Shop Pay', aliases:/\bshop\s+pay\b/i, kind:'provider', domain:'shop.app', color:'#6940c3'},
+    {name:'Amazon', aliases:/\bamazon\b/i, kind:'merchant', domain:'amazon.com', color:'#a66b1f'},
+    {name:'Visible', aliases:/\bvisible\b/i, kind:'merchant', domain:'visible.com', color:'#3f5cf0'},
+    {name:'Sleep on Latex', aliases:/\bsleep\s+on\s+latex\b/i, kind:'merchant', domain:'sleeponlatex.com', color:'#6940c3'}
+  ];
+  function debtBrand(a, mode='automatic') {
+    const match=(kind,value)=>debtBrands.find(brand=>brand.kind===kind && brand.aliases.test(value||''));
+    const merchant=!isCard(a) && match('merchant',a.merchant||a.name);
+    const lender=match('lender',a.issuer||a.name);
+    const provider=!isCard(a) && match('provider',a.provider||a.issuer);
+    const brand=(mode==='merchant'?merchant:mode==='lender'?lender||provider:merchant||lender||provider)||{};
+    const silver=isCard(a)&&brand.name==='Capital One'&&/\bquicksilver\b/i.test(a.name);
+    return {...brand,merchant,provider,color:silver?'#667786':brand.color||(isCard(a)?'#465785':'#3b746a')};
+  }
+  const debtHex = value => /^#[a-f0-9]{6}$/i.test(value || '');
+  const debtLogo = value => typeof value==='string' && value.length<=100000 &&
+    /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value);
+  function debtGradient(a, appearance=a.appearance||{}) {
+    const brand=debtBrand(a,appearance.mode);
+    const rgb=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
+    const lum=p=>p.reduce((sum,value,i)=>{
+      const v=value/255;
+      return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    },0);
+    function shade(color, factor) {
+      let values=rgb(color).map(v=>Math.round(v*factor));
+      while(lum(values)>.18) values=values.map(v=>Math.floor(v*.95));
+      return '#'+values.map(v=>v.toString(16).padStart(2,'0')).join('');
+    }
+    const custom=appearance.mode==='custom';
+    const right=shade(custom&&debtHex(appearance.right)?appearance.right:brand.color,1);
+    const factor=1-Math.max(15,Math.min(85,Number(appearance.darkness)||55))/100;
+    const left=custom&&debtHex(appearance.left)?shade(appearance.left,1):shade(right,factor);
+    return {left,right,angle:appearance.direction==='diagonal'?125:90,brand};
+  }
+  const debtAnnualFee = (a, format) => a.annual===0?'N/A':a.annual==null?'Unknown':format(a.annual)+'/year';
+  function debtProgress(a) {
+    if(isCard(a)) return {label:'Credit utilization',ratio:utilization([a])};
+    if(a.balanceBasis==='scheduled'||!Number.isSafeInteger(a.original)||a.original<=0||!Number.isSafeInteger(a.balance)) {
+      return {label:'Payoff progress',ratio:null};
+    }
+    const paid=a.original-a.balance;
+    return {label:'Payoff progress',ratio:paid/a.original,paid};
+  }
+  function debtPayoff(a, today, {payment=a.payment,extra=0,oneTime=0}={}) {
+    const frequency=isCard(a)?'Monthly':a.frequency;
+    const count=periods[frequency];
+    const rate=a.contractRate ?? a.apr;
+    const approximate=a.contractRate==null && a.apr!=null;
+    if(!Number.isSafeInteger(a.balance)||a.balance<=0)return {reason:'No outstanding balance to estimate.'};
+    if(!isCard(a)&&(a.balanceBasis==='scheduled'||(a.original>0&&a.balance>a.original&&a.balanceBasis!=='principal'))) {
+      return {reason:'Confirm the remaining principal before estimating payoff. Scheduled totals may already include interest.'};
+    }
+    if(a.interestMethod==='precomputed'||a.interestMethod==='daily')return {reason:'Use the lender schedule for this interest method.'};
+    if(!count||!Number.isSafeInteger(rate)||rate<0||!Number.isSafeInteger(payment)||payment<=0) {
+      return {reason:'Enter a rate and scheduled payment to estimate payoff.'};
+    }
+    if(!Number.isSafeInteger(extra)||extra<0||!Number.isSafeInteger(oneTime)||oneTime<0)return {reason:'Enter valid extra payments.'};
+    const step=frequency==='Weekly'?7:frequency==='Biweekly'?14:0;
+    const months=12/count;
+    const first=a.due&&/^\d{4}-\d{2}-\d{2}$/.test(a.due)&&a.due>=today?a.due:
+      step?new Date(Date.parse(today)+step*86400000).toISOString().slice(0,10):monthDate(today,months);
+    const upfront=Math.min(a.balance,oneTime);
+    let balance=a.balance-upfront,interest=0,total=upfront,payments=0,payoff=today,firstInterest=0;
+    while(balance>0 && payments<600){
+      payoff=step?new Date(Date.parse(first)+payments*step*86400000).toISOString().slice(0,10):monthDate(first,payments*months);
+      const promo=a.promoEnd && payoff<=a.promoEnd && Number.isSafeInteger(a.promo);
+      const charge=Math.round(balance*(promo?a.promo:rate)/(10000*count));
+      if(payments===0) firstInterest=charge;
+      const paid=Math.min(balance+charge,payment+extra);
+      if(paid<=charge)return {reason:'The payment does not cover estimated interest.'};
+      interest+=charge;total+=paid;balance+=charge-paid;payments++;
+    }
+    return balance>0?{reason:'Payoff exceeds the estimate horizon.'}:{payments,payoff,interest,total,firstInterest,approximate};
+  }
   function simulate(accounts,start,extra,strategy,horizon=600) {
     const active = accounts.filter(a=>a.balance>0);
     if (active.some(a=>a.apr==null || (a.promoEnd && a.promo==null) || monthly(a)==null)) return null;
