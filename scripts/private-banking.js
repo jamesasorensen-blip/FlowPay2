@@ -612,6 +612,7 @@
     if (!usage.live_enabled) line(box,'Paid balance requests are disabled.');
   }
   function drawTransactions(latest) {
+    const classifications=window.financeBankClassifications?.(state);
     const box = field('transactions');
     box.replaceChildren();
     for (const [id, entry] of latest) {
@@ -626,6 +627,10 @@
       box.append(row);
       line(row,(tx.merchant_name || tx.description || 'Transaction') + ' · ' + format(-tx.amount,tx.currency) +
         ' · ' + guestFormatDate(tx.transaction_date) + (tx.pending ? ' · Pending' : ' · Posted'));
+      const match=latest.get(tx.id);
+      const key=match?.kind==='manual'?'m:'+match.target:'b:'+tx.id;
+      const classification=window.financeBankInflowLabel?.(tx,classifications?.get(key));
+      if(classification)line(row,classification);
       const entry = latest.get(tx.id);
       if (model.validDecision(entry,tx,state)) {
         line(row,entry.kind === 'separate' ? 'Kept separate' : 'Matched to '+entry.kind);

@@ -28,6 +28,14 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   <div class="guest-tax-period"><label>Year <select data-year></select></label><label>Month <select data-month><option value="">Entire year</option></select></label></div>
   <section aria-label="Recorded paycheck totals" data-summary></section>
   <div data-completeness></div>
+  <details class="guest-tax-section" data-refunds><summary>Confirmed tax refunds</summary>
+    <label>Applicable tax year <select data-refund-year></select></label>
+    <dl data-refund-totals></dl><div data-refund-list></div>
+    <details><summary>Tax treatment</summary>
+      <p>Federal income tax refunds are generally excluded from federal taxable income. State or local income tax refunds can require a tax benefit calculation. Refund interest may require separate reporting. Refund history does not adjust withholding or estimated liability.</p>
+      <a href="https://www.irs.gov/publications/p525" target="_blank" rel="noopener noreferrer">IRS guidance on recoveries and interest</a>
+    </details>
+  </details>
   <details class="guest-tax-section" data-deductions><summary>Tax and deduction breakdown</summary><dl data-breakdown></dl></details>
   <section class="guest-tax-section" aria-labelledby="guest-tax-tools-title">
    <h3 id="guest-tax-tools-title">Tax tools</h3><div data-tax-tools class="guest-tax-tools"></div>
@@ -51,7 +59,30 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
  const action=(label,handler)=>{
   const control=text('button',label,'fp-ui-btn');control.type='button';control.onclick=handler;return control;
  };
+ const refundYear=dialog.querySelector('[data-refund-year]');
+ function renderRefunds(){
+  const refunds=window.financeTaxRefunds?.(state)||[];
+  const selected=refundYear.value;
+  const years=[...new Set(refunds.map(r=>r.year).filter(Boolean))].sort().reverse();
+  refundYear.replaceChildren(new Option('All tax years',''),...years.map(y=>new Option(y,y)),new Option('Year unknown','unknown'));
+  refundYear.value=years.includes(selected)||selected==='unknown'?selected:'';
+  const visible=refunds.filter(r=>!refundYear.value||(r.year||'unknown')===refundYear.value);
+  const totals=dialog.querySelector('[data-refund-totals]'),list=dialog.querySelector('[data-refund-list]');
+  totals.replaceChildren();list.replaceChildren();
+  for(const [key,name] of [['federal','Federal'],['state','State'],['local','Local'],['unknown','Unknown']]){
+   const group=visible.filter(r=>r.jurisdiction===key);
+   if(!group.length)continue;
+   totals.append(metric(name,group.reduce((total,r)=>total+r.amount,0)));
+   for(const r of group.sort((a,b)=>b.received.localeCompare(a.received))){
+    const line=text('p',[name,r.state,r.agency||r.description,money(r.amount/100),guestFormatDate(r.received),r.year?'Tax year '+r.year:'Tax year unknown'].filter(Boolean).join(' / '));
+    list.append(line);if(r.notes)list.append(text('p',r.notes));
+   }
+  }
+  if(!visible.length)list.textContent='No confirmed refunds for this selection.';
+ }
+ refundYear.onchange=renderRefunds;
  function refresh(){
+  renderRefunds();
   const today=day(), records=guestTaxRecords(state);
   const t=guestTaxTotals(records,year.value,month.value,today);
   if(window.financeSummary){
