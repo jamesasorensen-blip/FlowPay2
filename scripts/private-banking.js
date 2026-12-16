@@ -66,8 +66,9 @@
     parent.append(node);
     return node;
   };
-  let ready = false, busy = false, revision = 0, factorId;
-  let dirty = false, writing = null, conflict = false, saveTimer;
+  let ready = false, busy = false, factorId;
+  let saveQueue, guardingUnload=false;
+  const drafts=new Set();
   let accounts = [], transactions = new Map(), usage, visibleCount = 40, lastRead = 0;
   let consent = false;
   let sessionGeneration = 0;
@@ -80,7 +81,9 @@
       headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json'},
       ...(data === undefined ? {} : {body: JSON.stringify(data)})
     });
-    const body = await response.json();
+    let body;
+    try { body=await response.json(); }
+    catch(error) { if(response.ok)throw error;body={}; }
     if (!response.ok) {
       if (ready && (response.status === 401 ||
           ['BANKING_ACCESS_CLOSED','BANKING_SESSION_APPROVAL_REQUIRED'].includes(body.code))) resetView();
@@ -92,7 +95,7 @@
     ready = false;
     sessionGeneration++;
     document.querySelector('.flowpay-confirmation[open]')?.close('cancel');
-    clearTimeout(saveTimer);
+    saveQueue?.close();saveQueue=null;drafts.clear();updateSaveStatus();
     delete document.documentElement.dataset.bankingAuthorized;
     field('content').hidden = true;
     field('approve').hidden = true;
@@ -101,8 +104,6 @@
     try { sessionStorage.removeItem(guestLocationKey); } catch {}
     transactions.clear();
     accounts = [];
-    dirty = false;
-    conflict = false;
     state = guestEmpty();
   }
   async function run(action) {
@@ -115,61 +116,52 @@
   }
   window.privateStatementImportFits = () => {
     const key = 'flowpay_guest_v2:budget';
-    const records = Object.fromEntries(Object.entries(privateStorage.snapshot()).filter(([name]) =>
-      !/:(autosave-backup|journal|writer-lock)$/.test(name)));
+    const records = workspaceRecords();
     records[key] = JSON.stringify(state);
-    return new TextEncoder().encode(JSON.stringify({records})).byteLength <= 480 * 1024;
+    return model.workspaceDataBytes(records) <= 480 * 1024;
   };
-  function persistSoon(key) {
-    if (!ready || conflict || /:(autosave-backup|journal|writer-lock)$/.test(key)) return;
-    dirty = true;
-    const badge = document.getElementById('guest-save-status');
-    if (badge) badge.textContent = 'Saving private workspace';
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(flush, 300);
+  const workspaceRecords=()=>model.persistableRecords(privateStorage.snapshot());
+  function unsaved(){
+    const state=saveQueue?.status();
+    return !!(state?.dirty||state?.pending||drafts.size);
   }
-  window.privateBudgetChanged = persistSoon;
-  function flush() {
-    if (writing) return writing;
-    if (!ready || conflict) return Promise.resolve(false);
-    if (!dirty) return Promise.resolve(true);
-    const generation = sessionGeneration;
-    writing = writePending(generation).finally(() => { writing = null; });
-    return writing;
-  }
-  window.privateConfirmSave = flush;
-  async function writePending(generation) {
-    try {
-      while (dirty && ready && generation === sessionGeneration) {
-        dirty = false;
-        const records = Object.fromEntries(Object.entries(privateStorage.snapshot()).filter(([key]) =>
-          /^flowpay_guest_v2:/.test(key) && !/:(autosave-backup|journal|writer-lock|snapshots)$/.test(key)));
-        const result = await api('/user-data', 'PUT', {revision, data:{records}});
-        if (generation !== sessionGeneration) return false;
-        revision = result.revision;
-      }
-      document.getElementById('guest-save-status').textContent = 'Saved to private workspace';
-      retries.hidden = true;
-      return true;
-    } catch (error) {
-      if (generation !== sessionGeneration) return false;
-      dirty = true;
-      conflict = error.httpStatus === 409;
-      const badge = document.getElementById('guest-save-status');
-      badge.textContent = conflict ? 'Unsaved changes. Another tab changed this workspace.' : 'Unsaved changes. Retry saving.';
-      status(badge.textContent);
-      retries.hidden = false;
-      return false;
+  function protectUnload(event){event.preventDefault();event.returnValue='';}
+  function updateSaveStatus(){
+    const state=saveQueue?.status(), needed=unsaved();
+    if(guardingUnload!==needed){
+      if(needed)window.addEventListener('beforeunload',protectUnload);
+      else window.removeEventListener('beforeunload',protectUnload);
+      guardingUnload=needed;
     }
+    const badge=document.getElementById('guest-save-status');
+    if(!badge)return;
+    const tone=state?.error?'error':state?.pending?'saving':needed?'dirty':'saved';
+    badge.dataset.saveTone=tone;
+    badge.textContent={error:state?.error?.httpStatus===409?'Unable to save. A newer revision exists. Keep this tab open and compare your edits with the saved workspace.':state?.error?.httpStatus===413?'Unable to save. Workspace storage limit reached. Keep this tab open to preserve your edits.':'Unable to save changes',
+      saving:'Saving changes…',dirty:'Unsaved changes',saved:ready?(config.preview?'Saved in temporary preview':'All changes saved'):'Private workspace'}[tone];
+    if(retries)retries.hidden=!state?.error||[409,413].includes(state.error.httpStatus);
+    if(ready&&state&&!state.dirty&&!state.pending&&!state.error){
+      window.dispatchEvent(new Event('private-workspace-saved'));
+    }
+
   }
-  const retries = btn(root, 'Retry saving', () => {
-    if (conflict) { status('This tab has unsaved edits. Review them before reloading the workspace.'); return; }
-    retries.hidden = true;
-    void flush();
-  });
-  retries.hidden = true;
-  window.addEventListener('beforeunload', event => {
-    if (dirty || writing) { event.preventDefault(); event.returnValue = ''; }
+  window.privateDraftChanged=(key,active)=>{
+    if(!ready)return;
+    if(active)drafts.add(key);else drafts.delete(key);
+    updateSaveStatus();
+  };
+  window.privateBudgetChanged=()=>{
+    if(!saveQueue)return;
+    saveQueue.report();
+    if(!saveQueue.status().dirty||saveQueue.status().error)return;
+    void saveQueue.flush();
+  };
+  window.privateConfirmSave=()=>saveQueue?.flush()??Promise.resolve(false);
+  const retries=btn(root,'Retry saving',()=>void window.privateConfirmSave());
+  retries.hidden=true;
+  document.addEventListener('visibilitychange',()=>{
+    const state=saveQueue?.status();
+    if(document.hidden&&state?.dirty&&!state.error)void window.privateConfirmSave();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 
@@ -223,14 +215,16 @@
     if (identity.workspace !== 'full-guest-staging-private-banking') throw Error('Private banking service could not be verified.');
     const saved = await api('/user-data');
     if (generation !== sessionGeneration) return;
-    revision = saved.revision;
     privateStorage.hydrate(saved.data?.records || {});
     loadGuestBudget();
     document.dispatchEvent(new Event('guest-budget-loaded'));
     ready = true;
+    saveQueue?.close();
+    saveQueue=model.workspaceSaveQueue({revision:saved.revision,baseline:workspaceRecords(),snapshot:workspaceRecords,
+      put:(revision,records)=>api('/user-data','PUT',{revision,data:{records}}),read:()=>api('/user-data'),change:updateSaveStatus});
     document.documentElement.dataset.bankingAuthorized = 'true';
     field('content').hidden = false;
-    document.getElementById('guest-save-status').textContent = 'Private workspace ready';
+    updateSaveStatus();
     reorder();
     render();
     renderGuestActivity();
@@ -291,7 +285,8 @@
     });
   };
   field('logout').onclick = () => void run(async () => {
-    if ((dirty || writing) && !(await flowpayConfirm('Changes are still unsaved. Sign out and discard them?'))) return;
+    const saved=await window.privateConfirmSave();
+    if ((!saved||drafts.size) && !(await flowpayConfirm('Changes are still unsaved. Sign out and discard them?'))) return;
     resetView();
     sessionStorage.removeItem(oauthKey);
     let revoked = false;
@@ -352,6 +347,7 @@
       render();
       drawBank();
     }
+    document.dispatchEvent(new Event('private-finance-bank-loaded'));
   }
   const refreshStored = () => {
     if (ready && !busy && !document.hidden && Date.now() - lastRead > 30_000) void run(readBank);
@@ -693,6 +689,16 @@
     };
   }
   document.addEventListener('DOMContentLoaded', () => {
+    const toolbar=document.getElementById('fp2-save-status');
+    const badge=document.getElementById('guest-save-status');
+    if(toolbar&&badge){
+      const indicator=document.createElement('span');
+      indicator.id='private-save-indicator';
+      indicator.setAttribute('aria-label',config.preview?'Temporary fictional workspace':'Authenticated private workspace');
+      indicator.append(badge,retries);toolbar.replaceWith(indicator);
+      if(config.preview)indicator.title='Fictional saves persist while the preview service is running and can reset on restart.';
+
+    }
     const banner = document.getElementById('guest-banner');
     const heading = banner.querySelector('strong');
     const panel = document.createElement('details');

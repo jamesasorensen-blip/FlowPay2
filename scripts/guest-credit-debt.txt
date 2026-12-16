@@ -84,6 +84,8 @@
     editor.innerHTML='<form class="space-y-3"><h2 id="debt-editor-title" class="font-bold text-lg"></h2><div data-fields class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div><p role="alert" class="text-red-500"></p><button class="fp-ui-btn fp-primary">Save</button> <button class="fp-ui-btn" type="button" data-cancel>Cancel</button></form>';
     document.body.append(editor);
     editor.querySelector('[data-cancel]').onclick=()=>editor.close();
+    editor.addEventListener('input',()=>window.privateDraftChanged?.('debt-editor',true));
+    editor.addEventListener('close',()=>window.privateDraftChanged?.('debt-editor',false));
     function edit(title,definitions,defaults,submit) {
       editor.querySelector('h2').textContent=title;
       const form=editor.querySelector('form'), fields=editor.querySelector('[data-fields]'), alert=editor.querySelector('[role=alert]');
@@ -105,14 +107,22 @@
         wrapper.append(input);
         fields.append(wrapper);
       }
+      let recorded=false;
       form.onsubmit=async event=>{
         event.preventDefault();
         const control=form.querySelector('button');
+        if(control.disabled)return;
         control.disabled=true;
         alert.textContent='';
         try {
           const values=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]));
-          if (await submit(values)) editor.close();
+          if(!recorded)recorded=Boolean(await submit(values));
+          if(!recorded)return;
+          if(window.privateConfirmSave&&!await window.privateConfirmSave()){
+            alert.textContent='Unable to confirm this save. Select Save to retry.';
+            return;
+          }
+          editor.close();
         } catch(e) { alert.textContent=e.message; }
         finally {control.disabled=false;}
       };

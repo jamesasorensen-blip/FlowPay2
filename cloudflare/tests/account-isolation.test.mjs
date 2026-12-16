@@ -1366,3 +1366,22 @@ test('self-service approval requires opt-in, owner, fresh password plus TOTP, an
     assert.equal(f.externalCalls(),0);
   } finally { f.close(); }
 });
+
+test('private workspace persists a correction through D1 and rejects another tab stale revision', async()=>{
+ const f=fixture(true);
+ try {
+  const first=await f.real('/user-data');
+  assert.equal(first.status,200);
+  const records={'flowpay_guest_v2:budget':JSON.stringify({finance:{entries:[['fictional:deposit',{type:'taxRefund'}]]}})};
+  const saved=await f.real('/user-data','PUT',{revision:first.body.revision,data:{records}});
+  assert.equal(saved.status,200);
+  const reopened=await f.real('/user-data');
+  assert.equal(reopened.body.revision,saved.body.revision);
+  assert.deepEqual(reopened.body.data.records,records);
+  const stale=await f.real('/user-data','PUT',{revision:first.body.revision,data:{records:{}}});
+  assert.equal(stale.status,409);
+  assert.deepEqual((await f.real('/user-data')).body.data.records,records);
+  assert.equal(JSON.parse(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(B).data_json).owner,'B');
+  assert.equal(f.externalCalls(),0);
+ }finally{f.close();}
+});
