@@ -122,10 +122,14 @@
     view.innerHTML = `
       <section class="insight-overview" aria-labelledby="insight-overview-title">
         <div class="insight-heading">
-          <h2 id="insight-overview-title" tabindex="-1">Monthly overview</h2>
-          <div class="insight-period">
+          <h2 id="insight-overview-title" tabindex="-1">Monthly Overview</h2>
+          <div class="insight-period finance-period">
+            <button class="fp-ui-btn" type="button" data-prev-month aria-label="Previous month"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+            <details><summary data-period-title>Choose month</summary><div class="finance-period-picker">
             <div><label for="insight-month">Month</label><select id="insight-month" data-month></select></div>
-            <div><label for="insight-year">Year</label><select id="insight-year" data-year></select></div>
+            <div><label for="insight-year">Year</label><select id="insight-year" data-year></select></div></div></details>
+            <button class="fp-ui-btn" type="button" data-next-month aria-label="Next month"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+            <button class="fp-ui-btn" type="button" data-current-month>Today</button>
           </div>
         </div>
         <section class="insight-group" aria-labelledby="insight-month-title">
@@ -164,7 +168,7 @@
     dashboard.after(view);
     const renderDetails = guestMountInsightDetails(view);
     const region = name => view.querySelector('[data-' + name + ']');
-    view.querySelector('[data-insight-transactions]').addEventListener('click',()=>guestOpenTransactions());
+    view.querySelector('[data-insight-transactions]').addEventListener('click',()=>controls.openTransactions());
     const year = region('year'), month = region('month');
     const dateLabel = new Intl.DateTimeFormat('en-US', {month: 'long', year: 'numeric', timeZone: 'UTC'});
     const monthLabel = key => dateLabel.format(new Date(key + '-01T00:00:00Z'));
@@ -240,18 +244,29 @@
       }
     }
     const controls=financeControls(view,renderInsights);
+    function choosePeriod(key) {
+      const [y,m]=key.split('-');
+      if(![...year.options].some(o=>o.value===y))year.add(new Option(y,y));
+      year.value=y;month.value=m;
+      renderInsights();
+    }
+    region('prev-month').onclick=()=>choosePeriod(insightMonthOffset(year.value+'-'+month.value,-1));
+    region('next-month').onclick=()=>choosePeriod(insightMonthOffset(year.value+'-'+month.value,1));
+    region('current-month').onclick=()=>choosePeriod(day().slice(0,7));
     function renderInsights() {
       const today=day(), data=financeData(state,today), cash=controls.cash();
       controls.scope(data);
       const rows=cash?data.cash:data.personal;
       const currentYear = today.slice(0, 4), currentMonth = today.slice(5, 7);
       const previousYear = year.value;
-      const years = [...new Set([currentYear, ...rows.map(row => row.date.slice(0, 4))])].filter(value => value <= currentYear).sort().reverse();
+      const years = [...new Set([currentYear, ...(previousYear?[previousYear]:[]), ...rows.map(row => row.date.slice(0, 4))])].filter(value => value <= currentYear).sort().reverse();
       year.replaceChildren(...years.map(value => new Option(value, value)));
       year.value = years.includes(previousYear) ? previousYear : currentYear;
       for (const option of month.options) option.disabled = year.value === currentYear && option.value > currentMonth;
       if (!month.value || month.selectedOptions[0].disabled) month.value = currentMonth;
       const selected = year.value + '-' + month.value;
+      region('period-title').textContent=monthLabel(selected);
+      region('next-month').disabled=selected>=today.slice(0,7);
       controls.update(data,selected);
       const result = insightsComparison(rows, selected, today);
       const {totals} = result;

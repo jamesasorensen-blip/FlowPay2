@@ -43,6 +43,13 @@
     </div>`;
   document.body.prepend(root);
   const field = id => root.querySelector('#private-' + id);
+  window.financeOpenReconciliation = () => {
+    const target = field('transactions').closest('details');
+    document.getElementById('private-banking-tools').open = true;
+    target.open = true;
+    target.querySelector('summary').focus();
+    target.scrollIntoView({block:'start'});
+  };
   const status = message => { field('status').textContent = message; };
   const btn = (parent, label, handler) => {
     const node = document.createElement('button');
