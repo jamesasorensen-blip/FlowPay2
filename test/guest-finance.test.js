@@ -87,3 +87,16 @@ test('transaction search combines terms and preserves dropdown order when cleare
  assert.deepEqual(find('missing'),[]);
  assert.deepEqual(find(''),[0,1]);
 });
+
+test('three participants conserve cents on variable bills and keep reimbursements out of income',()=>{
+ const splitRule={...rule,parts:[part(3333,'A'),part(3333,'B'),part(1111,'C')]};
+ const source=[expense('jan',126001),expense('feb',119805,'2026-04-01'),deposit('cash',3000)];
+ const rows=evaluate(source,[payment('cash',link('jan',3000,'A'))],[splitRule]);
+ for (const row of rows.slice(0,2)) {
+  assert.equal(row.personal+model.sum(row.shares,p=>p.due),row.cents);
+ }
+ assert.notEqual(rows[0].shares[0].due,rows[1].shares[0].due);
+ assert.equal(rows[0].received,3000);
+ assert.equal(rows[0].net,123001);
+ assert.equal(model.project(rows).some(row=>row.kind==='income'),false);
+});

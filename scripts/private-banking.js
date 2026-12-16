@@ -49,6 +49,14 @@
     </div>`;
   document.body.prepend(root);
   const field = id => document.getElementById('private-' + id);
+  window.financeOpenReconciliation = () => {
+    switchPage('bank-transactions');
+    const page = document.getElementById('view-bank-transactions');
+    const filter = page.querySelector('#beta-bank-filter');
+    filter.value = 'review';
+    filter.dispatchEvent(new Event('input',{bubbles:true}));
+    page.querySelector('h1').focus();
+  };
   const status = message => { field('status').textContent = message; };
   const btn = (parent, label, handler) => {
     const node = document.createElement('button');
@@ -230,6 +238,31 @@
       sample.manualBalanceAt = new Date().toISOString();
       sample.bankAccountId = 'preview-checking';
       sample.moneyPlanning = guestMoneyPlanning.sample(day(),plusDays);
+      const today = day();
+      const example = (id,name,type,amount,date,sender,memo)=>({id,name,type,amount,date,sender,memo});
+      sample.manualTransactions = [...(sample.manualTransactions||[]),
+        example('preview-rent','Pine Terrace Apartments','expense',1260,today),
+        example('preview-rent-prior','Pine Terrace Apartments','expense',1198,plusDays(today,-30)),
+        example('preview-shared','Juniper Home Supply','expense',180,today),
+        example('preview-roommate','Zelle from Morgan Lee','income',450,today,'Morgan Lee','December rent share'),
+        example('preview-contract','Venmo from Alder Studio','income',340,today,'Alder Studio','Illustration invoice'),
+        example('preview-gift','Gift from Casey','income',50,today,'Casey'),
+        example('preview-transfer','Savings transfer','income',120,today),
+        example('preview-unclassified','Zelle from Taylor','income',32,today,'Taylor')];
+      const rent = {id:'preview-rent-rule',type:'expense',incoming:false,party:'Pine Terrace Apartments',
+        parts:[{name:'Morgan Lee',value:5000,unit:'%'}]};
+      sample.finance = {
+        rules:[rent],
+        entries:[
+          ['m:preview-roommate',{type:'shared',links:[{key:'m:preview-rent',name:'Morgan Lee',amount:45000}]}],
+          ['m:preview-contract',{type:'freelance'}],
+          ['m:preview-gift',{type:'gift'}],
+          ['m:preview-transfer',{type:'transfer'}],
+          ['m:preview-shared',{type:'expense',parts:[{name:'Morgan Lee',value:3000,unit:'%'},{name:'Casey',value:3000,unit:'%'}]}]
+        ],
+        history:[{title:'Freelance payment classified',time:new Date().toISOString(),
+          detail:{name:'Alder Studio',date:today,cents:34000,description:'Venmo from Alder Studio',previousType:'review',type:'freelance'}}]
+      };
       records['flowpay_guest_v2:budget'] = JSON.stringify(sample);
     }
     privateStorage.hydrate(records);
