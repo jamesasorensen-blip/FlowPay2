@@ -23,6 +23,18 @@
     const number=['number',0,100000000,'0.01'], rate=['number',0,100,'0.01'];
     const fieldClass='block w-full rounded p-2 bg-slate-100 dark:bg-slate-700';
     let raw, book, extra=0;
+    window.financeLoanAccounts=()=>{
+      try{
+        return (JSON.parse(localStorage.getItem(key)||'{}').accounts||[]).filter(a=>!isCard(a));
+      }catch{return [];}
+    };
+    window.financeOpenLoan=(source,issuer,date,principal)=>{
+      switchPage(page);
+      const existing=(book?.accounts||[]).find(a=>a.loanDepositKey===source);
+      if(existing){accountEditor(existing,existing.type);return;}
+      accountEditor(null,debtTypes[1],{loanDepositKey:source,issuer,origination:date,original:principal});
+    };
+
     function tag(kind,value,style) {
       const el=document.createElement(kind);
       el.textContent=value;

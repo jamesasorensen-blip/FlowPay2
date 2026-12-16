@@ -248,7 +248,14 @@
         example('preview-contract','Venmo from Alder Studio','income',340,today,'Alder Studio','Illustration invoice'),
         example('preview-gift','Gift from Casey','income',50,today,'Casey'),
         example('preview-transfer','Savings transfer','income',120,today),
-        example('preview-unclassified','Zelle from Taylor','income',32,today,'Taylor')];
+        example('preview-unclassified','Zelle from Taylor','income',32,today,'Taylor'),
+        example('preview-loan-proceeds','CRB Upstart Loan','income',950,today),
+        example('preview-tax-federal','IRS TREAS 310 TAX REF','income',312,today),
+        example('preview-tax-state','NCSTTAXRFD','income',147,today),
+        example('preview-interest','Savings interest credit','income',12.34,today),
+        example('preview-dividend','Brokerage dividend','income',40,today),
+        example('preview-sale','Used bicycle sale','income',125,today),
+        example('preview-benefit','County benefit payment','income',210,today)];
       const rent = {id:'preview-rent-rule',type:'expense',incoming:false,party:'Pine Terrace Apartments',
         parts:[{name:'Morgan Lee',value:5000,unit:'%'}]};
       sample.finance = {
@@ -257,6 +264,13 @@
           ['m:preview-roommate',{type:'shared',links:[{key:'m:preview-rent',name:'Morgan Lee',amount:45000}]}],
           ['m:preview-contract',{type:'freelance'}],
           ['m:preview-gift',{type:'gift'}],
+          ['m:preview-loan-proceeds',{type:'loan',inflow:{lender:'Upstart',principal:100000,originationFee:5000,otherFees:null}}],
+          ['m:preview-tax-federal',{type:'taxRefund',inflow:{jurisdiction:'federal',year:String(Number(today.slice(0,4))-1),amount:31200,received:today}}],
+          ['m:preview-tax-state',{type:'taxRefund',inflow:{jurisdiction:'state',state:'NC',year:String(Number(today.slice(0,4))-1),amount:14700,received:today}}],
+          ['m:preview-interest',{type:'interest'}],
+          ['m:preview-dividend',{type:'dividend'}],
+          ['m:preview-sale',{type:'propertySale'}],
+          ['m:preview-benefit',{type:'benefit'}],
           ['m:preview-transfer',{type:'transfer'}],
           ['m:preview-shared',{type:'expense',parts:[{name:'Morgan Lee',value:3000,unit:'%'},{name:'Casey',value:3000,unit:'%'}]}]
         ],
@@ -718,6 +732,7 @@
     if (!usage.live_enabled) line(box,'Paid balance requests are disabled.');
   }
   function drawTransactions(latest, connectionIds) {
+    const classifications=window.financeBankClassifications?.(state);
     const box = field('transactions');
     box.replaceChildren();
     for (const [id, entry] of latest) {
@@ -750,6 +765,10 @@
       box.append(row);
       line(row,(tx.merchant_name || tx.description || 'Transaction') + ' Â· ' + format(-tx.amount,tx.currency) +
         ' Â· ' + guestFormatDate(tx.transaction_date) + (tx.pending ? ' Â· Pending' : ' Â· Posted'));
+      const match=latest.get(tx.id);
+      const key=match?.kind==='manual'?'m:'+match.target:'b:'+tx.id;
+      const classification=window.financeBankInflowLabel?.(tx,classifications?.get(key));
+      if(classification)line(row,classification);
       const entry = latest.get(tx.id);
       if (model.validDecision(entry,tx,state)) {
         line(row,entry.kind === 'separate' ? 'Kept separate' : 'Matched to '+entry.kind);

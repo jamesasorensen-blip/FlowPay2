@@ -1221,3 +1221,9 @@ body:has(#fp-dock) {
 @media (max-width: 760px) {
   .finance-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+.finance-controls [data-tone="loan"] { --finance-tone: #5635ab; --finance-tint: #eee8ff; }
+.finance-controls [data-tone="taxRefund"], .finance-controls [data-tone="interest"] { --finance-tone: #086a66; --finance-tint: #dff7f2; }
+.finance-controls [data-tone="dividend"], .finance-controls [data-tone="propertySale"], .finance-controls [data-tone="benefit"] { --finance-tone: #28528d; --finance-tint: #e7f0ff; }
+.finance-types > details { grid-column: 1 / -1; }
+.finance-types > details .finance-types { margin-block-start: .5rem; }

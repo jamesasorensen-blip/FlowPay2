@@ -100,3 +100,40 @@ test('three participants conserve cents on variable bills and keep reimbursement
  assert.equal(rows[0].net,123001);
  assert.equal(model.project(rows).some(row=>row.kind==='income'),false);
 });
+
+test('loan and tax entries remain cash inflows without becoming earned income',()=>{
+ const src=[{...deposit('loan',95000),description:'CRB UPSTART LOAN'},
+  {...deposit('tax',31000),description:'IRS TREAS 310 TAX REF'},
+  {...deposit('sale',12500),description:'Bicycle sale'}];
+ const rows=evaluate(src,[['sale',{type:'propertySale'}]],[]);
+ assert.deepEqual(rows.map(t=>t.type),['loan','taxRefund','propertySale']);
+ assert.equal(model.project(rows).length,0);
+ assert.deepEqual(model.project(rows,true).map(t=>t.cents),[95000,31000,12500]);
+ assert.equal(evaluate(src,[['loan',{type:'transfer'}]],[])[0].type,'transfer');
+ assert.equal(evaluate(src,[],[{incoming:true,party:'Zelle Taylor',description:'CRB UPSTART LOAN',type:'reimbursement'}])[0].type,'reimbursement');
+});
+
+test('inflow detection distinguishes disbursements, weak evidence and repayments',()=>{
+ for(const description of ['NCDOR IND INCOME','NCSTTAXRFD'])assert.equal(model.inflowSignal({incoming:true,description}).type,'taxRefund');
+ assert.deepEqual(model.inflowSignal({incoming:true,description:'UPSTART LOAN'}),{type:'loan',automatic:false});
+ for(const [incoming,description] of [[false,'LOAN DISBURSEMENT'],[true,'UPSTART LOAN PAYMENT'],[true,'IRS TREAS 310 SSA']]){
+  assert.equal(model.inflowSignal({incoming,description}),null);
+ }
+});
+
+test('loan links and refund metadata keep bank amounts and dates independent',()=>{
+ const loan=model.loanDetails({account:'loan-a',principal:100000},['loan-a']);
+ assert.equal(loan.originationFee,null);
+ assert.equal(loan.principal,100000);
+ assert.throws(()=>model.loanDetails({account:'loan-b'},['loan-a']));
+ for(const jurisdiction of ['federal','state','local','unknown']){
+  const refund=model.refundDetails({jurisdiction,state:'NC',year:'2025',received:'2026-04-05'},12500,today);
+  assert.equal(refund.jurisdiction,jurisdiction);
+  assert.equal(refund.year,'2025');
+  assert.equal(refund.received,'2026-04-05');
+  assert.equal(refund.state,jurisdiction==='state'?'NC':'');
+  assert.equal(refund.taxable,undefined);
+ }
+ assert.throws(()=>model.refundDetails({amount:12501},12500,today));
+ assert.equal(model.refundDetails({},12500,today).year,'');
+});

@@ -2,10 +2,47 @@
 function financeModel() {
  const labels={review:'Needs review',employment:'Employment',freelance:'Freelance / self-employment',
   shared:'Shared contribution',reimbursement:'Personal reimbursement',gift:'Gift / personal payment',
+  loan:'Loan proceeds',taxRefund:'Tax refund',interest:'Interest earned',dividend:'Investment dividend',
+  propertySale:'Sale of personal property',benefit:'Government benefit',
   refund:'Merchant refund',transfer:'Internal transfer',expense:'Expense'};
  const norm=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
  const sum=(a,f)=>a.reduce((n,x)=>n+f(x),0);
  const earned=k=>k==='employment'||k==='freelance';
+ const otherInflows=['loan','taxRefund','interest','dividend','propertySale','benefit'];
+ const jurisdictions={federal:'Federal',state:'State',local:'Local',unknown:'Unknown'};
+ function inflowSignal(t){
+  if(!t.incoming)return null;
+  const description=norm([t.description,t.original,t.party].filter(Boolean).join(' '));
+  if(/\b(?:repayment|payment|repay|return payment|reversal)\b/.test(description))return null;
+  if(/\b(?:irs treas 310 tax ref|ncsttaxrfd|ncdor ind income)\b/.test(description))return {type:'taxRefund',automatic:true};
+  if(/\b(?:crb upstart loan|loan disbursement)\b/.test(description))return {type:'loan',automatic:true};
+  if(/\bupstart loan\b/.test(description))return {type:'loan',automatic:false};
+  if(/\b(?:tax refund|tax ref)\b/.test(description))return {type:'taxRefund',automatic:false};
+  return null;
+ }
+ function refundDetails(value,deposit,today){
+  const jurisdiction=Object.hasOwn(jurisdictions,value.jurisdiction)?value.jurisdiction:'unknown';
+  const state=jurisdiction==='state'?String(value.state||''):'';
+  if(state&&!/^[A-Z]{2}$/.test(state))throw Error('Choose a state.');
+  const year=String(value.year||'');
+  if(year&&(!/^\d{4}$/.test(year)||year<'1900'||year>today.slice(0,4)))throw Error('Enter a valid tax year.');
+  const amount=value.amount??deposit;
+  if(!Number.isSafeInteger(amount)||amount<=0||amount>deposit)throw Error('Refund amount must be positive and no greater than the deposit.');
+  const received=String(value.received||'');
+  const date=new Date(received+'T00:00:00Z');
+  if(received&&(!/^\d{4}-\d{2}-\d{2}$/.test(received)||!Number.isFinite(date.getTime())||
+    !date.toISOString().startsWith(received+'T')||received>today))throw Error('Enter a valid received date.');
+  return {jurisdiction,state,year,amount,received,agency:String(value.agency||'').trim().slice(0,160),notes:String(value.notes||'').trim().slice(0,500)};
+ }
+ function loanDetails(value,accountIds){
+  const account=String(value.account||'');
+  if(account&&!accountIds.includes(account))throw Error('Choose an existing loan account.');
+  const {principal=null,originationFee=null,otherFees=null}=value;
+  for(const amount of [principal,originationFee,otherFees]){
+   if(amount!==null&&(!Number.isSafeInteger(amount)||amount<0))throw Error('Enter a valid amount.');
+  }
+  return {account,lender:String(value.lender||'').trim().slice(0,160),principal,originationFee,otherFees};
+ }
  function split(total,parts=[]){
   let fixed=0,pct=0;
   const names=new Set(['you']);
@@ -47,11 +84,12 @@ function financeModel() {
    const ambiguous=rule&&t.incoming&&!rule.memo&&rule.min==null&&rule.max==null&&
     (!rule.description||norm(rule.description)===norm(t.party)||/^(zelle|venmo|cash app|paypal)$/.test(norm(rule.description)));
    const decision=manual||(!ambiguous&&rule);
-   let type=decision?.type||(candidates.length?'review':t.base);
+   const signal=t.base==='review'?inflowSignal(t):null;
+   let type=decision?.type||(candidates.length?'review':signal?.automatic?signal.type:t.base);
    let allocation;
    try{allocation=split(t.cents,decision?.parts);}
    catch{type='review';allocation=split(t.cents);}
-   return {...t,...allocation,parts:decision?.parts,type,manual:!!manual,suggestion:ambiguous?rule.type:null,
+   return {...t,...allocation,parts:decision?.parts,type,manual:!!manual,suggestion:ambiguous?rule.type:!decision&&type==='review'?signal?.type??null:null, inflow:manual?.type===type?manual.inflow:undefined,
     links:manual?.links||[],received:0,net:t.incoming?-t.cents:t.cents};
   });
   const byKey=new Map(rows.map(t=>[t.key,t]));
@@ -80,7 +118,7 @@ function financeModel() {
    if(!cash&&(t.type==='transfer'||t.incoming&&!earned(t.type)))return [];
 
    return [{date:t.date,cents:cash||t.incoming?t.cents:t.personal,kind:t.incoming?'income':'expense',
-    transactionId:t.id,description:t.description,employer:t.incoming?(t.employer||labels[t.type]):undefined,category:t.category}];
+    ...(cash?{classification:t.type,transfer:t.type==='transfer'}:{}),transactionId:t.id,description:t.description,employer:t.incoming?(t.employer||labels[t.type]):undefined,category:t.category}];
   });
  }
  // Only cancel both legs when a transfer has been identified explicitly on
@@ -112,5 +150,5 @@ function financeModel() {
   const terms=searchText(query).split(/\s+/);
   return choices.filter(([, ,text])=>terms.every(term=>text.includes(term)));
  }
- return {search,searchText,consolidate,labels,split,evaluate,project,change,undo,matches,norm,sum,earned};
+ return {otherInflows,jurisdictions,inflowSignal,refundDetails,loanDetails,search,searchText,consolidate,labels,split,evaluate,project,change,undo,matches,norm,sum,earned};
 }
