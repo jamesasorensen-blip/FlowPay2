@@ -131,3 +131,52 @@ test('connected cards use stored current balances and retain manual details on r
   assert.equal(updated[1].history.length,2);
   assert.equal(mergeConnectedCards(updated,[first],today),updated);
 });
+const payoffUtilities=vm.runInNewContext('(()=>{'+source('guest-debt-model.txt')+
+  ';return {debtPayoff,debtProgress,debtBrand,debtGradient,debtLogo,debtAnnualFee};})()');
+
+test('single-account payoff amortizes contractual frequency and a partial final payment',()=>{
+  const {debtPayoff}=payoffUtilities;
+  const a={type:'Personal loan',balance:95291,original:100000,apr:2227,payment:2777,frequency:'Monthly',due:'2027-01-10'};
+  const original=JSON.stringify(a), estimate=debtPayoff(a,'2026-12-16');
+  // Independent amortization benchmark from the closed-form fixed-rate balance formula.
+  const r=.2227/12, n=Math.ceil(-Math.log(1-952.91*r/27.77)/Math.log(1+r));
+  const beforeFinal=952.91*(1+r)**(n-1)-27.77*((1+r)**(n-1)-1)/r;
+  const expectedTotal=27.77*(n-1)+beforeFinal*(1+r);
+  assert.equal(estimate.payments,n);
+  assert.ok(Math.abs(estimate.total/100-expectedTotal)<.1);
+  assert.equal(estimate.interest,estimate.total-a.balance);
+  assert.equal(estimate.payoff,'2031-08-10');
+  assert.equal(estimate.approximate,true);
+  assert.ok(debtPayoff(a,'2026-12-16',{extra:2000,oneTime:10000}).interest<estimate.interest);
+  assert.equal(JSON.stringify(a),original);
+  const zero=debtPayoff({...a,frequency:'Weekly',apr:0,contractRate:0,balance:10100,payment:5000},'2026-12-16');
+  assert.equal(zero.payments,3);
+  assert.equal(zero.total,10100);
+  assert.equal(zero.interest,0);
+  assert.equal(zero.payoff,'2027-01-24');
+  assert.match(debtPayoff({...a,payment:100},'2026-12-16').reason,/cover/);
+  assert.match(debtPayoff({...a,apr:null},'2026-12-16').reason,/rate/);
+  assert.match(debtPayoff({...a,balance:110000},'2026-12-16').reason,/Confirm the remaining principal/);
+  assert.match(debtPayoff({...a,balanceBasis:'scheduled'},'2026-12-16').reason,/Confirm the remaining principal/);
+});
+
+test('debt branding distinguishes providers, validates appearance input, and preserves unknown fees',()=>{
+  const {debtBrand,debtGradient,debtLogo,debtAnnualFee,debtProgress}=payoffUtilities;
+  const a={name:'Amazon Electric Scooter',issuer:'Affirm',type:'Installment plan',balance:115,original:100};
+  assert.equal(debtBrand(a).name,'Amazon');
+  assert.equal(debtBrand(a,'lender').name,'Affirm');
+  assert.equal(debtBrand({name:'Small lender',type:'Auto loan'}).logo,undefined);
+  assert.deepEqual(debtGradient(a,{mode:'automatic'}),debtGradient(a));
+  const saved=JSON.parse(JSON.stringify({mode:'custom',left:'#ffffff',right:'#ffffff',direction:'diagonal'}));
+  const custom=debtGradient(a,saved);
+  assert.equal(custom.angle,125);
+  assert.notEqual(custom.right,'#ffffff');
+  assert.equal(debtGradient(a,{mode:'custom',right:'url(https://example.test)'}).right,debtGradient(a).right);
+  assert.equal(debtLogo('data:image/svg+xml;base64,PHN2Zz4='),false);
+  assert.equal(debtAnnualFee({annual:null},String),'Unknown');
+  assert.equal(debtAnnualFee({annual:0},String),'N/A');
+  assert.equal(debtAnnualFee({annual:9500},v=>'$'+v/100),'$95/year');
+  assert.equal(debtProgress({type:'Credit card',limit:1000,balance:1005}).ratio,1.005);
+  assert.equal(debtProgress({type:'Auto loan',balance:1000}).ratio,null);
+  assert.equal(debtProgress(a).ratio,-.15);
+});
