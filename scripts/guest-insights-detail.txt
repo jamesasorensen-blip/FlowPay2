@@ -192,7 +192,7 @@ function guestMountInsightDetails(view) {
     annotations = readAnnotations();
     expense.replaceChildren(new Option('Choose an expense',''), ...rows
       .filter(row => row.kind === 'expense' && !row.refund && row.transactionId && row.date.startsWith(selected + '-') && row.date <= date)
-      .map(row => new Option(row.date + ' · ' + (row.description || 'Expense') + ' · ' + balance(row.cents),row.transactionId)));
+      .map(row => new Option(guestFormatDate(row.date) + ' · ' + (row.description || 'Expense') + ' · ' + balance(row.cents),row.transactionId)));
     el('expense-category').value = '';
     el('classify').querySelector('button').disabled = !annotations || expense.options.length < 2;
     el('category-status').textContent = annotations ? '' : 'Saved categories could not be read. They were left unchanged.';
@@ -312,7 +312,7 @@ function guestMountInsightWork(view) {
         el('work-status').textContent = 'Editing shift for ' + item.employer + ' on ' + guestFormatDate(item.date) + '.';
         shift.elements.employer.focus();
       };
-      note.textContent = item.date + ' · ' + item.employer + ' · ' + (item.minutes / 60).toFixed(2) + ' hr';
+      note.textContent = guestFormatDate(item.date) + ' · ' + item.employer + ' · ' + (item.minutes / 60).toFixed(2) + ' hr';
       remove.type = 'button';
       remove.className = 'fp-ui-btn';
       remove.textContent = 'Remove shift';
@@ -371,7 +371,7 @@ function guestMountInsightWork(view) {
     today = date;
     received = rows.filter(row => row.kind === 'income' && typeof row.employer === 'string' && row.employer.trim() && row.date.startsWith(month + '-') && row.date <= today);
     paycheck.replaceChildren(new Option('Choose a paycheck', ''), ...received.map((row, i) =>
-      new Option(row.date + ' · ' + row.employer + ' · ' + money(row.cents / 100), String(i))));
+      new Option(guestFormatDate(row.date) + ' · ' + row.employer + ' · ' + money(row.cents / 100), String(i))));
     el('verify-result').textContent = '';
     shift.elements.date.max = today;
     changeShiftMode();

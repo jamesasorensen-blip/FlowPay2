@@ -13,7 +13,7 @@
       return write({...book, fuelTravel:next});
     }
     const priceText = value => '$' + (value / 1000).toFixed(3);
-    const timeText = value => new Date(value).toLocaleString();
+    const timeText = guestFormatTimestamp;
     const chooseGrade = data => {
       const grade = data.grade === reportGrade ? data.custom : data.grade;
       if (!grade) throw Error('Enter a custom fuel grade.');
