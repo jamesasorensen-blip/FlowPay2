@@ -127,14 +127,22 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   };
   if(savedMode){
    const save=make('button','Update type');save.type='button';save.className='fp-ui-btn';
-   save.onclick=()=>{
+   save.onclick=async()=>{
+    if(save.disabled)return;
     const next={...row,signedCents:signedAmount(),kind:kind.value,employer:kind.value==='payroll'?employer.value.trim():''};
     if(!model.objectIsValid(next)){status('Enter an employer name for this paycheck.');return;}
     if(next.signedCents!==row.signedCents)delete next.taxBreakdown;
     const before=structuredClone(state);
     state.statementTransactions=stored().map(record=>record.id===row.id?next:record);
-    if(guestPersistPayChange(before)){updated();draw();status('Transaction type updated.');}
-    else status('Could not save the update. Reload before retrying.');
+    if(!guestPersistPayChange(before)){status('Could not save the update.');return;}
+    save.disabled=true;
+    try{
+     if(window.privateConfirmSave&&!await window.privateConfirmSave()){
+      status('Unable to confirm the update. Keep this tab open and retry.');
+      return;
+     }
+     updated();draw();status('Transaction type updated.');
+    }finally{save.disabled=false;}
    };
    item.append(save);
   }else{
@@ -146,7 +154,13 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   return item;
  }
  function updated(){render();document.dispatchEvent(new Event('guest-statement-updated'));}
+ let queuedImport=0;
  el('save').onclick=async ()=>{
+  const button=el('save');
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+  if(!queuedImport){
   const selected=candidates.filter(row=>row.selected).map(row=>({
    id:'statement-'+crypto.randomUUID(),date:row.date,description:row.description,signedCents:row.signedCents,kind:row.kind,
    employer:row.kind==='payroll'?row.employer.trim():''
@@ -165,9 +179,17 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
    return;
   }
   if(!guestPersistPayChange(before)){status('Could not save this import. No records were added.');return;}
+   queuedImport=selected.length;
+  }
+  if(window.privateConfirmSave&&!await window.privateConfirmSave()){
+   status('Unable to confirm the import. Keep this tab open and select Save to retry.');
+   return;
+  }
+  const count=queuedImport;queuedImport=0;
   candidates=[];savedMode=true;page=0;el('search').value='';el('file').value='';slot.hidden=true;
   updated();draw();
-  status(selected.length+' statement records saved. Available funds and bill schedules were unchanged.');
+  status(count+' statement records saved. Available funds and bill schedules were unchanged.');
+  }finally{button.disabled=false;}
  };
  dialog.addEventListener('close',()=>{revision++;file=null;candidates=[];el('rows').replaceChildren();});
  el('close').onclick=()=>dialog.close();

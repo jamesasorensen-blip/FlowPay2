@@ -133,22 +133,105 @@ function financeModel() {
   }
   return rows.filter(t=>!paired.has(t));
  }
+ const historyFields=['entries','rules'];
+ const recordKey=(field,row)=>field==='entries'?row?.[0]:row?.id;
+ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ function indexRecords(field,rows){
+  if(!Array.isArray(rows))throw Error('Expected history records.');
+  const index=new Map();
+  for(const [i,row] of rows.entries()){
+   const id=recordKey(field,row);
+   if(typeof id!=='string'||!id||index.has(id))throw Error('Ambiguous history record identifier.');
+   index.set(id,{i,row});
+  }
+  return index;
+ }
+ // Each tuple records the stable key and the relevant value and position on
+ // either side of the operation. An absent value represents insert or delete.
+ function diffHistory(before,after,fields) {
+  const delta={};
+  for(const field of fields){
+   if(!historyFields.includes(field))throw Error('Unsupported history field.');
+   const old=indexRecords(field,before[field]??[]), next=indexRecords(field,after[field]??[]);
+   const changed=new Set([...old.keys(),...next.keys()].filter(key=>!equal(old.get(key)?.row,next.get(key)?.row)));
+   const remaining=index=>[...index.keys()].filter(key=>!changed.has(key));
+   if(!equal(remaining(old),remaining(next))){
+    const positions=remaining(next);
+    remaining(old).forEach((key,i)=>{if(positions[i]!==key)changed.add(key);});
+   }
+   if(changed.size)delta[field]=[...changed].map(key=>{
+    const a=old.get(key), b=next.get(key);
+    return [key,a?[a.i,a.row]:null,b?[b.i,b.row]:null];
+   });
+  }
+  return delta;
+ }
+ function applyHistory(book,delta,undoing){
+  const patch={};
+  for(const [field,changes] of Object.entries(delta)){
+   if(!historyFields.includes(field)||!Array.isArray(changes))throw Error('Invalid history delta.');
+   const rows=book[field]??[], existing=indexRecords(field,rows), affected=new Set(), inserts=[];
+   for(const [key,before,after] of changes){
+    const [source,target]=undoing?[after,before]:[before,after];
+    if(affected.has(key)||!equal(source?.[1],existing.get(key)?.row))throw Error('History no longer matches this record.');
+    affected.add(key);
+    if(target){
+     if(recordKey(field,target[1])!==key||!Number.isSafeInteger(target[0])||target[0]<0)throw Error('Invalid history position.');
+     inserts.push(target);
+    }
+   }
+   const result=rows.filter(row=>!affected.has(recordKey(field,row)));
+   for(const [position,row] of inserts.sort(([a],[b])=>a-b)){
+    if(position>result.length)throw Error('Invalid history position.');
+    result.splice(position,0,row);
+   }
+   patch[field]=result;
+  }
+  return {...book,...patch};
+ }
+ const undoable=event=>!event.undone&&(event.v===1?event.op==='change':!!event.before);
  function change(book,patch,title,time){
-  const {history=[],...current}=book;
-  const before=Object.fromEntries(Object.keys(patch).map(k=>[k,current[k]||[]]));
-  return {...current,...patch,history:[...history,{title,time,before}]};
+  const next={...book,...patch};
+  const delta=diffHistory(book,next,Object.keys(patch));
+  return {...next,history:[...(book.history||[]),{v:1,id:crypto.randomUUID(),op:'change',title,time,delta}]};
  }
  function undo(book,time){
-  const events=book.history.slice(),index=events.findLastIndex(e=>e.before&&!e.undone);
+  const events=(book.history||[]).slice(),index=events.findLastIndex(undoable);
   if(index<0)return book;
   const event=events[index];
+  const previous=event.v===1?applyHistory(book,event.delta,true):{...book,...event.before};
   events[index]={...event,undone:true};
-  return {...book,...event.before,history:[...events,{title:'Undid '+event.title,time}]};
+  return {...previous,history:[...events,{v:1,id:crypto.randomUUID(),op:'undo',target:event.id??null,title:'Undid '+event.title,time}]};
+ }
+ // Run explicitly on a verified copy. The reverse chain reconstructs the
+ // before/after of active snapshots. Reversed snapshots have no reliable
+ // after-state in the legacy format and remain intact.
+ function compactHistory(book){
+  let current=book;
+  const events=(book.history||[]).slice(), retained=[];
+  for(let i=events.length-1;i>=0;i--){
+   const event=events[i];
+   if(event.undone&&event.before){retained.unshift(i);continue;}
+   if(!undoable(event))continue;
+   if(event.v===1){current=applyHistory(current,event.delta,true);continue;}
+   const {before,...metadata}=event;
+   const previous={...current,...before};
+   try{
+    const fields=Object.keys(before);
+    const delta=diffHistory(previous,current,fields);
+    const restored=applyHistory(current,delta,true);
+    const replayed=applyHistory(restored,delta,false);
+    if(!fields.every(field=>equal(restored[field]??[],previous[field]??[])&&equal(replayed[field]??[],current[field]??[])))throw Error('Legacy round-trip validation failed.');
+    events[i]={...metadata,v:1,id:metadata.id??'legacy-'+i,op:'change',delta};
+   }catch{retained.unshift(i);}
+   current=previous;
+  }
+  return {book:{...book,history:events},retained};
  }
  const searchText=value=>value.normalize('NFKD').toLowerCase().replace(/[\p{M}$,]/gu,'').trim();
  function search(choices,query){
   const terms=searchText(query).split(/\s+/);
   return choices.filter(([, ,text])=>terms.every(term=>text.includes(term)));
  }
- return {otherInflows,jurisdictions,inflowSignal,refundDetails,loanDetails,search,searchText,consolidate,labels,split,evaluate,project,change,undo,matches,norm,sum,earned};
+ return {otherInflows,jurisdictions,inflowSignal,refundDetails,loanDetails,search,searchText,consolidate,labels,split,evaluate,project,change,undo,undoable,compactHistory,matches,norm,sum,earned};
 }

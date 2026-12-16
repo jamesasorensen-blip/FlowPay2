@@ -150,7 +150,7 @@ function financeControls(view,refresh){
  </section></section>
  <section data-panel="history">
  <label>Search change history<input type="search" data-history-search></label>
- <div data-log class="finance-timeline"></div><button class="fp-ui-btn" data-undo>Preview undo of latest change</button>
+ <div data-log class="finance-timeline"></div><button class="fp-ui-btn" type="button" data-history-more>Show older changes</button><button class="fp-ui-btn" data-undo>Preview undo of latest change</button>
  </section>
  <div class="finance-preview" data-changes aria-live="polite"></div><p role="alert" data-error></p>`;
  const overview=view.querySelector('.insight-overview');
@@ -560,14 +560,16 @@ function financeControls(view,refresh){
  };
  q('previous-step').onclick=()=>{step--;wizard();};
  q('next-step').onclick=()=>{step++;wizard();};
+ let historyLimit=50;
  function renderHistory(){
   const list=q('log');list.replaceChildren();
   const search=finance.searchText(q('history-search').value);
-  let group='';
+  let group='',matched=0;
   for(const entry of [...book.history||[]].reverse()){
    const timestamp=guestFormatTimestamp(entry.time);
    const d=entry.detail,title=historyTitle(entry.title);
    if(!finance.searchText([title,timestamp,d?.name,d?.description,guestFormatDate(d?.date)].filter(Boolean).join(' ')).includes(search))continue;
+   if(++matched>historyLimit)continue;
    const date=timestamp.split(',')[0];
    if(date!==group){group=date;el(list,'h4',date);}
    const record=el(list,'article');
@@ -587,8 +589,10 @@ function financeControls(view,refresh){
    }
   }
   if(!list.childElementCount)el(list,'p','No matching changes.');
+  q('history-more').hidden=matched<=historyLimit;
  }
- q('history-search').oninput=renderHistory;
+ q('history-search').oninput=()=>{historyLimit=50;renderHistory();};
+ q('history-more').onclick=()=>{historyLimit+=50;renderHistory();};
  options(q('filter-type'),[['','All classifications'],...Object.entries(finance.labels)]);
  destination('overview');
  return {
@@ -671,7 +675,7 @@ function financeControls(view,refresh){
    }
    if(!cards.childElementCount)el(cards,'p','No smart rules yet.');
    renderHistory();
-   q('undo').disabled=!book.history?.some(e=>e.before&&!e.undone);
+   q('undo').disabled=!book.history?.some(finance.undoable);
    if(!row()&&!transactionDraft)selectedKey='';
    if(!transactionDraft)select();
     }

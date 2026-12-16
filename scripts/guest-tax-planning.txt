@@ -238,7 +238,9 @@ plan('nc').onclick=()=>{
  planInput.stateTax.value=String(result.nc);
  plan('estimate-result').textContent='North Carolina estimate entered using its basic standard deduction. Adjust for state-specific deductions, additions, and credits.';
 };
-plan('save').onclick=()=>{
+plan('save').onclick=async()=>{
+ const button=plan('save');
+ if(button.disabled)return;
  if(!paymentLedger||paymentInputs.some(row=>Object.values(row).some(input=>!input.validity.valid))){
   plan('save-status').textContent='Enter valid amounts for all payment totals.';return;
  }
@@ -250,8 +252,17 @@ plan('save').onclick=()=>{
   paymentRaw=serialized;
   paymentLedger=payments;
   clearPlanningEstimate();
-  plan('save-status').textContent='Estimated payment totals saved in this browser.';
+  button.disabled=true;
+  if(window.privateConfirmSave){
+   plan('save-status').textContent='Saving estimated payment totals…';
+   if(!await window.privateConfirmSave()){
+    plan('save-status').textContent='Unable to confirm the save. Keep this tab open and select Save to retry.';
+    return;
+   }
+  }
+  plan('save-status').textContent='Estimated payment totals saved.';
  }catch{plan('save-status').textContent='Payment totals could not be saved. Reopen this window before retrying.';}
+ finally{button.disabled=false;}
 };
 const balanceText=amount=>amount>=0?money(amount)+' refund':money(-amount)+' due';
 function planProgress(label,value,threshold){
