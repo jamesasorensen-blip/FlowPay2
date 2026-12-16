@@ -896,3 +896,7 @@ body:has(#fp-dock) {
 .flowpay-debt-editor-grid label { min-width:0; }
 .flowpay-debt-swatches { display:flex; flex-wrap:wrap; gap:.4rem; }
 .flowpay-debt-swatches button { width:44px; min-height:44px; padding:0; border-radius:50%; }
+
+#flowpay-balance-source {
+  white-space: pre-line;
+}

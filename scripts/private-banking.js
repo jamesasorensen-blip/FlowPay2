@@ -377,13 +377,13 @@
   window.privateBalanceSource = () => {
     const account = model.availableBalanceAccount(state, accounts);
     if (account) {
-      const timestamp = account.balance_updated_at ? ' / stored ' + account.balance_updated_at : '';
+      const timestamp = guestFormatDatabaseTimestamp(account.balance_source === 'plaid_live' ? account.balance_retrieved_at : account.balance_updated_at);
       if (account.balance_source === 'plaid_live') {
         const retrieved = Date.parse(account.balance_retrieved_at);
         const stale = !Number.isFinite(retrieved) || Date.now() - retrieved > 24 * 60 * 60 * 1000;
-        return 'Bank available balance from live retrieval' + timestamp + (stale ? ' / may be outdated' : '');
+        return 'Bank available balance from live retrieval' + (timestamp ? '\nLast retrieved: ' + timestamp : '') + (stale ? ' / may be outdated' : '');
       }
-      return 'Bank available balance (cached)' + timestamp;
+      return 'Bank available balance (cached)' + (timestamp ? '\nLast retrieved: ' + timestamp : '');
     }
     if (state.bankBalanceMode !== 'manual' && accounts.some(a => a.type === 'depository' && a.currency === 'USD')) {
       return 'Budget estimate / bank available balance unavailable or account not selected';
@@ -486,7 +486,7 @@
       !tx.pending && tx.currency === 'USD' && !model.validDecision(latest.get(tx.id), tx, state)).length;
     field('estimate').textContent = 'Estimated current balance ' + money(effectiveBalance()) +
       ' · Daily Safe to Spend estimate ' + money(safeBreakdown().safe) +
-      (state.manualBalanceAt ? ' · Manual observation ' + new Date(state.manualBalanceAt).toLocaleString() : '') +
+      (state.manualBalanceAt ? ' · Manual observation ' + guestFormatTimestamp(state.manualBalanceAt) : '') +
       (unresolved ? ' · ' + unresolved + ' changed or unavailable matches to review' : '') +
       (unreviewed ? ' · '+unreviewed+' posted transactions to review' : '');
   };
@@ -507,7 +507,7 @@
       line(row, !item.verified_institution ? 'Institution needs verification. Disconnect this connection before linking again.' :
         item.last_error_code === 'ITEM_LOGIN_REQUIRED' ? 'Bank sign-in required' :
         item.sync_pending ? 'Waiting for available updates' : item.last_synced_at ? 'Connected' : 'Waiting for first sync');
-      line(row, 'Last successful sync ' + (item.last_synced_at || 'pending'));
+      line(row, 'Last successful sync ' + (guestFormatDatabaseTimestamp(item.last_synced_at) || 'pending'));
       const actions = document.createElement('div');
       actions.className = 'bank-actions';
       row.append(actions);
@@ -538,7 +538,7 @@
     history.replaceChildren();
     for (const entry of [...(state.bankDecisions || [])].reverse().slice(0,50)) {
       const tx = transactions.get(entry.bankId);
-      line(history, new Date(entry.at).toLocaleString() + ' · ' +
+      line(history, guestFormatTimestamp(entry.at) + ' · ' +
         (tx?.merchant_name || tx?.description || 'Bank transaction') + ' · ' +
         ({manual:'Matched to manual entry',paycheck:'Matched to paycheck',bill:'Matched to bill',
           separate:'Kept separate',undo:'Match undone',review:'Returned to review'}[entry.kind] || 'Reviewed'));
@@ -560,9 +560,9 @@
       line(row,label);
       line(row,'Bank-reported current ' + format(a.current_balance,a.currency) +
         ' · available ' + format(a.available_balance,a.currency));
-      line(row,a.balance_source === 'plaid_live' ? 'Retrieved from Plaid ' + a.balance_retrieved_at :
-        'Cached balance stored by FlowPay ' + a.balance_updated_at + ' UTC');
-      if (a.institution_balance_updated_at) line(row,'Institution update ' + a.institution_balance_updated_at);
+      line(row,a.balance_source === 'plaid_live' ? 'Retrieved from Plaid: ' + (guestFormatDatabaseTimestamp(a.balance_retrieved_at) || 'Time unavailable') :
+        'Last retrieved by FlowPay: ' + (guestFormatDatabaseTimestamp(a.balance_updated_at) || 'Time unavailable'));
+      if (a.institution_balance_updated_at) line(row,'Institution update: ' + (guestFormatTimestamp(a.institution_balance_updated_at) || 'Time unavailable'));
       if (a.type !== 'depository' || a.currency !== 'USD') continue;
       if (source?.id === a.id) line(row,'Used for Available Funds. Includes any holds reflected in the stored balance.');
       if (selected?.id === a.id) line(row,'Selected for this budget.');
@@ -594,7 +594,7 @@
     line(box, usage.items.length + ' active Items · ' + money(usage.estimated_active_transactions_cents / 100) + ' estimated monthly Transactions cost');
     line(box, usage.live_requests + ' live requests reserved this UTC month · ' + money(usage.estimated_balance_cents / 100) + ' estimated maximum cost for these requests');
     line(box, 'Limits: ' + usage.limits.item + ' per Item, ' + usage.limits.global + ' total per month, ' + usage.limits.cooldown_seconds + ' seconds between requests per Item.');
-    line(box, usage.last_webhook ? 'Latest verified webhook '+usage.last_webhook.received_at+' UTC · '+usage.last_webhook.webhook_code : 'No verified webhook received.');
+    line(box, usage.last_webhook ? 'Latest verified webhook '+guestFormatDatabaseTimestamp(usage.last_webhook.received_at)+' · '+usage.last_webhook.webhook_code : 'No verified webhook received.');
     const errors = usage.items.filter(item => item.last_error_code);
     for (const item of errors) line(box,(item.institution_name || 'Institution') + ' · ' + item.last_error_code);
     line(box,'These estimates are separate from your Plaid invoice.');
@@ -618,7 +618,7 @@
       const row = document.createElement('article');
       box.append(row);
       line(row,(tx.merchant_name || tx.description || 'Transaction') + ' · ' + format(-tx.amount,tx.currency) +
-        ' · ' + tx.transaction_date + (tx.pending ? ' · Pending' : ' · Posted'));
+        ' · ' + guestFormatDate(tx.transaction_date) + (tx.pending ? ' · Pending' : ' · Posted'));
       const entry = latest.get(tx.id);
       if (model.validDecision(entry,tx,state)) {
         line(row,entry.kind === 'separate' ? 'Kept separate' : 'Matched to '+entry.kind);
@@ -654,15 +654,15 @@
     for (const row of state.manualTransactions || []) {
       if (row.bankAccountId && row.bankAccountId !== tx.account_id || used('manual',row.id) ||
           row.type !== (tx.amount > 0 ? 'expense' : 'income') || model.cents(row.amount) !== Math.abs(model.cents(tx.amount))) continue;
-      option('manual',row.id,row.name+' · '+row.date+' · manual');
+      option('manual',row.id,row.name+' · '+guestFormatDate(row.date)+' · manual');
     }
     if (tx.amount < 0) {
       for (const p of state.paychecks) if (!p.taxOnly && !used('paycheck',p.id)) {
-        option('paycheck',p.id,p.name+' · '+p.date+' · '+money(p.amount)+' paycheck');
+        option('paycheck',p.id,p.name+' · '+guestFormatDate(p.date)+' · '+money(p.amount)+' paycheck');
       }
     } else {
       for (const o of billsBetween(plusDays(tx.transaction_date,-31),plusDays(tx.transaction_date,31))) {
-        if (!isPaid(o)) option('bill',o.key,o.bill.name+' · '+o.date+' · '+money(guestBillRemaining(o)/100)+' remains');
+        if (!isPaid(o)) option('bill',o.key,o.bill.name+' · '+guestFormatDate(o.date)+' · '+money(guestBillRemaining(o)/100)+' remains');
       }
     }
     form.onsubmit = event => {

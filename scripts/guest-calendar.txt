@@ -42,7 +42,7 @@ function mountGuestCalendar() {
   const kinds = {bill:'Bill', received:'Received', expected:'Expected', possible:'Potential', warning:'Shortfall'};
   const marker = kind => `<i aria-hidden="true" class="fc-mark ${kind}"></i>`;
   const amount = value => `<b class="fc-money">${money(value)}</b>`;
-  const label = key => date(key).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'});
+  const label = key => guestFormatDate(key);
   const initial = value => value === monthKey(day()) ? day() : value + '-01';
 
   function navigate(direction) {

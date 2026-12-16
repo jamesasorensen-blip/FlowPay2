@@ -242,7 +242,7 @@
     }
     function budgetExpenses() {
       const expenses = (state.manualTransactions || []).filter(tx => tx.type === 'expense' && tx.source !== 'debt-payment');
-      return [['','No linked budget expense'],...expenses.map(tx => [tx.id,tx.name + ' · ' + tx.date + ' · ' + money(tx.amount)])];
+      return [['','No linked budget expense'],...expenses.map(tx => [tx.id,tx.name + ' · ' + guestFormatDate(tx.date) + ' · ' + money(tx.amount)])];
     }
     function purchaseEditor(purchase, importing = false) {
       const defaults = {id:crypto.randomUUID(),date:day(),quantity:1,returns:[],warranties:[],
@@ -285,7 +285,7 @@
           return;
         }
         edit('Import completed purchase',[
-          ['id','Completed purchase',choices.map(item => [item.id,item.name + ' · ' + item.date + ' · ' + amount(item.cost)]),true]
+          ['id','Completed purchase',choices.map(item => [item.id,item.name + ' · ' + guestFormatDate(item.date) + ' · ' + amount(item.cost)]),true]
         ],{id:choices[0].id}, data => {
           const item = choices.find(entry => entry.id === data.id);
           const plan = planner.plans.find(entry => item.id.startsWith('purchase:' + entry.id + ':'));

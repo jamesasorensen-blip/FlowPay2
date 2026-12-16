@@ -204,7 +204,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     detours.clear();
     for(const [id,miles] of Object.entries(plan.detours??{}))detours.set(id,String(miles));
     fields.saved.replaceChildren(new Option('New travel plan',''),...plans().map(p=>
-      new Option(p.date+' · '+(p.destination||p.stationName||'Travel plan')+(p.actual?' · Completed':''),p.id)));
+      new Option(guestFormatDate(p.date)+' · '+(p.destination||p.stationName||'Travel plan')+(p.actual?' · Completed':''),p.id)));
     fields.saved.value=editing;
     for(const key of ['origin','destination','outbound','returnMiles','additional','mpg','minutes','price','vehicle','stationSearch']){
       fields[key].value=plan[key]??'';

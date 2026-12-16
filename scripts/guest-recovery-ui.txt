@@ -32,7 +32,7 @@
     const setStatus=message=>{el('status').textContent=message;};
     const storage=localStorage;
     let preview=null, busy=false;
-    const stamp=date=>new Date(date).toLocaleString();
+    const stamp=guestFormatTimestamp;
     function text(tag,value,className){
       const node=document.createElement(tag);
       node.textContent=value;
