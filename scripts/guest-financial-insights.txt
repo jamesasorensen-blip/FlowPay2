@@ -304,6 +304,9 @@
     month.value = day().slice(5, 7);
     month.addEventListener('change', renderInsights);
     year.addEventListener('change', renderInsights);
+    document.addEventListener('private-finance-bank-loaded',()=>{
+      if(!view.classList.contains('hidden'))renderInsights();
+    });
     document.addEventListener('guest-statement-updated',()=>{
       if(!view.classList.contains('hidden'))renderInsights();
     });

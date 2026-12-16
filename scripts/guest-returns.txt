@@ -194,6 +194,8 @@
     const preview = dialog.querySelector('[data-preview]');
     const error = dialog.querySelector('[role="alert"]');
     dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    dialog.addEventListener('input',()=>window.privateDraftChanged?.('returns-editor',true));
+    dialog.addEventListener('close',()=>window.privateDraftChanged?.('returns-editor',false));
 
     function edit(title,definitions,values,submit,describe) {
       dialog.querySelector('h2').textContent = title;
@@ -227,11 +229,23 @@
       }
       const read = () => Object.fromEntries([...new FormData(form)].map(([k,v]) => [k,v.trim()]));
       form.oninput = () => { if (describe) preview.textContent = describe(read()); };
-      form.onsubmit = event => {
+      let recorded=false;
+      form.onsubmit = async event => {
         event.preventDefault();
-        error.textContent = '';
-        try { if (submit(read()) === true) dialog.close(); }
-        catch (err) { error.textContent = err.message; }
+        const button=form.querySelector('[type="submit"]');
+        if(button.disabled)return;
+        button.disabled=true;
+        error.textContent='';
+        try {
+          if(!recorded)recorded=await submit(read())===true;
+          if(!recorded)return;
+          if(window.privateConfirmSave&&!await window.privateConfirmSave()){
+            error.textContent='Unable to confirm this save. Select Save to retry.';
+            return;
+          }
+          dialog.close();
+        } catch(err){error.textContent=err.message;}
+        finally{button.disabled=false;}
       };
       form.oninput();
       dialog.showModal();

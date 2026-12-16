@@ -79,8 +79,70 @@
     // The bank may already include card holds and recent postings in this snapshot.
     return account ? account.available_balance : cashEstimate(budget, banks);
   }
+  function isInternalRecoveryKey(key) {
+    if (typeof key !== 'string' || !key.startsWith('flowpay_guest_v2:')) return true;
+    const name = key.slice('flowpay_guest_v2:'.length);
+    return name === 'autosave-backup' ||
+      name === 'previous-budget' ||
+      name === 'recovery-journal-v1' ||
+      name === 'recovery-snapshots-v1' ||
+      name.startsWith('writer:') ||
+      /^(?:journal|writer-lock|snapshots)$/.test(name);
+  }
+  function persistableRecords(snapshot) {
+    return Object.fromEntries(Object.entries(snapshot || {}).filter(([key]) => !isInternalRecoveryKey(key)));
+  }
+  const workspaceDataBytes = records => new TextEncoder().encode(JSON.stringify({records})).byteLength;
+  const sameWorkspace = (a,b) => Object.keys(a).length===Object.keys(b).length &&
+    Object.keys(a).every(key=>Object.hasOwn(b,key)&&a[key]===b[key]);
+  function workspaceSaveQueue({revision, baseline, snapshot, put, read, change}) {
+    let confirmed=baseline, pending=null, closed=false, error=null;
+    const changed=()=>!closed&&!sameWorkspace(snapshot(),confirmed);
+    const status=()=>({pending:Boolean(pending), dirty:changed(), error});
+    const report=()=>{if(!closed)change(status());};
+    async function drain() {
+      while(changed()) {
+        const records=snapshot(), expected=revision+1;
+        if(workspaceDataBytes(records)>500*1024){
+          error=Object.assign(Error('Workspace storage limit reached.'),{httpStatus:413});
+          return false;
+        }
+        let result;
+        try {
+          result=await put(revision,records);
+          if(result.revision!==expected)throw Error('Unexpected save confirmation.');
+        }catch(failure){
+          if(closed)return false;
+          // A committed write can lose its response. Adopt it only if the server
+          // returns the exact submitted records and the expected revision.
+          try {
+            const current=await read();
+            if(current.revision!==expected||!sameWorkspace(records,current.data?.records||{}))throw failure;
+            result=current;
+          }catch{
+            if(!closed)error=failure;
+            return false;
+          }
+        }
+        if(closed)return false;
+        confirmed=records;
+        revision=result.revision;
+      }
+      return !closed;
+    }
+    function flush(){
+      if(closed)return Promise.resolve(false);
+      if(pending)return pending;
+      if(!changed()){error=null;report();return Promise.resolve(true);}
+      error=null;
+      pending=Promise.resolve().then(drain).finally(()=>{pending=null;report();});
+      report();
+      return pending;
+    }
+    return {flush,status,report,close(){closed=true;}};
+  }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
-    availableBalanceAccount, availableFunds};
+    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;
 })(globalThis);

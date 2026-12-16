@@ -163,7 +163,7 @@ function financeControls(view,refresh){
  overview.after(view.querySelector('.insight-history'));
  const panels=[...box.querySelectorAll('[data-panel]')];
  function destination(name){
-  clear();
+  if(!saving&&!pendingFinance)clear();
   for(const panel of panels)panel.hidden=panel.dataset.panel!==name;
   for(const button of nav.querySelectorAll('button')){
    if(button.dataset.destination===name)button.setAttribute('aria-current','page');
@@ -189,19 +189,60 @@ function financeControls(view,refresh){
   return input;
  };
  let data,book,serialized,mode=0,selectedKey='',type='',ruleId='',visible=30,step=0;
+ let saving=false, pendingFinance=null, pendingKind, transactionDraft=false, ruleDraft=false;
+ function draft(kind,value){
+  if(kind==='transaction')transactionDraft=value;
+  else ruleDraft=value;
+  window.privateDraftChanged?.('finance-'+kind,value);
+ }
  const row=()=>data?.rows.find(t=>t.key===selectedKey);
  const rule=()=>book.rules?.find(r=>r.id===ruleId);
  const icons={expense:'receipt',employment:'briefcase',freelance:'laptop',shared:'people-group',reimbursement:'money-bill-transfer',gift:'gift',transfer:'right-left',refund:'rotate-left',review:'circle-exclamation',loan:'building-columns',taxRefund:'file-invoice-dollar',interest:'percent',dividend:'chart-pie',propertySale:'tag',benefit:'hand-holding-heart'};
  const icon=(parent,kind)=>{const i=el(parent,'i');i.className='fa-solid fa-'+(icons[kind]||'circle-info');i.setAttribute('aria-hidden','true');return i;};
  const clear=()=>{q('changes').replaceChildren();q('error').textContent='';};
- const safe=fn=>()=>{clear();try{fn();}catch(e){q('error').textContent=e.message;}};
+ const safe=fn=>()=>{if(saving||pendingFinance)return;clear();try{fn();}catch(e){q('error').textContent=e.message;}};
  const now=()=>new Date().toISOString();
  const historyTitle=title=>String(title||'Change').replace(/\b\d{4}-\d{2}-\d{2}\b/g,date=>guestFormatDate(date)||date);
- function commit(next){
-  if(JSON.stringify(state.finance||{})!==serialized)throw Error('Workspace changed. Reopen Insights.');
-  state.finance=next;save();refresh();
+ async function commit(next,expected,button,kind){
+  if(saving)return;
+  if(pendingFinance&&pendingFinance!==next){
+   q('error').textContent='Retry the previous save before confirming another change.';
+   return;
+  }
+  if(pendingFinance!==next&&JSON.stringify(state.finance||{})!==expected){
+   q('error').textContent='The workspace changed. Preview your correction again.';
+   return;
+  }
+  saving=true;button.disabled=true;button.textContent='Saving changes…';
+  try{
+   if(pendingFinance!==next){
+    state.finance=next;
+    if(!save())throw Error('Unable to save. Your editor is still open.');
+    pendingFinance=next;pendingKind=kind;
+   }
+   if(window.privateConfirmSave&&!await window.privateConfirmSave()){
+    throw Error('Unable to confirm this save. Retry before refreshing.');
+   }
+   pendingFinance=null;
+   if(kind)draft(kind,false);
+   clear();refresh();
+   if(kind==='transaction'&&selectedKey&&!lastMatches.has(selectedKey)){
+    selectedKey='';select();q('edit-pane').classList.remove('is-editing');
+   }
+  }catch(error){
+   q('error').textContent=error.message;
+   button.textContent='Retry save';
+  }finally{
+   saving=false;button.disabled=false;
+  }
  }
- function preview(next,apply=true){
+ window.addEventListener('private-workspace-saved',()=>{
+  if(saving||!pendingFinance)return;
+  pendingFinance=null;
+  if(pendingKind)draft(pendingKind,false);
+  clear();refresh();
+ });
+ function preview(next,apply=true,kind){
   const out=q('changes');out.replaceChildren();
   const after=financeData(state,day(),next),prior=new Map(data.rows.map(t=>[t.key,t]));
   const totals=d=>['income','expense'].map(k=>fmt(finance.sum(d.personal.filter(t=>t.kind===k),t=>t.cents))).join(' / ');
@@ -217,7 +258,10 @@ function financeControls(view,refresh){
    const old=prior.get(t.key);
    if(JSON.stringify(old)!==JSON.stringify(t))el(out,'p',title(t)+' · '+desc(old)+' → '+desc(t));
   }
-  if(apply)btn(out,'Confirm & save',safe(()=>commit(next)));
+  if(apply){
+   const expected=serialized;
+   const button=btn(out,'Confirm & save',()=>void commit(next,expected,button,kind));
+  }
  }
  function parts(parent,initial,total){
   const list=el(parent,'div'),chart=el(parent,'div'),items=[];
@@ -351,7 +395,7 @@ function financeControls(view,refresh){
    };
   }
  }
- let choices=[];
+ let choices=[],lastMatches=new Set();
  function select(){
   const t=row();
   type=t?.type||'';
@@ -372,7 +416,7 @@ function financeControls(view,refresh){
     disclosure.open=['interest','dividend','propertySale','benefit'].includes(type);
     more=el(disclosure,'div');more.className='finance-types';
    }
-   const button=btn(extra?more:panel,'',()=>{type=key;drawTypes();edit();panel.querySelector('[aria-pressed="true"]')?.focus();});
+   const button=btn(extra?more:panel,'',()=>{type=key;draft('transaction',true);drawTypes();edit();panel.querySelector('[aria-pressed="true"]')?.focus();});
    button.dataset.tone=key;button.setAttribute('aria-pressed',String(type===key));
    icon(button,key);el(button,'strong',label);el(button,'small',explanations[key]);
   }
@@ -385,13 +429,20 @@ function financeControls(view,refresh){
     (!q('filter-direction').value||(q('filter-direction').value==='in')===t.incoming)&&
     (!q('filter-start').value||t.date>=q('filter-start').value)&&(!q('filter-end').value||t.date<=q('filter-end').value);
   });
+  lastMatches=new Set(matches.map(([key])=>key));
   const list=q('transaction-list');list.replaceChildren();
   let date='';
   for(const [key] of matches.slice(0,visible)){
    const t=data.rowsByKey.get(key);
    if(t.date!==date){date=t.date;el(list,'h4',guestFormatDate(date));}
-   const button=btn(list,'',()=>{
-    selectedKey=key;select();filterTransactions();q('edit-pane').classList.add('is-editing');
+   const button=btn(list,'',async ()=>{
+    if(saving||pendingFinance)return;
+    if(transactionDraft&&key!==selectedKey){
+     if(!await flowpayConfirm('Discard the unsaved transaction edits?'))return;
+     draft('transaction',false);
+    }
+    if(!transactionDraft){selectedKey=key;select();}
+    filterTransactions();q('edit-pane').classList.add('is-editing');
     if(matchMedia('(max-width: 760px)').matches)q('back').focus();
     else q('transaction-list').querySelector('[aria-pressed="true"]')?.focus();
    });
@@ -416,7 +467,7 @@ function financeControls(view,refresh){
   next.history.at(-1).detail={name:t.party||t.description,date:t.date,cents:t.cents,description:t.original||t.description,
    previousType:t.type,type:after?.type,previousShares:t.shares,shares:after?.shares,
    previousPersonal:t.personal,personal:after?.personal};
-  preview(next);
+  preview(next,true,'transaction');
  }
  const fields=['party','description','memo','start','end','frequency','bill'];
  function allocation(){
@@ -435,8 +486,8 @@ function financeControls(view,refresh){
  function applyRule(action){
   const prior=rule(),rules=(book.rules||[]).filter(r=>r!==prior);
   const next=r=>finance.change(book,{rules:r?[...rules,r]:rules},action+' rule · '+finance.labels[(r||prior).type],now());
-  if(action==='Delete')return preview(next());
-  if(action==='Toggle')return preview(next({...prior,disabled:!prior.disabled}));
+  if(action==='Delete')return preview(next(),true,'rule');
+  if(action==='Toggle')return preview(next({...prior,disabled:!prior.disabled}),true,'rule');
   const r={id:prior?.id||uid(),type:q('action').value,incoming:!!q('direction').selectedIndex,parts:getRuleParts()};
   for(const k of fields)r[k]=q(k).value.trim();
   for(const k of ['min','max'])r[k]=q(k).value===''?null:read(q(k));
@@ -460,11 +511,16 @@ function financeControls(view,refresh){
   });
   function update(){
    r.exclude=matches.filter((t,i)=>!checks[i].checked).map(t=>t.key);
-   preview(next(r));q('changes').prepend(section);
+   preview(next(r),true,'rule');q('changes').prepend(section);
   }
   section.onchange=update;section.oninput=e=>e.stopPropagation();update();
  }
- box.oninput=e=>{if(!q('changes').contains(e.target))clear();};
+ box.oninput=e=>{
+  if(e.target.closest('[data-edit-pane]'))draft('transaction',true);
+  else if(e.target.closest('[data-rule-editor]'))draft('rule',true);
+  else return;
+  if(!pendingFinance&&!saving)clear();
+ };
  q('accounts').onchange=refresh;
  for(const button of box.querySelectorAll('[data-view-mode]'))button.onclick=()=>{
   mode=Number(button.dataset.viewMode);
@@ -483,13 +539,17 @@ function financeControls(view,refresh){
   }));
   q('previous-step').hidden=step===0;q('next-step').hidden=step===3;q('rule').hidden=step!==3;
  }
- function openRule(id){
-  ruleId=id;step=0;q('rule-editor').hidden=false;loadRule();wizard();q('direction').focus();
+ async function openRule(id){
+  if(saving||pendingFinance)return false;
+  if(ruleDraft&&!await flowpayConfirm('Discard the unsaved smart rule edits?'))return false;
+  draft('rule',false);
+  ruleId=id;step=0;q('rule-editor').hidden=false;loadRule();wizard();q('direction').focus();return true;
  }
  q('new-rule').onclick=()=>openRule('');
- q('rule-from-transaction').onclick=()=>{
+ q('rule-from-transaction').onclick=async()=>{
   const t=row();if(!t)return;
-  destination('rules');openRule('');
+  if(!await openRule(''))return;
+  destination('rules');draft('rule',true);
   q('direction').selectedIndex=Number(t.incoming);
   direction();
   q('action').value=t.type;
@@ -596,7 +656,7 @@ function financeControls(view,refresh){
     return [t.key,label,finance.searchText([label,t.party,t.original,t.memo,t.category,(t.cents/100).toFixed(2)].join(' '))];
    });
    filterTransactions();
-   options(q('bill'),[['','Any'],...(state.bills||[]).map(b=>[String(b.id),b.name])]);
+   options(q('bill'),[['','Any'],...(state.bills||[]).map(b=>[String(b.id),b.name])],q('bill').value);
    const cards=q('rule-cards');cards.replaceChildren();
    for(const r of book.rules||[]){
     const card=el(cards,'article');card.dataset.tone=r.type;
@@ -612,8 +672,8 @@ function financeControls(view,refresh){
    if(!cards.childElementCount)el(cards,'p','No smart rules yet.');
    renderHistory();
    q('undo').disabled=!book.history?.some(e=>e.before&&!e.undone);
-   if(!row())selectedKey='';
-   select();
+   if(!row()&&!transactionDraft)selectedKey='';
+   if(!transactionDraft)select();
     }
  };
 }

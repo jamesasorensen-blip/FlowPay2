@@ -28,6 +28,20 @@ function configurePrivateBanking(env) {
     return html.replace(marker, () => value);
   }
   let html = template.replaceAll('localStorage', 'privateStorage').replaceAll('sessionStorage', 'privateTabStorage');
+  html=html.replaceAll('Local guest workspace',preview?'Fictional workspace':'Private workspace');
+  html=html.replace("$('guest-save-status').textContent='Saved in this browser only';","");
+  html=html.replace('</head>',`<style>
+    #private-save-indicator {display:inline-flex;align-items:center;flex-wrap:wrap;gap:.4rem}
+    #guest-save-status[data-save-tone="dirty"] {color:#895607}
+    #guest-save-status[data-save-tone="saving"] {color:#2454a1}
+    #guest-save-status[data-save-tone="saved"] {color:#176344}
+    #guest-save-status[data-save-tone="error"] {color:#a1263b}
+    .dark #guest-save-status[data-save-tone="dirty"] {color:#ffd588}
+    .dark #guest-save-status[data-save-tone="saving"] {color:#a9c8ff}
+    .dark #guest-save-status[data-save-tone="saved"] {color:#9ceac5}
+    .dark #guest-save-status[data-save-tone="error"] {color:#ffb4be}
+  </style></head>`);
+
   html = replace(html, "const guestLocationKey = 'flowpay_guest_v2:current-view';",
     "const guestLocationKey = 'flowpay-private-banking:current-view';");
   html = replace(html, 'privateTabStorage.getItem(guestLocationKey)', 'sessionStorage.getItem(guestLocationKey)');
