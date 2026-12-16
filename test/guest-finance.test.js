@@ -5,7 +5,7 @@ const model=Function(read('finance-model')+';return financeModel()')();
 const today='2026-12-31',part=(value=5000,name='Lee',unit='%')=>({name,unit,value});
 const expense=(key,cents,date='2026-03-01')=>({key,cents,date,bill:'home',base:'expense',incoming:false});
 const deposit=(key,cents,date='2026-04-01')=>({key,cents,date,party:'Zelle – Taylor',base:'review',incoming:true});
-const rule={bill:'home',type:'expense',incoming:false,parts:[part()],start:'2026-03-01'};
+const rule={id:'shared-home',bill:'home',type:'expense',incoming:false,parts:[part()],start:'2026-03-01'};
 const evaluate=(rows,entries=[],rules=[rule])=>model.evaluate(rows,{entries,rules},today);
 const link=(key,amount,name='Lee')=>({key,amount,name});
 const payment=(key,...links)=>[key,{type:'shared',links}];
@@ -136,4 +136,53 @@ test('loan links and refund metadata keep bank amounts and dates independent',()
  }
  assert.throws(()=>model.refundDetails({amount:12501},12500,today));
  assert.equal(model.refundDetails({},12500,today).year,'');
+});
+
+
+test('incremental history changes only the targeted overrides and reverses batches in order',()=>{
+ const original={entries:[['a',{type:'transfer'}],['b',{type:'gift'}],['c',{type:'shared'}]],rules:[rule]};
+ const next=model.change(original,{entries:[['c',{type:'shared'}],['a',{type:'loan'}],['d',{type:'benefit'}]],rules:[]},'Batch',today);
+ const event=next.history[0];
+ assert.equal(event.v,1);
+ assert.ok(event.id);
+ assert.equal(event.before,undefined);
+ assert.equal(event.delta.entries.some(([key])=>key==='b'),true);
+ const undone=model.undo(next,today);
+ assert.deepEqual(undone.entries,original.entries);
+ assert.deepEqual(undone.rules,original.rules);
+ assert.equal(undone.history[1].target,event.id);
+});
+
+test('legacy compaction preserves audit metadata, financial outputs and the full active undo chain',()=>{
+ let legacy={entries:[],rules:[rule],history:[]};
+ const source=[];
+ for(let i=0;i<110;i++){
+  const key='deposit-'+i;
+  source.push(deposit(key,1000+i));
+  legacy={...legacy,entries:[...legacy.entries,[key,{type:i%2?'loan':'taxRefund'}]],
+   history:[...legacy.history,{title:'Classified deposit',time:'2026-05-01T20:30:00Z',detail:{name:key},before:{entries:legacy.entries}}]};
+ }
+ const report=model.compactHistory(legacy);
+ assert.deepEqual(report.retained,[]);
+ assert.deepEqual(model.evaluate(source,report.book,today),model.evaluate(source,legacy,today));
+ assert.deepEqual(model.compactHistory(report.book).book,report.book);
+ assert.deepEqual(report.book.history.map(e=>e.detail),legacy.history.map(e=>e.detail));
+ assert.deepEqual(report.book.history.map(e=>e.time),legacy.history.map(e=>e.time));
+ assert.ok(JSON.stringify(report.book).length<JSON.stringify(legacy).length/4);
+ let actual=report.book, expected=legacy;
+ while(expected.history.some(model.undoable)){
+  actual=model.undo(actual,today);
+  expected=model.undo(expected,today);
+  assert.deepEqual(actual.entries,expected.entries);
+  assert.deepEqual(actual.rules,expected.rules);
+ }
+});
+
+test('ambiguous legacy rows and already reversed snapshots remain available verbatim',()=>{
+ const history=[{title:'Reversed change',before:{entries:[]},undone:true},
+  {title:'Legacy duplicate rule',before:{rules:[rule,rule]}}];
+ const book={entries:[],rules:[rule],history};
+ const report=model.compactHistory(book);
+ assert.deepEqual(report.retained,[0,1]);
+ assert.deepEqual(report.book,book);
 });
