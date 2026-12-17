@@ -21,12 +21,30 @@ document.addEventListener('DOMContentLoaded',()=>{
  const chartColor=key=>getComputedStyle(map.view).getPropertyValue('--fp-'+key).trim();
  const map=page('money-map','Money Map','Plan where your money goes and see whatâ€™s left.');
  const upkeep=page('upkeep','Maintain what you own.','Track maintenance, costs, and what to set aside.');
+ const confirmations=new WeakMap(), retryMessages=new Map();
+ window.addEventListener('private-workspace-saved',()=>{
+  for(const [status,message] of retryMessages)status.textContent=message;
+  retryMessages.clear();
+ });
  function save(data,status,message){
   if(!model.validate(data)){status.textContent='Check the dates, amounts, and linked records.';return false;}
   if(guestBudgetBlocked){status.textContent='Reload or recover this workspace to save changes.';return false;}
   const before=structuredClone(state);state.moneyPlanning=data;
   if(!guestPersistPayChange(before)){status.textContent='Could not save changes.';return false;}
-  render(); refresh();status.textContent=message;return true;
+  render(); refresh();
+  if(!window.privateConfirmSave){
+   status.textContent=message;
+   return true;
+  }
+  const confirmation={};
+  confirmations.set(status,confirmation);
+  status.textContent='Saving changes…';
+  void window.privateConfirmSave().then(saved=>{
+   if(confirmations.get(status)!==confirmation)return;
+   if(!saved)retryMessages.set(status,message);
+   status.textContent=saved?message:'Unable to confirm this save. Keep this tab open and use Retry saving.';
+  });
+  return true;
  }
  function section(host,title,open=false){
   const details=make('details','','guest-plan-section');details.open=open;
