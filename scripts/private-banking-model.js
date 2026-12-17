@@ -98,9 +98,14 @@
   const budgetKey='flowpay_guest_v2:budget';
   const debtKey='flowpay_guest_v2:credit-debt-v1';
   const coreCollections=['manualTransactions','statementTransactions','bills','paychecks'];
-  const coreKinds=[...coreCollections,'debtAccounts','debtEvents'];
+  const returnsKey='flowpay_guest_v2:returns-v1';
+  const taxKey='flowpay_guest_v2:tax-estimated-payments-2026';
+  const planningFields=['goals','assets','tasks','services','quotes','reserves','scenarios'];
+  const planningKind=field=>'planning:'+field;
+  const coreKinds=[...coreCollections,'debtAccounts','debtEvents','returnPurchases','taxQuarter',...planningFields.map(planningKind)];
   function debtEventId(accountId,eventId){return JSON.stringify([String(accountId),String(eventId)]);}
   function validCoreChangeId(change){
+    if(change.kind==='taxQuarter')return /^[0-3]$/.test(change.id)&&change.position===Number(change.id);
     if(change.kind==='debtEvents'){
       const {accountId,event}=change.value;
       return typeof accountId==='string'&&event?.id!=null&&debtEventId(accountId,event.id)===change.id;
@@ -110,7 +115,10 @@
   function hasCoreFields(records){
     const budget=JSON.parse(records[budgetKey]??'{}');
     const debt=JSON.parse(records[debtKey]??'{}');
-    return coreCollections.some(kind=>Object.hasOwn(budget,kind))||Object.hasOwn(debt,'accounts');
+    const returns=JSON.parse(records[returnsKey]??'{}');
+    return coreCollections.some(kind=>Object.hasOwn(budget,kind))||Object.hasOwn(debt,'accounts')||
+      Object.hasOwn(returns,'purchases')||Object.hasOwn(records,taxKey)||
+      Boolean(budget.moneyPlanning&&planningFields.some(field=>Object.hasOwn(budget.moneyPlanning,field)));
   }
   function splitCoreWorkspace(records){
     const remaining={...records},rows=[];
@@ -137,6 +145,14 @@
     function splitRecord(key,fields){
       const document=JSON.parse(remaining[key]??'{}');
       if(!document||typeof document!=='object'||Array.isArray(document))throw Error('Invalid workspace record');
+      if(key===budgetKey&&document.moneyPlanning){
+        const planning={...document.moneyPlanning};
+        for(const field of planningFields){
+          if(Object.hasOwn(planning,field))take(planningKind(field),planning[field]);
+          delete planning[field];
+        }
+        document.moneyPlanning=planning;
+      }
       for(const [field,kind] of fields){
         if(Object.hasOwn(document,field))take(kind,document[field]);
         delete document[field];
@@ -145,12 +161,23 @@
     }
     splitRecord(budgetKey,coreCollections.map(kind=>[kind,kind]));
     splitRecord(debtKey,[['accounts','debtAccounts']]);
+    splitRecord(returnsKey,[['purchases','returnPurchases']]);
+    if(Object.hasOwn(remaining,taxKey)){
+      const quarters=JSON.parse(remaining[taxKey]);
+      if(!Array.isArray(quarters)||quarters.length!==4||quarters.some(value=>!value||typeof value!=='object'||Array.isArray(value))){
+        throw Error('Invalid quarterly payment records');
+      }
+      quarters.forEach((value,position)=>rows.push({kind:'taxQuarter',id:String(position),position,value}));
+      delete remaining[taxKey];
+    }
     return {records:remaining,rows};
   }
   function restoreCoreWorkspace(records,rows){
     const budget=JSON.parse(records[budgetKey]??'{}');
     const debt=JSON.parse(records[debtKey]??'{}');
-    const accounts=[],events=new Map();
+    const accounts=[],events=new Map(),purchases=[],quarters=[];
+    const planning=budget.moneyPlanning;
+    if(planning)for(const field of planningFields)planning[field]=[];
     for(const kind of coreCollections)budget[kind]=[];
     for(const {kind,value} of rows){
       if(kind==='debtEvents'){
@@ -158,12 +185,27 @@
         list.push(value.event);
         events.set(value.accountId,list);
       }else if(kind==='debtAccounts')accounts.push(value);
-      else budget[kind].push(value);
+      else if(kind==='returnPurchases')purchases.push(value);
+      else if(kind==='taxQuarter')quarters.push(value);
+      else if(kind.startsWith('planning:')){
+        const field=kind.slice('planning:'.length);
+        if(!planning)throw Error('Missing Money Map workspace');
+        planning[field].push(value);
+      }else budget[kind].push(value);
     }
     const result={...records,[budgetKey]:JSON.stringify(budget)};
     if(records[debtKey]!==undefined||accounts.length){
       debt.accounts=accounts.map(account=>({...account,events:events.get(String(account.id))??[]}));
       result[debtKey]=JSON.stringify(debt);
+    }
+    if(records[returnsKey]!==undefined||purchases.length){
+      const returns=JSON.parse(records[returnsKey]??'{"warningDays":14}');
+      returns.purchases=purchases;
+      result[returnsKey]=JSON.stringify(returns);
+    }
+    if(quarters.length){
+      if(quarters.length!==4)throw Error('Incomplete quarterly payments');
+      result[taxKey]=JSON.stringify(quarters);
     }
     return result;
   }
@@ -204,7 +246,7 @@
     const normalized=records=>{
       const {records:remaining,rows}=splitCoreWorkspace(records);
       const normalized={...remaining,[budgetKey]:JSON.parse(remaining[budgetKey])};
-      if(remaining[debtKey]!==undefined)normalized[debtKey]=JSON.parse(remaining[debtKey]);
+      for(const key of [debtKey,returnsKey])if(remaining[key]!==undefined)normalized[key]=JSON.parse(remaining[key]);
       return {remaining:normalized,rows};
     };
     return sameJson(normalized(left),normalized(right));
