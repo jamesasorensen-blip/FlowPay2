@@ -1,9 +1,9 @@
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 
-export function localD1() {
-  const sql=new DatabaseSync(':memory:');
-  sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+export function localD1(restoredPath) {
+  const sql=new DatabaseSync(restoredPath??':memory:');
+  if(!restoredPath)sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
   const metrics={reads:0,writes:0,batches:0};
   const db={
     prepare(query){

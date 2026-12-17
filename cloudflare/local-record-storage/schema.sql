@@ -11,6 +11,17 @@ CREATE TABLE fp_record_workspace (
 
 CREATE TABLE fp_legacy_fence (owner TEXT PRIMARY KEY, workspace TEXT NOT NULL);
 
+CREATE TABLE fp_residual_workspace (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  data_json TEXT NOT NULL CHECK(json_valid(data_json)),
+  revision INTEGER NOT NULL CHECK(revision >= 0),
+  updated_at TEXT,
+  PRIMARY KEY(workspace, owner),
+  CHECK(json_type(data_json, '$.records') IS 'object'),
+  CHECK(json_type(json_extract(data_json, '$.records."flowpay_guest_v2:budget"'), '$.finance') IS NULL)
+) WITHOUT ROWID;
+
 CREATE TABLE fp_finance_record (
   workspace TEXT NOT NULL,
   owner TEXT NOT NULL,

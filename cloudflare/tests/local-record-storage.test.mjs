@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,rmdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {backup} from 'node:sqlite';
 import {applyCorrection,readRecord,readHistory} from '../local-record-storage/finance.mjs';
 import {stageMigration,recoverSource,readMigratedEvent,freezeLegacy,rollbackBeforeWrites,buildRecoverySnapshot} from '../local-record-storage/migration.mjs';
 import {attachmentStorage} from '../local-record-storage/attachments.mjs';
@@ -93,6 +96,11 @@ test('local legacy writer fence rejects stale cutover and permits rollback only 
     await stageMigration(db,b,{source,revision:3},{requireFence:true});
     await assert.rejects(freezeLegacy(db,b,3),/changed/);
     await assert.rejects(applyCorrection(db,a,change('before-cutover',[mutation('bank:fictional',1,null)])),{status:409});
+    sql.exec(`CREATE TRIGGER fail_residual_seed BEFORE INSERT ON fp_residual_workspace
+      BEGIN SELECT RAISE(ABORT, 'synthetic cutover failure'); END`);
+    await assert.rejects(freezeLegacy(db,a,3),/synthetic cutover failure/);
+    assert.equal(sql.prepare('SELECT count(*) AS total FROM fp_legacy_fence').get().total,0);
+    sql.exec('DROP TRIGGER fail_residual_seed');
     await freezeLegacy(db,a,3);
     assert.throws(()=>sql.prepare('UPDATE user_data SET revision=4 WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
     assert.throws(()=>sql.prepare('DELETE FROM user_data WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
@@ -154,4 +162,53 @@ test('forward recovery exports legacy data, latest residual bills, new correctio
   assert.equal(restored.finance.history[0].id,'new-classification');
   assert.equal((await recoverSource(db,a)).source,source);
  }finally{sql.close();}
+});
+
+test('a local database restore preserves the legacy backup, latest residual workspace and audit',async()=>{
+  const directory=mkdtempSync(join(tmpdir(),'flowpay-restore-'));
+  const backupPath=join(directory,'backup.sqlite');
+  const fixture=localD1();
+  const {db,sql}=fixture;
+  let restored;
+  try{
+    const key='flowpay_guest_v2:budget';
+    const original=JSON.parse(source);
+    const budget=JSON.parse(original.records[key]);
+    budget.bills=[{id:'keep',amount:100},{id:'remove',amount:20}];
+    original.records[key]=JSON.stringify(budget);
+    const originalBytes=JSON.stringify(original);
+    sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER)');
+    sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
+    sql.prepare('INSERT INTO user_data VALUES (?,?,?)').run(a.owner,originalBytes,3);
+    await stageMigration(db,a,{source:originalBytes,revision:3},{requireFence:true});
+    await freezeLegacy(db,a,3);
+    await applyCorrection(db,a,change('post-cutover',[mutation('bank:fictional',1,null),
+      mutation('rule-restore',0,{id:'rule-restore',type:'expense'},'rule')]));
+    const current={records:{[key]:JSON.stringify({balance:841,bills:[{id:'keep',amount:110},{id:'new',amount:30}],
+      paychecks:[{id:'new-paycheck',amount:400}]})}};
+    sql.prepare('UPDATE fp_residual_workspace SET data_json=?,revision=4 WHERE workspace=? AND owner=?')
+      .run(JSON.stringify(current),a.workspace,a.owner);
+    await backup(sql,backupPath);
+    // Simulate losing the active database after the backup completed.
+    sql.exec('DELETE FROM fp_finance_record; DELETE FROM fp_finance_event; DELETE FROM fp_residual_workspace');
+    for(let attempt=0;attempt<2;attempt++){
+      restored=localD1(backupPath);
+      assert.equal(restored.sql.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+      assert.equal((await recoverSource(restored.db,a)).source,originalBytes);
+      assert.equal((await row(restored.db)).value,null);
+      assert.equal((await readHistory(restored.db,a)).events[0].id,'post-cutover');
+      const residual=restored.sql.prepare('SELECT data_json,revision FROM fp_residual_workspace WHERE workspace=? AND owner=?')
+        .get(a.workspace,a.owner);
+      assert.equal(residual.revision,4);
+      assert.deepEqual(JSON.parse(residual.data_json),current);
+      assert.throws(()=>restored.sql.prepare('UPDATE user_data SET revision=4 WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
+      restored.sql.close();
+      restored=undefined;
+    }
+  }finally{
+    restored?.sql.close();
+    sql.close();
+    rmSync(backupPath,{force:true});
+    rmdirSync(directory);
+  }
 });
