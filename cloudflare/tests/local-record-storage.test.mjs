@@ -213,3 +213,69 @@ test('a local database restore preserves the legacy backup, latest residual work
     rmdirSync(directory);
   }
 });
+
+test('cutover preserves numerical cash, bill, calendar, paycheck, debt and tax totals',async()=>{
+ const {db,sql}=localD1();
+ try{
+  const script=name=>readFileSync(new URL('../../scripts/'+name+'.txt',import.meta.url),'utf8');
+  const key=model.budgetKey,debtKey='flowpay_guest_v2:credit-debt-v1',taxKey='flowpay_guest_v2:tax-estimated-payments-2026';
+  const date='2026-12-15';
+  const budget={balance:1050.12,essentialSpending:80.11,emergencyBuffer:40,pendingTransactions:12.30,includedNextMonthBillIds:[],
+    bills:[{id:'internet',name:'Internet',amount:84.75,frequency:'monthly',dueDate:'2026-12-16'}],paidOccurrences:[],
+    paychecks:[{id:'pay',name:'Fictional Payroll',status:'actual',amount:600.25,date:'2026-12-18'},
+      {id:'possible',name:'Other Payroll',status:'potential',amount:120,date:'2026-12-19'},
+      {id:'received',name:'Fictional Payroll',status:'received',amount:500.12,date}],
+    manualTransactions:[{id:'payment',source:'debt-payment',billKey:'internet|2026-12-16',billAllocation:2000}],
+    statementTransactions:[{id:'fictional-income',date,description:'Fictional Payroll',kind:'payroll',employer:'Fictional Payroll',signedCents:44123},
+      {id:'duplicate-pay',date,description:'Already received',kind:'payroll',employer:'Fictional Payroll',signedCents:50012}]};
+  const debt={accounts:[{id:'loan',type:'Auto loan',apr:750,balance:80000,payment:15000,frequency:'Monthly',
+    events:[{id:'payment-1',principal:12000,interest:1563}],history:[{date,balance:80000}]}]};
+  const tax=Array.from({length:4},(_,i)=>({federal:10001+i,state:2250}));
+  const records={[key]:JSON.stringify(budget),[debtKey]:JSON.stringify(debt),[taxKey]:JSON.stringify(tax)};
+  const financial=Function('state','num','day','plusDays','plusMonths','monthKey','effectiveBalance',
+    'selectedBankBalance','occurrences','billsBetween','isPaid',script('guest-financial-accuracy')+
+    ';return {safe:safeBreakdown(),calendar:guestCalendarPeriod(day(),"2026-12-31"),income:guestExpectedCashSummary(day(),"2026-12-31")}');
+  const payoff=Function('accounts','date',script('guest-debt-model')+';return simulate(accounts,date,0,"snowball")');
+  const statements=Function(script('guest-statement-model')+';return guestStatements')();
+  function totals(data){
+   const state=JSON.parse(data[key]);
+   const storedDebt=JSON.parse(data[debtKey]);
+   const quarter=JSON.parse(data[taxKey]);
+   const add=(value,days)=>new Date(Date.parse(value)+days*86400000).toISOString().slice(0,10);
+   const accounts=[{id:'cash',type:'depository',subtype:'checking',currency:'USD',available_balance:1000.25,current_balance:1050.12}];
+   state.bankAccountId='cash';
+   const cash=model.availableFunds(state,[],accounts);
+   const occurrences=(bill,start,end)=>[bill.dueDate,'2027-01-16'].filter(due=>due>=start&&due<=end)
+    .map(due=>({bill,date:due,key:bill.id+'|'+due}));
+   const projection=financial(state,Number,()=>date,add,()=> '2027-01-15',value=>value.slice(0,7),
+    ()=>cash,()=>cash,occurrences,(start,end)=>state.bills.flatMap(bill=>occurrences(bill,start,end)),()=>false);
+   return {cash,safe:projection.safe.safe,projected:projection.calendar.rows.at(-1).balance,
+    billTotal:projection.calendar.bills,expected:projection.income.expected,potential:projection.income.potential,
+    payoff:payoff(storedDebt.accounts,date),payroll:statements.payrollRows(state).reduce((sum,row)=>sum+statements.paycheck(row).amount,0),
+    taxes:quarter.reduce((sum,row)=>sum+row.federal+row.state,0)};
+  }
+  const raw=JSON.stringify({records});
+  sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER,updated_at TEXT)');
+  sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
+  sql.prepare('INSERT INTO user_data(user_id,data_json,revision) VALUES (?,?,3)').run(a.owner,raw);
+  await stageMigration(db,a,{source:raw,revision:3},{requireFence:true});
+  await freezeLegacy(db,a,3);
+  const before=totals(records), landed=await readCoreWorkspace(db,a);
+  assert.deepEqual(totals(landed.data.records),before);
+  assert.equal(before.billTotal,64.75);
+  assert.equal(before.expected,600.25);
+  assert.equal(before.potential,120);
+  assert.equal(before.payroll,441.23);
+  assert.equal(before.taxes,49010);
+  assert.ok(before.payoff.interest>0);
+  const updated={...landed.data.records,[key]:JSON.stringify({...JSON.parse(landed.data.records[key]),bills:[]})};
+  const write={revision:3,...model.coreWorkspacePatch(landed.data.records,updated)};
+  await writeCoreWorkspace(db,a,write);
+  await assert.rejects(writeCoreWorkspace(db,a,write),{status:409});
+  const changed=totals((await readCoreWorkspace(db,a)).data.records);
+  assert.equal(changed.billTotal,0);
+  assert.equal(Math.round((changed.safe-before.safe)*100),6475);
+  assert.equal(Math.round((changed.projected-before.projected)*100),6475);
+  assert.deepEqual(changed.payoff,before.payoff);
+ }finally{sql.close();}
+});
