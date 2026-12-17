@@ -1443,11 +1443,11 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   const next={...previous,[key]:JSON.stringify({balance:83,...originalBudget,bills:[],
     manualTransactions:[{id:'manual-1',amount:17}],statementTransactions:[{id:'csv-1',signedCents:1200}],
     paychecks:[{id:'paycheck-1',amount:450}]}),
-    [debtKey]:JSON.stringify({accounts:[{id:'debt-1',balance:83,events:[{id:'payment-1',principal:17}]}]})};
+    [debtKey]:JSON.stringify({accounts:[{id:'debt-1',balance:83,history:[{date:'2026-12-16',balance:83}],events:[{id:'payment-1',principal:17}]}]})};
   const patch=model.coreWorkspacePatch(previous,next);
   const post=(revision,delta)=>f.real('/user-data','PUT',{revision,...delta,financeProtocol:2},aal2Token,config);
   assert.deepEqual(new Set(patch.changes.map(row=>row.kind)),
-    new Set(['manualTransactions','statementTransactions','paychecks','debtAccounts','debtEvents']));
+    new Set(['manualTransactions','statementTransactions','paychecks','debtAccounts','debtEvents','debtHistory']));
   assert.equal((await post(2,patch)).status,200);
   assert.equal((await post(2,patch)).status,409);
   assert.ok(model.sameCoreWorkspace(next,(await read()).body.data.records));
@@ -1463,7 +1463,7 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   const goals=[{id:'goal-1',target:800}];
   const assets=[{id:'asset-1',name:'Synthetic appliance'}];
   const managed={...updated,[key]:JSON.stringify({...JSON.parse(updated[key]),moneyPlanning:{version:1,goals,assets}}),
-    [returnsKey]:JSON.stringify({warningDays:14,purchases:[{id:'purchase-1',returns:[{id:'return-1',receipts:[]}]}]}),
+    [returnsKey]:JSON.stringify({warningDays:14,purchases:[{id:'purchase-1',returns:[{id:'return-1',receipts:[{id:'receipt-1',amount:12}]}]}]}),
     [taxKey]:JSON.stringify(Array.from({length:4},()=>({federal:100,state:50})))};
   const managedPatch=model.coreWorkspacePatch(updated,managed);
   assert.equal((await post(4,{...managedPatch,changes:managedPatch.changes.slice(0,-1)})).status,503);
@@ -1485,6 +1485,54 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   assert.equal((await post(6,settingsPatch)).status,200);
   assert.ok(model.sameCoreWorkspace(preferences,(await read()).body.data.records));
   assert.equal(f.sql.prepare('SELECT data_json FROM fp_residual_workspace WHERE owner=?').get(A).data_json,'{"records":{}}');
+  const {digest}=await import('../local-record-storage/finance.mjs');
+  const imported=Array.from({length:2400},(_,i)=>({date:'2026-12-16',description:'Fictional store '+i+' '+'.'.repeat(200),
+    signedCents:-4099,kind:'store',employer:''}));
+  assert.ok(Buffer.byteLength(JSON.stringify(imported))>512*1024);
+  const manifest={id:await digest(JSON.stringify(imported)),total:imported.length};
+  const upload=statementImport=>f.real('/user-data','PUT',{financeProtocol:2,statementImport},aal2Token,config);
+  const chunk=part=>({...manifest,part,rows:imported.slice(part*100,(part+1)*100)});
+  assert.equal((await upload(chunk(0))).body.received,100);
+  assert.equal((await upload(chunk(0))).body.received,100);
+  const modified=structuredClone(chunk(0));
+  modified.rows[0].signedCents=-1;
+  assert.equal((await upload(modified)).status,409);
+  assert.equal((await upload({...manifest,revision:7})).status,409);
+  assert.equal((await readBudget()).statementTransactions.length,1);
+  for(let part=1;part<24;part++)assert.equal((await upload(chunk(part))).status,200);
+  assert.equal((await upload({...manifest,revision:6})).status,409);
+  assert.equal((await upload({...manifest,revision:7})).body.revision,8);
+  assert.equal((await upload({...manifest,revision:7})).body.revision,8);
+  const finalBudget=await readBudget();
+  assert.equal(finalBudget.balance,83);
+  assert.equal(finalBudget.statementTransactions.length,2401);
+  assert.deepEqual(finalBudget.statementTransactions.slice(1).map(({id,...value})=>value),imported);
+  const {memoryBucket}=await import('../local-record-storage/fixtures.mjs');
+  const bucket=memoryBucket();
+  const attachments={...config,ENABLE_PRIVATE_ATTACHMENTS:'true',BANKING_ATTACHMENTS:bucket};
+  const attachment='/workspace-attachment?id='+crypto.randomUUID();
+  const image={purpose:'debt-logo',type:'image/jpeg',base64:Buffer.from([255,216,255,224,255,217]).toString('base64')};
+  assert.equal((await f.real(attachment,'POST',image,aal2Token,config)).status,404);
+  assert.equal((await f.real(attachment,'POST',image,await token(B,'aal2'),attachments)).status,403);
+  assert.equal((await f.real(attachment,'POST',image,aal2Token,attachments,{Origin:'https://unrelated.test'})).status,403);
+  assert.equal((await f.real(attachment,'POST',{...image,type:'image/png'},aal2Token,attachments)).status,400);
+  assert.equal((await f.real(attachment,'POST',image,aal2Token,attachments)).status,200);
+  assert.equal((await f.real(attachment,'POST',image,aal2Token,attachments)).status,200);
+  assert.equal((await f.real(attachment,'GET',undefined,await token(B,'aal2'),attachments)).status,403);
+  assert.deepEqual((await f.real(attachment,'GET',undefined,aal2Token,attachments)).body,
+    {type:image.type,base64:image.base64});
+  const current=(await read()).body.data.records;
+  const reference='fp-attachment:'+new URL(attachment,'https://fixture.invalid').searchParams.get('id');
+  const logoPatch=logo=>{
+    const debt=JSON.parse(current[debtKey]);
+    debt.accounts[0].appearance={logo};
+    return model.coreWorkspacePatch(current,{...current,[debtKey]:JSON.stringify(debt)});
+  };
+  const saveLogo=logo=>f.real('/user-data','PUT',{revision:8,...logoPatch(logo),financeProtocol:2},aal2Token,attachments);
+  assert.equal((await saveLogo('fp-attachment:'+crypto.randomUUID())).status,409);
+  assert.equal((await saveLogo(reference)).status,200);
+  assert.equal(JSON.parse((await read()).body.data.records[debtKey]).accounts[0].appearance.logo,reference);
+  assert.equal((await f.real(attachment,'DELETE',undefined,aal2Token,attachments)).status,405);
   assert.equal((await f.real('/user-data')).status,503);
   assert.equal(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json,source);
   await assert.rejects(rollbackBeforeWrites(f.db,identity),/reviewed reconciliation/);

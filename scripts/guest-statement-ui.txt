@@ -70,9 +70,9 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   try{
    const mapping=Object.fromEntries(Object.entries(mappingControls).map(([key,input])=>[key,Number(input.value)]));
    const result=model.parse(file,mapping,day(),Number(el('sign').value));
-   const seen=new Set();
+   const seen=new Set(), duplicates=model.duplicateChecker(state);
    candidates=result.valid.map(row=>{
-    const key=model.fingerprint(row), duplicate=seen.has(key)||model.duplicate(row,state);
+    const key=model.fingerprint(row), duplicate=seen.has(key)||duplicates(row);
     seen.add(key);
     return {...row,selected:!duplicate,duplicate,employer:(row.employer??'').slice(0,120)};
    });
@@ -155,21 +155,34 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
  }
  function updated(){render();document.dispatchEvent(new Event('guest-statement-updated'));}
  let queuedImport=0;
+ window.addEventListener('private-statement-progress',event=>{
+  if(queuedImport)status('Uploaded '+event.detail+' of '+queuedImport+' rows. Saving when upload finishes.');
+ });
  el('save').onclick=async ()=>{
   const button=el('save');
   if(button.disabled)return;
   button.disabled=true;
   try{
   if(!queuedImport){
-  const selected=candidates.filter(row=>row.selected).map(row=>({
+  let selected=candidates.filter(row=>row.selected).map(row=>({
    id:'statement-'+crypto.randomUUID(),date:row.date,description:row.description,signedCents:row.signedCents,kind:row.kind,
    employer:row.kind==='payroll'?row.employer.trim():''
   }));
   if(!selected.length){status('Select at least one transaction.');return;}
   if(selected.some(row=>!model.objectIsValid(row))){status('Enter an employer for each selected employer paycheck.');return;}
+  if(window.privatePrepareStatementImport){
+   selected=await window.privatePrepareStatementImport(selected);
+   const ids=new Set(stored().map(row=>row.id));
+   if(selected.some(row=>ids.has(row.id))){status('This selection was already imported. Review your saved transactions.');return;}
+  }
   if(stored().length+selected.length>model.limit){status('This workspace can keep up to 5,000 imported statement records.');return;}
-  const duplicateCount=selected.filter((row,index)=>model.duplicate(row,state)||
-   selected.slice(0,index).some(other=>model.fingerprint(other)===model.fingerprint(row))).length;
+  const duplicates=model.duplicateChecker(state), seen=new Set();
+  let duplicateCount=0;
+  for(const row of selected){
+   const key=model.fingerprint(row);
+   if(duplicates(row)||seen.has(key))duplicateCount++;
+   seen.add(key);
+  }
   if(duplicateCount&&!(await flowpayConfirm('Save '+duplicateCount+' possible duplicate records?')))return;
   const before=structuredClone(state);
   state.statementTransactions=[...stored(),...selected];
