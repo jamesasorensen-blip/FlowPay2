@@ -202,6 +202,48 @@ def run():
                     if row["name"] == "Synthetic utility"] == [(42.67, "monthly")]
             page.evaluate("switchPage('financial-insights')")
             insights = page.locator("#view-financial-insights")
+            expect(insights.locator("[data-stats]")).to_contain_text("Personal expenses")
+            expect(insights.locator("[data-stats]")).to_contain_text("$17.00")
+            insights.locator('[data-destination="transactions"]').click()
+            editor = insights.locator("[data-editor]")
+            insights.locator("[data-search]").fill("Coffee")
+            insights.locator(".finance-transaction").first.click()
+            editor.get_by_role("button",name="Add participant").click()
+            editor.get_by_label("Participant",exact=True).fill("Synthetic Alex")
+            editor.get_by_label("Share",exact=True).fill("50")
+            expect(editor).to_contain_text("Synthetic Alex $2.25")
+            insights.locator("[data-preview]").click()
+            with page.expect_response(lambda response: response.url.endswith("/finance-records") and
+                                      response.request.method == "POST") as allocation:
+                insights.locator("[data-changes] button").first.click()
+            assert allocation.value.status == 200
+            if insights.locator("[data-back]").is_visible():
+                insights.locator("[data-back]").click()
+            insights.locator("[data-search]").fill("Fictional reimbursement")
+            insights.locator(".finance-transaction").first.click()
+            insights.locator('[data-types] [data-tone="reimbursement"]').click()
+            editor.get_by_role("button",name="Link payment").click()
+            editor.get_by_label("Expense and participant").select_option(value=editor.get_by_role("option", name="Synthetic Alex", exact=False).get_attribute("value"))
+            insights.locator("[data-preview]").click()
+            expect(insights.locator("[data-changes]")).to_contain_text("Reimbursements and contributions")
+            with page.expect_response(lambda response: response.url.endswith("/finance-records") and
+                                      response.request.method == "POST") as reimbursement:
+                insights.locator("[data-changes] button").first.click()
+            assert reimbursement.value.status == 200
+            if insights.locator("[data-back]").is_visible():
+                insights.locator("[data-back]").click()
+            insights.locator('[data-destination="rules"]').click()
+            insights.locator("[data-new-rule]").click()
+            insights.locator("[data-party]").fill("Corner Store")
+            for _ in range(3):
+                insights.locator("[data-next-step]").click()
+            insights.locator("[data-rule]").click()
+            with page.expect_response(lambda response: response.url.endswith("/finance-records") and
+                                      response.request.method == "POST") as rule:
+                insights.locator("[data-changes] button").first.click()
+            assert rule.value.status == 200
+            assert page.evaluate("state.finance.rules.at(-1).party") == "Corner Store"
+            expect(insights.locator("[data-rule-cards]")).to_contain_text("Corner Store")
             insights.locator('[data-destination="transactions"]').click()
             insights.locator("[data-search]").fill("Corner Store")
             insights.locator(".finance-transaction").first.click()
@@ -290,6 +332,7 @@ def run():
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)
             assert page.evaluate("state.manualTransactions.some(row => row.name === 'Synthetic lunch')")
+            assert page.evaluate("state.finance.rules.some(rule => rule.party === 'Corner Store')")
             assert page.evaluate("state.finance.entries.some(([id,row]) => id === 's:statement-seed' && row.type === 'transfer')")
             page.evaluate("switchPage('financial-insights')")
             insights.locator('[data-destination="history"]').click()
@@ -303,14 +346,32 @@ def run():
             page.evaluate("switchPage('dashboard')")
             expect(page.locator("#display-balance")).to_have_text("$1,800.00")
             expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,474.75")
+            assert page.evaluate("""state.finance.entries.some(([id,row]) =>
+                id==='m:manual-repayment' && row.links.some(link=>link.amount===125 && link.key==='m:manual-seed'))""")
             assert not page.evaluate("state.finance.entries.some(([id]) => id === 's:statement-seed')")
-            status, _, _ = request_local(FIXTURE, "/__bump", "POST", b"{}")
-            assert status == 200
+            page.evaluate("switchPage('returns-refunds')")
+            page.locator("#view-returns-refunds [data-add]").click()
+            draft = page.locator("#return-editor-name")
+            draft.fill("Independent return draft")
+            competing = context.new_page()
+            competing.clock.set_fixed_time(datetime(2026, 12, 16, 16, tzinfo=timezone.utc))
+            competing.goto("https://" + BROWSER_HOST + "/private-banking", wait_until="domcontentloaded")
+            wait_ready(competing)
+            competing.evaluate("switchPage('dashboard')")
+            competing.locator("#open-buffer-btn").click()
+            competing.locator("#buffer-input").fill("126.25")
+            competing.locator("#form-buffer button[type=submit]").click()
+            expect(competing.locator("#guest-save-status")).to_have_text("All changes saved")
+            expect(competing.locator("#safe-to-spend-amount")).to_have_text("$1,473.75")
+            competing.close()
+            expect(draft).to_have_value("Independent return draft")
+            page.keyboard.press("Escape")
             add_manual(page, "Stale draft")
             expect(page.locator("#guest-save-status")).to_have_attribute("data-save-tone", "error")
             assert not any(row["name"] == "Stale draft" for row in manual_rows())
+            assert json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])["emergencyBuffer"] == 126.25
             writes = [entry["bytes"] for entry in requests[first:] if entry["method"] == "PUT"]
-            assert len(writes) == 3 and writes[0] == writes[1] and max(writes) < 2000, writes
+            assert len(writes) == 4 and writes[0] == writes[1] and max(writes) < 2000, writes
             assert page.evaluate("state.paychecks.filter(row => row.name === 'Synthetic overtime').length") == 1
             assert page.evaluate("state.bills.some(row => row.name === 'Synthetic utility')")
             if not page.locator('#private-logout').is_visible():
@@ -331,6 +392,32 @@ def run():
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)
             assert page.evaluate("state.manualTransactions.some(row => row.name === 'Synthetic lunch')")
+            page.evaluate("switchPage('returns-refunds')")
+            purchase = page.locator("#view-returns-refunds [data-guest-action-card]").filter(has_text="Synthetic backpack")
+            purchase.get_by_role("button", name="Start return").click()
+            return_editor = page.locator("dialog[open]").last
+            return_editor.locator("#return-editor-quantity").fill("1")
+            return_editor.get_by_role("button", name="Save", exact=True).click()
+            expect(return_editor).not_to_be_visible()
+            purchase = page.locator("#view-returns-refunds [data-guest-action-card]").filter(has_text="Synthetic backpack")
+            purchase.get_by_role("button", name="Log received refund").click()
+            receipt_editor = page.locator("dialog[open]").last
+            receipt_editor.locator("#return-editor-amount").fill("53.21")
+            receipt_editor.get_by_role("button", name="Save", exact=True).click()
+            expect(receipt_editor).not_to_be_visible()
+            purchase = page.locator("#view-returns-refunds [data-guest-action-card]").filter(has_text="Synthetic backpack")
+            purchase.get_by_role("button", name="Record refund in budget").click()
+            refund = page.locator("#guest-record-refund")
+            refund.locator("[data-refund-confirm]").click()
+            expect(page.locator("#view-returns-refunds [data-message]")).to_contain_text("Refund recorded")
+            saved_budget = json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])
+            assert saved_budget["balance"] == 1839.47
+            assert any(row["id"].startswith("return-refund:")
+                       and row["amount"] == 53.21 for row in saved_budget["manualTransactions"])
+            assert page.evaluate("state.balance") == 1839.47, page.evaluate("state.balance")
+            page.evaluate("switchPage('dashboard')")
+            expect(page.locator("#display-balance")).to_have_text("$1,800.00")
+            expect(page.locator("#flowpay-balance-source")).to_contain_text("available balance")
             observations.append({"expiredTokenRejected": True, "signOutCancelled": True, "width": width, "recurringBillSaved": True, "manualSaveBytes": writes[:2], "paycheckSaved": True,
                                  "staleRejected": True, "readyMs": ready_ms, "workspaceBytes": workspace_bytes})
             context.close()
