@@ -70,6 +70,7 @@
   let saveQueue, guardingUnload=false;
   let coreRecords=false, financeRecords=false, financeCursor=null, financeSaving=false, financeError=false;
   const financeRevisions=new Map();
+  let preservedWorkspace=null, preservedFinance=null;
 
   const drafts=new Set();
   let accounts = [], transactions = new Map(), usage, visibleCount = 40, lastRead = 0;
@@ -89,21 +90,31 @@
     catch(error) { if(response.ok)throw error;body={}; }
     if (!response.ok) {
       if (ready && (response.status === 401 ||
-          ['BANKING_ACCESS_CLOSED','BANKING_SESSION_APPROVAL_REQUIRED'].includes(body.code))) resetView();
+          ['BANKING_ACCESS_CLOSED','BANKING_SESSION_APPROVAL_REQUIRED'].includes(body.code))) {
+            resetView({preserveUnsaved:response.status===401});
+          }
       throw Object.assign(Error(body.error || 'Banking request failed.'), {httpStatus: response.status,code:body.code});
     }
     return body;
   }
-  function resetView() {
+  function resetView({preserveUnsaved=false}={}) {
+    if(preserveUnsaved){
+      if(saveQueue?.status().dirty)preservedWorkspace=workspaceRecords();
+      if(financeSaving)preservedFinance=state.finance;
+    }
     ready = false;
     sessionGeneration++;
     document.querySelector('.flowpay-confirmation[open]')?.close('cancel');
     privateAttachments=false;attachmentCache.clear();
     coreRecords=false;financeRecords=false;financeCursor=null;financeSaving=false;financeError=false;financeRevisions.clear();
-    saveQueue?.close();saveQueue=null;drafts.clear();updateSaveStatus();
+    saveQueue?.close();saveQueue=null;
+    if(!preserveUnsaved)drafts.clear();
+    updateSaveStatus();
     delete document.documentElement.dataset.bankingAuthorized;
     field('content').hidden = true;
     field('approve').hidden = true;
+    field('login').hidden = false;
+    field('logout').hidden = true;
     privateStorage.clear();
     privateTabStorage.clear();
     try { sessionStorage.removeItem(guestLocationKey); } catch {}
@@ -349,21 +360,29 @@
     if (generation !== sessionGeneration) return;
     privateStorage.hydrate(saved.data?.records || {});
     loadGuestBudget();
+    const serverRecords=workspaceRecords();
     financeRecords=saved.financeRecords===true;
     coreRecords=saved.coreRecords===true;
     privateAttachments=coreRecords&&saved.privateAttachments===true;
     if(financeRecords)await loadPrivateFinance(generation);
     if(generation!==sessionGeneration)return;
+    if(preservedWorkspace){
+      privateStorage.hydrate(preservedWorkspace);
+      loadGuestBudget();
+    }
+    if(preservedFinance)state.finance=preservedFinance;
+    preservedWorkspace=null;preservedFinance=null;
     document.dispatchEvent(new Event('guest-budget-loaded'));
     ready = true;
     saveQueue?.close();
-    saveQueue=model.workspaceSaveQueue({revision:saved.revision,baseline:workspaceRecords(),snapshot:workspaceRecords,
+    saveQueue=model.workspaceSaveQueue({revision:saved.revision,baseline:serverRecords,snapshot:workspaceRecords,
       ...(coreRecords?{prepare:model.prepareCoreSave,matches:model.sameCoreWorkspace}:{}),
       put:(revision,records,payload)=>coreRecords?putCoreWorkspace(revision,payload):api('/user-data','PUT',
         {revision,data:{records},...(financeRecords?{financeProtocol:1}:{})}),read:()=>api('/user-data'),change:updateSaveStatus});
     document.documentElement.dataset.bankingAuthorized = 'true';
     field('content').hidden = false;
     updateSaveStatus();
+    if(saveQueue.status().dirty)await saveQueue.flush();
     reorder();
     render();
     renderGuestActivity();
