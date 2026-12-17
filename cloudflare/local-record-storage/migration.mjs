@@ -119,13 +119,25 @@ export async function readMigratedEvent(db, identity, sequence) {
 export async function freezeLegacy(db, identity, sourceRevision) {
   const {source,revision}=await recoverSource(db,identity);
   if(revision!==sourceRevision)throw Error('Legacy revision changed');
-  // Recheck exact source bytes inside the fencing statement.
-  await db.prepare(`
-    INSERT INTO fp_legacy_fence(owner,workspace)
-    SELECT user_id, ? FROM user_data WHERE user_id=? AND data_json=? AND revision=?
-    AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=1)
-    ON CONFLICT(owner) DO NOTHING
-  `).bind(identity.workspace,identity.owner,source,revision,identity.workspace,identity.owner).run();
+  const residual=JSON.parse(source);
+  const key='flowpay_guest_v2:budget';
+  const budget=JSON.parse(residual.records[key]??'{}');
+  delete budget.finance;
+  residual.records[key]=JSON.stringify(budget);
+  // Install the fence and seed the residual store in the same transaction.
+  await db.batch([
+    db.prepare(`
+      INSERT INTO fp_legacy_fence(owner,workspace)
+      SELECT user_id, ? FROM user_data WHERE user_id=? AND data_json=? AND revision=?
+      AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=1)
+      ON CONFLICT(owner) DO NOTHING
+    `).bind(identity.workspace,identity.owner,source,revision,identity.workspace,identity.owner),
+    db.prepare(`
+      INSERT INTO fp_residual_workspace(workspace,owner,data_json,revision)
+      SELECT workspace,owner,?,? FROM fp_legacy_fence WHERE workspace=? AND owner=?
+      ON CONFLICT(workspace,owner) DO NOTHING
+    `).bind(JSON.stringify(residual),revision,identity.workspace,identity.owner)
+  ]);
   const fence=await db.prepare('SELECT workspace FROM fp_legacy_fence WHERE owner=?').bind(identity.owner).first();
   if(fence?.workspace!==identity.workspace)throw Error('Legacy source changed before cutover');
 }
@@ -136,6 +148,12 @@ export async function rollbackBeforeWrites(db, identity) {
     db.prepare(`
       UPDATE fp_record_workspace SET active=0 WHERE workspace=? AND owner=?
       AND NOT EXISTS (SELECT 1 FROM fp_finance_request WHERE workspace=? AND owner=?)
+      AND NOT EXISTS (SELECT 1 FROM fp_residual_workspace AS r WHERE r.workspace=? AND r.owner=?
+        AND r.revision<>fp_record_workspace.source_revision)
+    `).bind(...scope,...scope,...scope),
+    db.prepare(`
+      DELETE FROM fp_residual_workspace WHERE workspace=? AND owner=?
+      AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=0)
     `).bind(...scope,...scope),
     db.prepare(`
       DELETE FROM fp_legacy_fence WHERE workspace=? AND owner=?

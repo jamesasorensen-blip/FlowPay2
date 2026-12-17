@@ -1391,7 +1391,15 @@ test('targeted finance API authenticates, writes one correction and rejects stal
  try{
   const {readFileSync}=await import('node:fs');
   f.sql.exec(readFileSync(new URL('../local-record-storage/schema.sql',import.meta.url),'utf8'));
-  f.sql.prepare('INSERT INTO fp_record_workspace(workspace,owner,source_revision,source_digest,active) VALUES (?,?,1,?,1)').run('private-banking',A,'synthetic');
+  f.sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
+  const {stageMigration,freezeLegacy,rollbackBeforeWrites}=await import('../local-record-storage/migration.mjs');
+  const identity={workspace:'private-banking',owner:A};
+  const key='flowpay_guest_v2:budget';
+  const workspace=bills=>({records:{[key]:JSON.stringify({bills})}});
+  const source=JSON.stringify({records:{[key]:JSON.stringify({bills:['fixture'],finance:{entries:[]}})}});
+  f.sql.prepare('UPDATE user_data SET data_json=? WHERE user_id=?').run(source,A);
+  await stageMigration(f.db,identity,{source,revision:1},{requireFence:true});
+  await freezeLegacy(f.db,identity,1);
   const config={ENABLE_FINANCE_RECORD_STORAGE:'true',ENABLE_PRODUCTION_BANKING:'false'};
   const request={id:'fictional-correction',changes:[{kind:'override',id:'bank:fictional',revision:0,value:{type:'taxRefund'}}],
     event:{v:1,id:'fictional-correction',op:'change',time:'2026-12-16T14:00:00Z'}};
@@ -1412,6 +1420,22 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   assert.equal((await f.real('/finance-records','POST',undo,aal2Token,config)).status,200);
   assert.equal((await f.real('/finance-records?kind=override','GET',undefined,aal2Token,config)).body.rows[0].value,null);
   assert.equal((await f.real('/user-data','PUT',{revision:1,data:{records:{}}},aal2Token,config)).status,409);
+  const read=()=>f.real('/user-data','GET',undefined,aal2Token,config);
+  const save=(revision,data)=>f.real('/user-data','PUT',{revision,data,financeProtocol:1},aal2Token,config);
+  assert.deepEqual((await read()).body.data,workspace(['fixture']));
+  assert.equal((await save(1,{records:{[key]:'{"finance":null}'}})).status,409);
+  f.sql.exec(`CREATE TRIGGER fail_residual_write BEFORE UPDATE ON fp_residual_workspace
+    BEGIN SELECT RAISE(ABORT, 'synthetic outage'); END`);
+  assert.ok((await save(1,workspace([]))).status>=500);
+  assert.deepEqual((await read()).body.data,workspace(['fixture']));
+  f.sql.exec('DROP TRIGGER fail_residual_write');
+  const writes=await Promise.all([save(1,workspace([])),save(1,workspace([]))]);
+  assert.deepEqual(writes.map(result=>result.status).sort(),[200,409]);
+  assert.equal((await save(1,workspace(['fixture']))).status,409);
+  assert.deepEqual((await read()).body.data,workspace([]));
+  assert.equal((await f.real('/user-data')).status,503);
+  assert.equal(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json,source);
+  await assert.rejects(rollbackBeforeWrites(f.db,identity),/reviewed reconciliation/);
   assert.equal(f.externalCalls(),0);
  }finally{f.close();}
 });

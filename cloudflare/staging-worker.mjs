@@ -1171,12 +1171,24 @@ export default {
           return error.status?send({error:error.message},error.status):send({error:'Unable to access financial records'},503);
         }
       }
+      let residualWorkspace=false;
+      if(env.REAL_BANKING&&url.pathname==='/user-data'){
+        const hasFence=await env.DB.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='fp_legacy_fence'").first();
+        residualWorkspace=Boolean(hasFence&&await env.DB.prepare('SELECT 1 FROM fp_legacy_fence WHERE workspace=? AND owner=?')
+          .bind(financeIdentity.workspace,user.id).first());
+        if(residualWorkspace&&(!recordsEnabled||!await financeActive(env.DB,financeIdentity))){
+          return send({error:'Private workspace storage is temporarily unavailable'},503);
+        }
+      }
       // CLOUD STORAGE: READ
       if (url.pathname === "/user-data" && request.method === "GET") {
-        const row = await env.DB.prepare(
+        const row = residualWorkspace ? await env.DB.prepare(
+          "SELECT data_json, revision, updated_at FROM fp_residual_workspace WHERE workspace=? AND owner=?"
+        ).bind(financeIdentity.workspace,user.id).first() : await env.DB.prepare(
           `SELECT data_json, revision, updated_at
            FROM user_data WHERE user_id = ?`
         ).bind(user.id).first();
+        if(residualWorkspace&&!row)return send({error:"Private workspace storage is temporarily unavailable"},503);
         const financeRecords=recordsEnabled&&await financeActive(env.DB,financeIdentity);
         return send(row ? {
           success: true,
@@ -1224,7 +1236,12 @@ export default {
         }
         await ensureUser(env, user.id);
         let result;
-        if (body.revision === 0) {
+        if(residualWorkspace){
+          result=await env.DB.prepare(`
+            UPDATE fp_residual_workspace SET data_json=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP
+            WHERE workspace=? AND owner=? AND revision=?
+          `).bind(serialized,financeIdentity.workspace,user.id,body.revision).run();
+        } else if (body.revision === 0) {
           result = await env.DB.prepare(
             `INSERT OR IGNORE INTO user_data
              (user_id, data_json, revision)
@@ -1240,7 +1257,9 @@ export default {
           ).bind(serialized, user.id, body.revision).run();
         }
         if (result.meta?.changes !== 1) {
-          const current = await env.DB.prepare(
+          const current = residualWorkspace ? await env.DB.prepare(
+            "SELECT revision FROM fp_residual_workspace WHERE workspace=? AND owner=?"
+          ).bind(financeIdentity.workspace,user.id).first() : await env.DB.prepare(
             "SELECT revision FROM user_data WHERE user_id = ?"
           ).bind(user.id).first();
           return send({
