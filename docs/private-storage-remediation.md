@@ -43,4 +43,4 @@ The largest tested payload that fits the existing limit is 500 corrections in th
 | Budget settings | Desktop and mobile Chrome verify emergency-buffer save, server readback and concurrent-tab revision protection. |
 | Dashboard, bills, paychecks, calendar edits, bank reconciliation, debt and refunds, Money Map, Upkeep, Additional Tools, appearance and uploads | Browser matrix covers recurring bills, paychecks, debt payments, refund posting, Money Map and Upkeep. Additional authenticated-session coverage remains pending. |
 
-The complete local suites passed, with 296 tests for Private Banking and 304 for Private Beta. The dedicated Worker template dry run passed. The Worker source is unchanged. No production workspace conversion, Worker release, hosted write, Plaid request or Tester provisioning was performed.
+The complete local suites passed, with 298 tests for Private Banking and 306 for Private Beta. The dedicated Worker template dry run passed. The Worker source is unchanged. No production workspace conversion, Worker release, hosted write, Plaid request or Tester provisioning was performed.
