@@ -11,7 +11,8 @@ import {readCoreWorkspace,writeCoreWorkspace} from '../local-record-storage/core
 import {attachmentStorage} from '../local-record-storage/attachments.mjs';
 import {localD1,memoryBucket} from '../local-record-storage/fixtures.mjs';
 
-const a={workspace:'private',owner:'fictional-a'}, b={workspace:'private',owner:'fictional-b'};
+const a={workspace:'private-banking',owner:'fictional-a'}, b={workspace:'private-banking',owner:'fictional-b'};
+const beta={workspace:'private-beta',owner:a.owner}, preview={workspace:'developer-preview',owner:a.owner};
 const now='2026-12-16T14:00:00Z';
 const source=JSON.stringify({records:{'flowpay_guest_v2:budget':JSON.stringify({
   balance:841,finance:{entries:[['bank:fictional',{type:'loan'}]],rules:[],history:[]}
@@ -23,12 +24,13 @@ const row=(db,identity=a)=>readRecord(db,identity,'override','bank:fictional');
 test('record revisions, scoped access, atomic related mutations and idempotent replay',async()=>{
   const {db,sql}=localD1();
   try{
-    for(const identity of [a,b,{...a,workspace:'preview'}])await stageMigration(db,identity,{source,revision:3});
+    for(const identity of [a,b,beta,preview])await stageMigration(db,identity,{source,revision:3});
     const correction=change('correction-a',[mutation('bank:fictional',1,{type:'shared',links:[{name:'Fictional participant',cents:50}]}),mutation('rule-1',0,{type:'shared'},'rule')]);
     assert.deepEqual(await applyCorrection(db,a,correction),await applyCorrection(db,a,correction));
     assert.equal((await row(db)).revision,2);
     assert.deepEqual((await row(db,b)).value,{type:'loan'});
-    assert.deepEqual((await row(db,{...a,workspace:'preview'})).value,{type:'loan'});
+    assert.deepEqual((await row(db,beta)).value,{type:'loan'});
+    assert.deepEqual((await row(db,preview)).value,{type:'loan'});
     await assert.rejects(applyCorrection(db,a,change('atomic-conflict',[mutation('bank:fictional',2,{type:'taxRefund'}),mutation('rule-1',0,{type:'taxRefund'},'rule')])),{status:409});
     assert.equal((await row(db)).value.type,'shared');
     await assert.rejects(applyCorrection(db,a,{...correction,changes:[mutation('bank:fictional',2,null)]}),{status:409});
@@ -40,6 +42,37 @@ test('record revisions, scoped access, atomic related mutations and idempotent r
     assert.equal((await readHistory(db,a,Number.MAX_SAFE_INTEGER,1)).next,2);
     assert.equal((await readHistory(db,b)).events.length,0);
     await assert.rejects(readHistory(db,null),{status:401});
+  }finally{sql.close();}
+});
+
+test('actual D1 commit followed by a lost response is read back without a duplicate retry',async()=>{
+  const {db,sql}=localD1();
+  try{
+    sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER,updated_at TEXT)');
+    sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
+    const key=model.budgetKey;
+    const source=JSON.stringify({records:{[key]:JSON.stringify({balance:841,bills:[{id:'fixture',amount:10}]})}});
+    sql.prepare('INSERT INTO user_data(user_id,data_json,revision) VALUES (?,?,3)').run(a.owner,source);
+    await stageMigration(db,a,{source,revision:3},{requireFence:true});
+    await freezeLegacy(db,a,3);
+    const current=await readCoreWorkspace(db,a);
+    const next={...current.data.records,[key]:JSON.stringify({balance:841,bills:[{id:'fixture',amount:20}]})};
+    let attempts=0;
+    const queue=model.workspaceSaveQueue({
+      revision:current.revision,baseline:current.data.records,snapshot:()=>next,
+      prepare:model.prepareCoreSave,matches:model.sameCoreWorkspace,
+      put:async(revision,records,payload)=>{
+        attempts++;
+        await writeCoreWorkspace(db,a,{revision,...payload});
+        throw Error('lost acknowledgement');
+      },
+      read:()=>readCoreWorkspace(db,a),change:()=>{}
+    });
+    assert.equal(await queue.flush(),true);
+    assert.equal(attempts,1);
+    assert.equal(await queue.flush(),true);
+    assert.equal(attempts,1);
+    assert.ok(model.sameCoreWorkspace(next,(await readCoreWorkspace(db,a)).data.records));
   }finally{sql.close();}
 });
 
@@ -155,6 +188,13 @@ test('forward recovery exports legacy data, latest residual bills, new correctio
   await applyCorrection(db,a,change('new-classification',[mutation('bank:fictional',1,{type:'taxRefund'}),
     mutation('new-rule',0,{id:'new-rule',type:'expense'},'rule')]));
   const residual={records:{'flowpay_guest_v2:budget':JSON.stringify({balance:841,bills:[{id:'synthetic-bill',amount:350}]})}};
+  let interrupted=true;
+  const interruptedDb={prepare(query){
+    if(interrupted&&query.includes('FROM fp_finance_event'))throw Error('interrupted recovery');
+    return db.prepare(query);
+  }};
+  await assert.rejects(buildRecoverySnapshot(interruptedDb,a,residual),/interrupted recovery/);
+  interrupted=false;
   const result=await buildRecoverySnapshot(db,a,residual);
   const restored=JSON.parse(result.records['flowpay_guest_v2:budget']);
   assert.equal(restored.balance,841);

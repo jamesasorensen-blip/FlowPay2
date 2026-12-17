@@ -1386,6 +1386,25 @@ test('private workspace persists a correction through D1 and rejects another tab
  }finally{f.close();}
 });
 
+test('packaged private record migration applies to a fresh dedicated database',()=>{
+ const sql=new DatabaseSync(':memory:');
+ try{
+  sql.exec(readFileSync(new URL('../production-banking-schema.sql',import.meta.url),'utf8'));
+  for(const name of ['0001_webhook_receipts.sql','0002_webhook_sync_jobs.sql',
+    '0003_sync_reconnect_state.sql','0004_private_banking_access.sql','0005_private_record_storage.sql']){
+    sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+  }
+  sql.prepare('INSERT INTO users(id) VALUES (?)').run(A);
+  sql.prepare('INSERT INTO user_data(user_id,data_json,revision) VALUES (?,?,?)').run(A,'{"records":{}}',3);
+  sql.prepare('INSERT INTO fp_record_workspace(workspace,owner,source_revision,source_digest,fence_required,active) VALUES (?,?,?,?,?,?)')
+    .run('private-banking',A,3,'synthetic-digest',1,1);
+  sql.prepare('INSERT INTO fp_legacy_fence(owner,workspace) VALUES (?,?)').run(A,'private-banking');
+  assert.throws(()=>sql.prepare('UPDATE user_data SET revision=4 WHERE user_id=?').run(A),/FP_LEGACY_FROZEN/);
+  assert.equal(sql.prepare('SELECT active FROM fp_record_workspace WHERE workspace=? AND owner=?')
+    .get('private-banking',A).active,1);
+ }finally{sql.close();}
+});
+
 test('targeted finance API authenticates, writes one correction and rejects stale or foreign requests',async()=>{
  const f=fixture(true);
  try{
