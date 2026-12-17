@@ -22,6 +22,29 @@ CREATE TABLE fp_residual_workspace (
   CHECK(json_type(json_extract(data_json, '$.records."flowpay_guest_v2:budget"'), '$.finance') IS NULL)
 ) WITHOUT ROWID;
 
+CREATE TABLE fp_core_record (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('manualTransactions','statementTransactions','bills','paychecks','debtAccounts','debtEvents')),
+  id TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK(position >= 0),
+  value TEXT NOT NULL CHECK(json_valid(value)),
+  PRIMARY KEY(workspace,owner,kind,id)
+) WITHOUT ROWID;
+CREATE INDEX fp_core_order ON fp_core_record(workspace,owner,kind,position,id);
+
+CREATE TRIGGER fp_core_debt_links BEFORE UPDATE ON fp_residual_workspace
+WHEN EXISTS (
+  SELECT 1 FROM fp_core_record AS event
+  WHERE event.workspace=NEW.workspace AND event.owner=NEW.owner AND event.kind='debtEvents'
+    AND NOT EXISTS (
+      SELECT 1 FROM fp_core_record AS account
+      WHERE account.workspace=event.workspace AND account.owner=event.owner
+        AND account.kind='debtAccounts' AND account.id=json_extract(event.value,'$.accountId')
+    )
+)
+BEGIN SELECT RAISE(ABORT,'FP_ORPHAN_DEBT_EVENT'); END;
+
 CREATE TABLE fp_finance_record (
   workspace TEXT NOT NULL,
   owner TEXT NOT NULL,

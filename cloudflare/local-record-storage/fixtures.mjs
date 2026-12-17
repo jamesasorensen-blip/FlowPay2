@@ -12,6 +12,7 @@ export function localD1(restoredPath) {
         return {
           run(){metrics.writes++;return statement.run(...args);},
           first(){metrics.reads++;return statement.get(...args);},
+          batchResult(){return statement.columns().length?{results:this.all().results}:{meta:this.run()};},
           all(){metrics.reads++;return {results:statement.all(...args)};}
         };
       }};
@@ -20,7 +21,7 @@ export function localD1(restoredPath) {
       metrics.batches++;
       sql.exec('BEGIN');
       try{
-        const result=items.map(item=>item.run());
+        const result=items.map(item=>item.batchResult());
         sql.exec('COMMIT');
         return result;
       }catch(error){sql.exec('ROLLBACK');throw error;}

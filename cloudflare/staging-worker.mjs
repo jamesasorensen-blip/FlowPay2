@@ -1,3 +1,4 @@
+import {readCoreWorkspace,writeCoreWorkspace} from './local-record-storage/core-workspace.mjs';
 import {applyCorrection,financeActive,readFinancePage,readHistory} from './local-record-storage/finance.mjs';
 import {attachStoredBalances} from "./bank-balance-snapshots.mjs";
 
@@ -1182,9 +1183,7 @@ export default {
       }
       // CLOUD STORAGE: READ
       if (url.pathname === "/user-data" && request.method === "GET") {
-        const row = residualWorkspace ? await env.DB.prepare(
-          "SELECT data_json, revision, updated_at FROM fp_residual_workspace WHERE workspace=? AND owner=?"
-        ).bind(financeIdentity.workspace,user.id).first() : await env.DB.prepare(
+        const row = residualWorkspace ? await readCoreWorkspace(env.DB,financeIdentity) : await env.DB.prepare(
           `SELECT data_json, revision, updated_at
            FROM user_data WHERE user_id = ?`
         ).bind(user.id).first();
@@ -1193,8 +1192,9 @@ export default {
         return send(row ? {
           success: true,
           ...(financeRecords?{financeRecords:true}:{}),
+          ...(residualWorkspace?{coreRecords:true}:{}),
           exists: true,
-          data: JSON.parse(row.data_json),
+          data: row.data??JSON.parse(row.data_json),
           revision: row.revision,
           updated_at: row.updated_at
         } : {
@@ -1209,6 +1209,11 @@ export default {
       if (url.pathname === "/user-data" && request.method === "PUT") {
         if (!allowed) return send({ error: "Origin not allowed" }, 403);
         const body = await readJson(request, 512 * 1024);
+        if(residualWorkspace){
+          if(body?.financeProtocol!==2)return send({error:'Refresh FlowPay to save these records'},409);
+          try{return send(await writeCoreWorkspace(env.DB,financeIdentity,body));}
+          catch(error){return error.status?send({error:error.message},error.status):send({error:'Unable to save workspace records'},503);}
+        }
         if (
           !body ||
           !Number.isSafeInteger(body.revision) ||
@@ -1236,12 +1241,7 @@ export default {
         }
         await ensureUser(env, user.id);
         let result;
-        if(residualWorkspace){
-          result=await env.DB.prepare(`
-            UPDATE fp_residual_workspace SET data_json=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP
-            WHERE workspace=? AND owner=? AND revision=?
-          `).bind(serialized,financeIdentity.workspace,user.id,body.revision).run();
-        } else if (body.revision === 0) {
+        if (body.revision === 0) {
           result = await env.DB.prepare(
             `INSERT OR IGNORE INTO user_data
              (user_id, data_json, revision)
@@ -1257,9 +1257,7 @@ export default {
           ).bind(serialized, user.id, body.revision).run();
         }
         if (result.meta?.changes !== 1) {
-          const current = residualWorkspace ? await env.DB.prepare(
-            "SELECT revision FROM fp_residual_workspace WHERE workspace=? AND owner=?"
-          ).bind(financeIdentity.workspace,user.id).first() : await env.DB.prepare(
+          const current = await env.DB.prepare(
             "SELECT revision FROM user_data WHERE user_id = ?"
           ).bind(user.id).first();
           return send({
