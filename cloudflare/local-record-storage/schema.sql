@@ -1,0 +1,101 @@
+-- Local development schema. This file is deliberately outside migrations/.
+CREATE TABLE fp_record_workspace (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  source_revision INTEGER NOT NULL,
+  source_digest TEXT NOT NULL,
+  fence_required INTEGER NOT NULL DEFAULT 0 CHECK(fence_required IN (0,1)),
+  active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0, 1)),
+  PRIMARY KEY(workspace, owner)
+);
+
+CREATE TABLE fp_legacy_fence (owner TEXT PRIMARY KEY, workspace TEXT NOT NULL);
+
+CREATE TABLE fp_finance_record (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('override','rule')),
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  value TEXT CHECK(value IS NULL OR json_valid(value)),
+  PRIMARY KEY(workspace, owner, kind, id)
+) WITHOUT ROWID;
+
+CREATE TABLE fp_finance_event (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  id TEXT NOT NULL,
+  payload TEXT NOT NULL CHECK(json_valid(payload)),
+  PRIMARY KEY(workspace, owner, sequence),
+  UNIQUE(workspace, owner, id)
+) WITHOUT ROWID;
+
+CREATE TABLE fp_finance_request (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  id TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  changes TEXT,
+  event TEXT,
+  PRIMARY KEY(workspace, owner, id)
+) WITHOUT ROWID;
+
+-- A single INSERT is the transaction boundary. RAISE(ABORT) rolls back the
+-- request reservation, all related record writes and the audit event together.
+CREATE TRIGGER fp_finance_request_apply AFTER INSERT ON fp_finance_request
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM fp_record_workspace
+    WHERE workspace=NEW.workspace AND owner=NEW.owner AND active=1
+      AND (fence_required=0 OR EXISTS (
+        SELECT 1 FROM fp_legacy_fence WHERE owner=NEW.owner AND workspace=NEW.workspace
+      ))
+  ) THEN RAISE(ABORT, 'FP_WORKSPACE_INACTIVE') END;
+
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM json_each(NEW.changes) AS change
+    LEFT JOIN fp_finance_record AS record
+      ON record.workspace=NEW.workspace AND record.owner=NEW.owner
+      AND record.kind=json_extract(change.value,'$.kind')
+      AND record.id=json_extract(change.value,'$.id')
+    WHERE coalesce(record.revision,0)<>json_extract(change.value,'$.revision')
+  ) THEN RAISE(ABORT, 'FP_RECORD_CONFLICT') END;
+
+  INSERT INTO fp_finance_event(workspace,owner,sequence,id,payload)
+  VALUES(NEW.workspace,NEW.owner,1+coalesce((
+    SELECT max(sequence) FROM fp_finance_event
+    WHERE workspace=NEW.workspace AND owner=NEW.owner
+  ),0),NEW.id,json_set(NEW.event,'$.effects',json((
+     SELECT json_group_array(json_object(
+       'kind',json_extract(change.value,'$.kind'),'id',json_extract(change.value,'$.id'),
+       'revision',json_extract(change.value,'$.revision')+1,
+       'before',json(record.value),'after',json(change.value -> '$.value')
+     ))
+     FROM json_each(NEW.changes) AS change
+     LEFT JOIN fp_finance_record AS record
+       ON record.workspace=NEW.workspace AND record.owner=NEW.owner
+       AND record.kind=json_extract(change.value,'$.kind')
+       AND record.id=json_extract(change.value,'$.id')
+   ))));
+
+  INSERT INTO fp_finance_record(workspace,owner,kind,id,revision,value)
+  SELECT NEW.workspace,NEW.owner,json_extract(value,'$.kind'),json_extract(value,'$.id'),
+    json_extract(value,'$.revision')+1,
+    CASE WHEN json_type(value,'$.value')='null' THEN NULL ELSE value -> '$.value' END
+  FROM json_each(NEW.changes) WHERE true
+  ON CONFLICT(workspace,owner,kind,id) DO UPDATE
+    SET revision=excluded.revision,value=excluded.value;
+
+  UPDATE fp_finance_request SET changes=NULL,event=NULL
+  WHERE workspace=NEW.workspace AND owner=NEW.owner AND id=NEW.id;
+END;
+-- Preserve source bytes and oversized legacy events in small immutable chunks.
+CREATE TABLE fp_legacy_chunk (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  stream TEXT NOT NULL,
+  part INTEGER NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY(workspace,owner,stream,part)
+) WITHOUT ROWID;
