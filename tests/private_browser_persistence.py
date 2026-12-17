@@ -10,7 +10,7 @@ All records, identities and API traffic are synthetic and local.
 """
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 from time import perf_counter
 import urllib.error
 import urllib.request
@@ -42,9 +42,9 @@ def request_local(port_host, path, method="GET", body=None, headers=None, host=N
         return error.code, dict(error.headers), error.read()
 
 
-def reset_fixture():
-    size = "?size=4500" if os.environ.get("FLOWPAY_BROWSER_SCALE") == "4500" else ""
-    status, _, body = request_local(FIXTURE, "/__reset" + size, "POST", b"{}")
+def reset_fixture(legacy=False):
+    size = "&size=4500" if os.environ.get("FLOWPAY_BROWSER_SCALE") == "4500" else ""
+    status, _, body = request_local(FIXTURE, "/__reset?legacy=" + ("1" if legacy else "0") + size, "POST", b"{}")
     assert status == 200, body.decode()
     return json.loads(body)
 
@@ -96,6 +96,8 @@ def make_worker_router(requests, faults):
         entry = {"method": request.method, "path": target,
                  "bytes": len(request.post_data_buffer or b"")}
         requests.append(entry)
+        if request.method == "PUT" and target == "/user-data" and "expired" in faults:
+            headers["authorization"] = "Bearer " + faults.pop("expired")
         if request.method == "PUT" and target == "/user-data" and faults.pop("fail", False):
             route.abort()
             return
@@ -132,7 +134,7 @@ def run():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", args=["--disable-background-networking"])
         for width, height in [(1440, 1000), (390, 844)]:
-            fixture = reset_fixture()
+            fixture = reset_fixture(legacy=True)
             faults = {}
             context = browser.new_context(viewport={"width": width, "height": height},
                                           timezone_id="UTC")
@@ -144,6 +146,15 @@ def run():
                                                       body=auth_stub(fixture["token"])))
             page = context.new_page()
             page.on("pageerror", lambda error: errors.append(str(error)))
+            page.clock.set_fixed_time(datetime(2026, 12, 16, 16, tzinfo=timezone.utc))
+            page.goto("https://" + BROWSER_HOST + "/private-banking", wait_until="domcontentloaded")
+            wait_ready(page)
+            page.evaluate("switchPage('dashboard')")
+            expect(page.locator("#display-balance")).to_have_text("$1,800.00")
+            expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,525.00")
+            page.evaluate("switchPage('calendar')")
+            expect(page.locator(".fc-hero")).to_contain_text("$2,240.00")
+            fixture = reset_fixture()
             started = perf_counter()
             page.goto("https://" + BROWSER_HOST + "/private-banking", wait_until="domcontentloaded")
             wait_ready(page)
@@ -152,6 +163,22 @@ def run():
             workspace_bytes = next(entry["responseBytes"] for entry in reversed(requests)
                                    if entry["method"] == "GET" and entry["path"] == "/user-data")
             page.evaluate("switchPage('dashboard')")
+            expect(page.locator("#display-balance")).to_have_text("$1,800.00")
+            expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,525.00")
+            page.evaluate("switchPage('calendar')")
+            expect(page.locator(".fc-hero")).to_contain_text("$2,240.00")
+            page.evaluate("switchPage('credit-debt')")
+            logo = page.locator('#view-credit-debt img[src^="data:image/png"]')
+            expect(logo.first).to_be_visible()
+            assert logo.first.evaluate("(img) => img.complete && img.naturalWidth === 1")
+            page.evaluate("switchPage('dashboard')")
+            page.locator("#open-buffer-btn").click()
+            page.locator("#buffer-input").fill("125.25")
+            page.locator("#form-buffer button[type=submit]").click()
+            expect(page.locator("#guest-save-status")).to_have_text("All changes saved")
+            expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,474.75")
+            saved_budget = json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])
+            assert saved_budget["emergencyBuffer"] == 125.25
             page.locator("#guest-pay-open").click()
             page.locator("#guest-pay-name").fill("Synthetic overtime")
             page.locator("#guest-pay-amount").fill("135.79")
@@ -185,6 +212,63 @@ def run():
                 insights.locator("[data-changes] button").first.click()
             assert correction.value.status == 200
             assert len(correction.value.request.post_data_buffer or b"") < 2000
+            page.evaluate("switchPage('dashboard')")
+            page.locator("#guest-tax-center-open").click()
+            page.get_by_role("button",name="2026 tax planning").click()
+            tax = page.locator('dialog[aria-labelledby="guest-tax-planning-title"]')
+            tax.get_by_label("Federal paid ($)").first.fill("123.45")
+            tax.get_by_label("State paid ($)").first.fill("42.10")
+            tax.get_by_role("button",name="Save payment totals").click()
+            expect(tax.locator("[data-save-status]")).to_contain_text("saved",ignore_case=True)
+            saved_tax = fixture_state()["records"]["flowpay_guest_v2:tax-estimated-payments-2026"]
+            assert json.loads(saved_tax)[0] == {"federal":12345,"state":4210}
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            page.evaluate("switchPage('returns-refunds')")
+            page.locator("#view-returns-refunds [data-add]").click()
+            page.locator("#return-editor-name").fill("Synthetic backpack")
+            page.locator("#return-editor-price").fill("53.21")
+            page.locator("dialog[open]").last.get_by_role("button",name="Save",exact=True).click()
+            expect(page.locator("#return-editor-name")).not_to_be_visible()
+            saved_returns = json.loads(fixture_state()["records"]["flowpay_guest_v2:returns-v1"])
+            assert [(purchase["name"],purchase["price"]) for purchase in saved_returns["purchases"]] == [("Synthetic backpack",5321)]
+            if page.locator("#view-money-map").count():
+                page.evaluate("switchPage('money-map')")
+                planning = page.locator("#view-money-map")
+                planning.get_by_text("Add or edit goal",exact=True).click()
+                goal = planning.locator("form").filter(has=page.get_by_label("Goal name",exact=True))
+                goal.get_by_label("Goal name").fill("Synthetic appliance reserve")
+                goal.get_by_label("Target ($)",exact=True).fill("300.00")
+                goal.get_by_label("Already saved ($)").fill("25.00")
+                goal.get_by_label("Monthly contribution ($)").fill("50.00")
+                faults["fail"] = True
+                goal.get_by_role("button",name="Save",exact=True).click()
+                expect(planning.locator("p[role=status]").first).to_contain_text("Unable to confirm")
+                get_budget = lambda: json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])
+                assert len(get_budget()["moneyPlanning"]["goals"]) == 1
+                assert page.evaluate("privateConfirmSave()")
+                assert get_budget()["moneyPlanning"]["goals"][-1]["target"] == 30000
+                page.evaluate("switchPage('upkeep')")
+                upkeep = page.locator("#view-upkeep")
+                upkeep.get_by_text("Add or edit asset",exact=True).click()
+                asset = upkeep.locator("form").filter(has=page.get_by_label("Asset name",exact=True))
+                asset.get_by_label("Asset name",exact=True).fill("Synthetic air filter")
+                asset.get_by_label("Purchase price ($)",exact=True).fill("39.95")
+                asset.get_by_role("button",name="Save",exact=True).click()
+                expect(upkeep.locator("p[role=status]").first).to_have_text("Asset saved.")
+                assert get_budget()["moneyPlanning"]["assets"][-1]["price"] == 3995
+            page.evaluate("switchPage('credit-debt')")
+            page.locator("#view-credit-debt").get_by_role("button",name="Record payment",exact=True).click()
+            debt_editor = page.get_by_role("dialog",name="Record debt payment")
+            debt_editor.locator('input[name="reference"]').fill("synthetic-payment")
+            debt_editor.locator('input[name="principal"]').fill("1.23")
+            debt_editor.locator('input[name="interest"]').fill("0.17")
+            debt_editor.get_by_role("button",name="Save",exact=True).click()
+            page.locator(".flowpay-confirmation[open] button[value=confirm]").click()
+            expect(debt_editor).not_to_be_visible()
+            debt = json.loads(fixture_state()["records"]["flowpay_guest_v2:credit-debt-v1"])["accounts"][0]
+            assert debt["balance"] == 197
+            assert [(row["principal"],row["interest"]) for row in debt["events"]] == [(123,17)]
             legacy_status = page.evaluate("""async token => {
               const response=await fetch('https://worker.example/user-data',{
                 method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
@@ -202,6 +286,7 @@ def run():
             expect(page.locator("#guest-save-status")).to_have_text("All changes saved")
             assert sum(row["name"] == "Synthetic lunch" for row in manual_rows()) == 1
             page.evaluate("switchPage('calendar')")
+            expect(page.locator(".fc-hero")).to_contain_text("$2,333.12")
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)
             assert page.evaluate("state.manualTransactions.some(row => row.name === 'Synthetic lunch')")
@@ -215,6 +300,9 @@ def run():
             assert undo.value.status == 200
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)
+            page.evaluate("switchPage('dashboard')")
+            expect(page.locator("#display-balance")).to_have_text("$1,800.00")
+            expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,474.75")
             assert not page.evaluate("state.finance.entries.some(([id]) => id === 's:statement-seed')")
             status, _, _ = request_local(FIXTURE, "/__bump", "POST", b"{}")
             assert status == 200
@@ -225,7 +313,25 @@ def run():
             assert len(writes) == 3 and writes[0] == writes[1] and max(writes) < 2000, writes
             assert page.evaluate("state.paychecks.filter(row => row.name === 'Synthetic overtime').length") == 1
             assert page.evaluate("state.bills.some(row => row.name === 'Synthetic utility')")
-            observations.append({"width": width, "recurringBillSaved": True, "manualSaveBytes": writes[:2], "paycheckSaved": True,
+            if not page.locator('#private-logout').is_visible():
+                page.locator('#btn-settings').click()
+            page.locator("#private-logout").click()
+            dialog = page.locator(".flowpay-confirmation[open]")
+            expect(dialog).to_contain_text("Changes are still unsaved")
+            dialog.get_by_role("button", name="Cancel").click()
+            expect(page.locator("html")).to_have_attribute("data-banking-authorized", "true")
+            faults["expired"] = fixture["expiredToken"]
+            with page.expect_response(lambda response: response.url.endswith("/user-data") and
+                                      response.request.method == "PUT") as expired:
+                assert not page.evaluate("privateConfirmSave()")
+            assert expired.value.status == 401
+            expect(page.locator('html[data-banking-authorized=true]')).to_have_count(0)
+            expect(page.locator("#private-content")).not_to_be_visible()
+            assert not any(row["name"] == "Stale draft" for row in manual_rows())
+            page.reload(wait_until="domcontentloaded")
+            wait_ready(page)
+            assert page.evaluate("state.manualTransactions.some(row => row.name === 'Synthetic lunch')")
+            observations.append({"expiredTokenRejected": True, "signOutCancelled": True, "width": width, "recurringBillSaved": True, "manualSaveBytes": writes[:2], "paycheckSaved": True,
                                  "staleRejected": True, "readyMs": ready_ms, "workspaceBytes": workspace_bytes})
             context.close()
         browser.close()

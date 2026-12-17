@@ -1529,6 +1529,9 @@ test('targeted finance API authenticates, writes one correction and rejects stal
     return model.coreWorkspacePatch(current,{...current,[debtKey]:JSON.stringify(debt)});
   };
   const saveLogo=logo=>f.real('/user-data','PUT',{revision:8,...logoPatch(logo),financeProtocol:2},aal2Token,attachments);
+  const disabledReference=await f.real('/user-data','PUT',{revision:8,...logoPatch(reference),financeProtocol:2},aal2Token,config);
+  assert.equal(disabledReference.status,503);
+  assert.ok(model.sameCoreWorkspace(current,(await read()).body.data.records));
   assert.equal((await saveLogo('fp-attachment:'+crypto.randomUUID())).status,409);
   assert.equal((await saveLogo(reference)).status,200);
   assert.equal(JSON.parse((await read()).body.data.records[debtKey]).accounts[0].appearance.logo,reference);

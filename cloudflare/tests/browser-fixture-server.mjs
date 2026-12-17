@@ -21,11 +21,11 @@ const quarterKey = 'flowpay_guest_v2:tax-estimated-payments-2026';
 const keys = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
 const jwk = {...await crypto.subtle.exportKey('jwk', keys.publicKey), kid: 'local-test', alg: 'ES256', use: 'sig'};
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-async function accessToken() {
+async function accessToken(expired=false) {
   const now = Math.floor(Date.now() / 1000);
   const text = encode({alg: 'ES256', kid: 'local-test'}) + '.' + encode({
     sub: OWNER, iss: ISSUER, aud: 'authenticated', role: 'authenticated', is_anonymous: false,
-    session_id: SESSION, iat: now, exp: now + 3600, aal: 'aal2',
+    session_id: SESSION, iat: expired ? now - 120 : now, exp: expired ? now - 60 : now + 3600, aal: 'aal2',
     amr: [{method: 'password', timestamp: now - 1}, {method: 'totp', timestamp: now}]
   });
   return text + '.' + Buffer.from(await crypto.subtle.sign(
@@ -59,8 +59,9 @@ function seedWorkspace(statementRows) {
       version: 1,
       goals: [{id: 'goal-seed', name: 'Emergency fund', target: 100000, saved: 10000, monthly: 5000}],
       assets: [{id: 'asset-seed', name: 'Laptop', category: 'Electronics', price: 80000, replacement: 80000,
-        usage: 0, life: 4, annualUses: 0, annualCosts: 0}],
-      tasks: [{id: 'task-seed', assetId: 'asset-seed', name: 'Replace battery', mode: 'date', complete: false}],
+        usage: 0, life: 4, annualUses: 0, annualCosts: 0,make:'',model:'',condition:'',
+        warranty:'',receipt:'synthetic receipt reference',notes:'',warrantyEnds:'',supportEnds:'',purchased:''}],
+      tasks: [{id: 'task-seed', assetId: 'asset-seed', name: 'Replace battery', mode: 'date', due:'2026-12-31', cost:5000, at:0, interval:0, reference:'', complete: false}],
       services: [], quotes: [], reserves: [], scenarios: []
     },
     finance: {
@@ -75,13 +76,12 @@ function seedWorkspace(statementRows) {
       description:'Synthetic merchant '+index,signedCents:-(500+index%110),kind:'store',employer:''});
   }
   const debt = {accounts: [{id: 'debt-seed', name: 'Synthetic card', balance: 320, limit: 1000,
-    dueDate: '2026-12-28', minimum: 25, logo: '', appearance: {},
-    events: [], history: []}]};
+    dueDate: '2026-12-28', minimum: 25, logo: '',
+    events: [], history: [], type:'Credit card',
+    appearance:{logoChoice:'custom',logo:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/f4sAAAAASUVORK5CYII='}}],
+    assets:[],scores:[],snapshots:[]};
   const returns = {warningDays: 14, purchases: []};
-  const quarters = [
-    {id: 'q1', quarter: 1, paid: 0, year: 2026}, {id: 'q2', quarter: 2, paid: 0, year: 2026},
-    {id: 'q3', quarter: 3, paid: 0, year: 2026}, {id: 'q4', quarter: 4, paid: 0, year: 2026}
-  ];
+  const quarters = Array.from({length:4},()=>({federal:0,state:0}));
   return JSON.stringify({records: {
     [budgetKey]: JSON.stringify(budget),
     [debtKey]: JSON.stringify(debt),
@@ -90,7 +90,7 @@ function seedWorkspace(statementRows) {
   }});
 }
 
-async function reset(statementRows=0) {
+async function reset(statementRows=0, legacy=false) {
   const {sql, db} = localD1();
   sql.exec(readFileSync(new URL('../production-banking-schema.sql', import.meta.url), 'utf8'));
   for (const name of ['0001_webhook_receipts.sql', '0002_webhook_sync_jobs.sql', '0003_sync_reconnect_state.sql',
@@ -110,8 +110,10 @@ async function reset(statementRows=0) {
   sql.prepare(`INSERT INTO bank_transactions (id,account_id,amount,transaction_date,merchant_name,description,pending,currency)
     VALUES (?,?,?,?,?,?,?,?)`).run('bank-purchase', 'account-synthetic', -25, '2026-12-14', 'Book Store', 'Card purchase', 0, 'USD');
   sql.prepare("INSERT INTO user_consents VALUES (?,?,'bank_connection','test',CURRENT_TIMESTAMP,NULL,NULL)").run('consent-synthetic', OWNER);
-  await stageMigration(db, identity, {source, revision: 3}, {requireFence: true});
-  await freezeLegacy(db, identity, 3);
+  if(!legacy){
+    await stageMigration(db, identity, {source, revision: 3}, {requireFence: true});
+    await freezeLegacy(db, identity, 3);
+  }
   db.withSession = () => db;
   const bucket = memoryBucket();
   const env = {
@@ -120,14 +122,14 @@ async function reset(statementRows=0) {
     BANKING_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture', PLAID_ENV: 'production',
     PLAID_CLIENT_ID: 'test', PLAID_SECRET: 'test', TOKEN_ENCRYPTION_KEY: '00'.repeat(32),
     BANKING_FRONTEND_ORIGIN: FRONTEND, BANKING_SELF_SERVICE_APPROVAL: 'true',
-    ENABLE_PRODUCTION_BANKING: 'false', ENABLE_FINANCE_RECORD_STORAGE: 'true',
-    ENABLE_PRIVATE_ATTACHMENTS: 'true', BANKING_ATTACHMENTS: bucket,
+    ENABLE_PRODUCTION_BANKING: 'false', ENABLE_FINANCE_RECORD_STORAGE: legacy?'false':'true',
+    ENABLE_PRIVATE_ATTACHMENTS: 'false', BANKING_ATTACHMENTS: bucket,
     PLAID_WEBHOOK_URL: 'https://worker.example/plaid-webhook',
     PLAID_REDIRECT_URI: FRONTEND + '/private-banking'
   };
   state?.sql.close();
   state = {sql, db, env};
-  return {token, owner: OWNER, session: SESSION};
+  return {token, expiredToken:await accessToken(true), owner: OWNER, session: SESSION};
 }
 
 let state;
@@ -160,7 +162,7 @@ const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://127.0.0.1');
     if (url.pathname === '/__reset' && request.method === 'POST') {
-      const fixture = await reset(url.searchParams.get("size")==="4500"?4500:0);
+      const fixture = await reset(url.searchParams.get("size")==="4500"?4500:0,url.searchParams.get("legacy")==="1");
       response.writeHead(200, {'content-type': 'application/json'});
       response.end(JSON.stringify(fixture));
       return;
