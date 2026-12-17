@@ -175,7 +175,7 @@ document.addEventListener('DOMContentLoaded',()=>queueMicrotask(()=>{
   state.statementTransactions=[...stored(),...selected];
   if(window.privateStatementImportFits&&!window.privateStatementImportFits()){
    state=before;
-   status('This import would exceed the private workspace storage limit.');
+   status('This selection is too large to save at once. Select fewer rows and try again.');
    return;
   }
   if(!guestPersistPayChange(before)){status('Could not save this import. No records were added.');return;}

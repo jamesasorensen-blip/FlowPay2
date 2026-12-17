@@ -72,7 +72,7 @@ export async function readHistory(db, identity, before=Number.MAX_SAFE_INTEGER, 
   }
   const {results} = await db.prepare(`
     SELECT current.sequence,current.payload,EXISTS (
-      SELECT 1 FROM fp_finance_event AS undo
+      SELECT 1 FROM fp_finance_event AS undo INDEXED BY fp_finance_undo_target
       WHERE undo.workspace=current.workspace AND undo.owner=current.owner
       AND json_extract(undo.payload,'$.op')='undo' AND json_extract(undo.payload,'$.target')=current.id
     ) AS undone FROM fp_finance_event AS current WHERE current.workspace=? AND current.owner=? AND current.sequence<?

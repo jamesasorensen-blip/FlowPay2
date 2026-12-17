@@ -1477,9 +1477,75 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   assert.deepEqual(oneAsset.changes.map(({kind,id})=>[kind,id]),[['planning:assets','asset-1']]);
   assert.equal((await post(5,oneAsset)).status,200);
   assert.ok(model.sameCoreWorkspace(edited,(await read()).body.data.records));
+  const settingsKey='flowpay_guest_v2:activity-tab-collapsed';
+  const preferences={...edited,[settingsKey]:'true'};
+  const settingsPatch=model.coreWorkspacePatch(edited,preferences);
+  assert.equal(settingsPatch.changes.length,0);
+  assert.deepEqual(settingsPatch.workspaceChanges,[[settingsKey,'true']]);
+  assert.equal((await post(6,settingsPatch)).status,200);
+  assert.ok(model.sameCoreWorkspace(preferences,(await read()).body.data.records));
+  assert.equal(f.sql.prepare('SELECT data_json FROM fp_residual_workspace WHERE owner=?').get(A).data_json,'{"records":{}}');
   assert.equal((await f.real('/user-data')).status,503);
   assert.equal(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json,source);
   await assert.rejects(rollbackBeforeWrites(f.db,identity),/reviewed reconciliation/);
   assert.equal(f.externalCalls(),0);
  }finally{f.close();}
+});
+
+if(process.env.FLOWPAY_STORAGE_BENCHMARK==='true')test('authenticated record storage benchmark',async()=>{
+  const f=fixture(true);
+  try{
+    const {readFileSync}=await import('node:fs');
+    const {stageMigration,freezeLegacy}=await import('../local-record-storage/migration.mjs');
+    f.sql.exec(readFileSync(new URL('../local-record-storage/schema.sql',import.meta.url),'utf8'));
+    f.sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
+    const key='flowpay_guest_v2:budget';
+    const rows=(count,make)=>Array.from({length:count},(_,index)=>make(index));
+    const budget={balance:1000,bills:rows(120,i=>({id:'bill-'+i,amount:50})),
+      paychecks:rows(260,i=>({id:'paycheck-'+i,amount:1500})),
+      statementTransactions:rows(4500,i=>({id:'csv-'+i,signedCents:-500,date:'2026-12-01'})),
+      moneyPlanning:{version:1,goals:rows(50,i=>({id:'goal-'+i,target:1000})),
+        assets:rows(100,i=>({id:'asset-'+i,name:'Fictional asset'}))}};
+    const source=JSON.stringify({records:{[key]:JSON.stringify(budget),
+      'flowpay_guest_v2:credit-debt-v1':JSON.stringify({accounts:rows(40,i=>({id:'debt-'+i,balance:900,events:[]}))})}});
+    const identity={workspace:'private-banking',owner:A};
+    f.sql.prepare('UPDATE user_data SET data_json=? WHERE user_id=?').run(source,A);
+    const migrationStart=performance.now();
+    await stageMigration(f.db,identity,{source,revision:1},{requireFence:true});
+    await freezeLegacy(f.db,identity,1);
+    const migrationMs=performance.now()-migrationStart;
+    const config={ENABLE_FINANCE_RECORD_STORAGE:'true',ENABLE_PRODUCTION_BANKING:'false'};
+    let statements=0;
+    const prepare=f.db.prepare.bind(f.db);
+    f.db.prepare=(...args)=>{statements++;return prepare(...args);};
+    const call=(...args)=>f.real(...args,aal2Token,config);
+    let measured=performance.now(),previous=0,requestBytes=0;
+    const checkpoints=new Set([1000,5000,10000,25000]);
+    for(let index=1;index<=25000;index++){
+      const id='bench-'+String(index).padStart(5,'0');
+      const body={id,changes:[{kind:'override',id,revision:0,value:{type:'expense'}}],
+        event:{v:1,id,op:'change',time:'2026-12-16T14:00:00Z'}};
+      requestBytes=Buffer.byteLength(JSON.stringify(body));
+      const saved=await call('/finance-records','POST',body);
+      assert.equal(saved.status,200);
+      if(!checkpoints.has(index))continue;
+      const saveMeanMs=(performance.now()-measured)/(index-previous);
+      const statementsPerSave=statements/(index-previous);
+      const historyStart=performance.now();
+      const history=await call('/finance-history','GET',undefined);
+      assert.equal(history.status,200);
+      assert.equal(history.body.events.length,50);
+      const historyMs=performance.now()-historyStart;
+      const readStart=performance.now();
+      const workspace=await call('/user-data','GET',undefined);
+      assert.equal(JSON.parse(workspace.body.data.records[key]).statementTransactions.length,4500);
+      const workspaceReadMs=performance.now()-readStart;
+      const dbBytes=f.sql.prepare('PRAGMA page_count').get().page_count*f.sql.prepare('PRAGMA page_size').get().page_size;
+      console.log(JSON.stringify({corrections:index,requestBytes,dbBytes,migrationMs,saveMeanMs,statementsPerSave,historyMs,workspaceReadMs}));
+      statements=0;
+      previous=index;
+      measured=performance.now();
+    }
+    assert.equal(f.externalCalls(),0);
+  }finally{f.close();}
 });

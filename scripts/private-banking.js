@@ -119,10 +119,12 @@
     finally { busy = false; root.removeAttribute('aria-busy'); }
   }
   window.privateStatementImportFits = () => {
-    if(coreRecords)return true;
     const key = 'flowpay_guest_v2:budget';
     const records = workspaceRecords();
-    records[key] = JSON.stringify(state);
+    const budget={...state};
+    if(financeRecords)delete budget.finance;
+    records[key] = JSON.stringify(budget);
+    if(coreRecords)return saveQueue?.fits(records,480*1024)??false;
     return model.workspaceDataBytes(records) <= 480 * 1024;
   };
   function workspaceRecords(){

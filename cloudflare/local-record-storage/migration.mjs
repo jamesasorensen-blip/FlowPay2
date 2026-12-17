@@ -1,5 +1,5 @@
 import model from '../../scripts/private-banking-model.js';
-import {seedCoreWorkspace} from './core-workspace.mjs';
+import {seedCoreWorkspace,splitSupportingRecords} from './core-workspace.mjs';
 import {digest} from './finance.mjs';
 
 const chunkLength = 16000;
@@ -127,7 +127,7 @@ export async function freezeLegacy(db, identity, sourceRevision) {
   delete budget.finance;
   residual.records[key]=JSON.stringify(budget);
   const split=model.splitCoreWorkspace(residual.records);
-  residual.records=split.records;
+  const supporting=splitSupportingRecords(split.records);
   // Install the fence and seed the residual store in the same transaction.
   await db.batch([
     db.prepare(`
@@ -136,12 +136,12 @@ export async function freezeLegacy(db, identity, sourceRevision) {
       AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=1)
       ON CONFLICT(owner) DO NOTHING
     `).bind(identity.workspace,identity.owner,source,revision,identity.workspace,identity.owner),
-    seedCoreWorkspace(db,[identity.workspace,identity.owner],split.rows),
+    seedCoreWorkspace(db,[identity.workspace,identity.owner],[...split.rows,...supporting]),
     db.prepare(`
       INSERT INTO fp_residual_workspace(workspace,owner,data_json,revision)
       SELECT workspace,owner,?,? FROM fp_legacy_fence WHERE workspace=? AND owner=?
       ON CONFLICT(workspace,owner) DO NOTHING
-    `).bind(JSON.stringify(residual),revision,identity.workspace,identity.owner)
+    `).bind('{"records":{}}',revision,identity.workspace,identity.owner)
   ]);
   const fence=await db.prepare('SELECT workspace FROM fp_legacy_fence WHERE owner=?').bind(identity.owner).first();
   if(fence?.workspace!==identity.workspace)throw Error('Legacy source changed before cutover');
