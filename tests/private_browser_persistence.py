@@ -397,7 +397,9 @@ def run():
             assert any(row["name"] == "Stale draft" for row in manual_rows())
             assert page.evaluate("state.manualTransactions.some(row => row.name === 'Stale draft')")
             assert page.evaluate("state.manualTransactions.some(row => row.name === 'Synthetic lunch')")
-            page.locator("#modal-settings .close-modal-btn").click()
+            settings_close = page.locator("#modal-settings .close-modal-btn")
+            if settings_close.is_visible():
+                settings_close.click()
             page.evaluate("switchPage('returns-refunds')")
             purchase = page.locator("#view-returns-refunds [data-guest-action-card]").filter(has_text="Synthetic backpack")
             purchase.get_by_role("button", name="Start return").click()
