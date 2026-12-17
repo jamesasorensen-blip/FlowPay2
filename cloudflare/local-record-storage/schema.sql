@@ -24,7 +24,7 @@ CREATE TABLE fp_residual_workspace (
 CREATE TABLE fp_core_record (
   workspace TEXT NOT NULL,
   owner TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK(kind IN ('manualTransactions','statementTransactions','bills','paychecks','debtAccounts','debtEvents',
+  kind TEXT NOT NULL CHECK(kind IN ('manualTransactions','statementTransactions','bills','paychecks','debtAccounts','debtEvents','debtHistory','returnCases','returnReceipts',
     'returnPurchases','taxQuarter','planning:goals','planning:assets','planning:tasks','planning:services',
     'planning:quotes','planning:reserves','planning:scenarios','budgetField','workspaceField')),
   id TEXT NOT NULL,
@@ -37,7 +37,7 @@ CREATE INDEX fp_core_order ON fp_core_record(workspace,owner,kind,position,id);
 CREATE TRIGGER fp_core_debt_links BEFORE UPDATE ON fp_residual_workspace
 WHEN EXISTS (
   SELECT 1 FROM fp_core_record AS event
-  WHERE event.workspace=NEW.workspace AND event.owner=NEW.owner AND event.kind='debtEvents'
+  WHERE event.workspace=NEW.workspace AND event.owner=NEW.owner AND event.kind IN ('debtEvents','debtHistory')
     AND NOT EXISTS (
       SELECT 1 FROM fp_core_record AS account
       WHERE account.workspace=event.workspace AND account.owner=event.owner
@@ -45,6 +45,20 @@ WHEN EXISTS (
     )
 )
 BEGIN SELECT RAISE(ABORT,'FP_ORPHAN_DEBT_EVENT'); END;
+
+CREATE TRIGGER fp_core_return_links BEFORE UPDATE ON fp_residual_workspace
+WHEN EXISTS (
+  SELECT 1 FROM fp_core_record AS child
+  WHERE child.workspace=NEW.workspace AND child.owner=NEW.owner AND child.kind IN ('returnCases','returnReceipts')
+    AND NOT EXISTS (
+      SELECT 1 FROM fp_core_record AS parent
+      WHERE parent.workspace=child.workspace AND parent.owner=child.owner
+        AND parent.kind=CASE child.kind WHEN 'returnCases' THEN 'returnPurchases' ELSE 'returnCases' END
+        AND parent.id=CASE child.kind WHEN 'returnCases' THEN json_extract(child.value,'$.purchaseId')
+          ELSE json_extract(child.value,'$.caseId') END
+    )
+)
+BEGIN SELECT RAISE(ABORT,'FP_ORPHAN_RETURN_RECORD'); END;
 
 CREATE TRIGGER fp_core_tax_quarters BEFORE UPDATE ON fp_residual_workspace
 WHEN (SELECT count(*) FROM fp_core_record
@@ -168,4 +182,21 @@ CREATE TABLE fp_legacy_chunk (
   part INTEGER NOT NULL,
   value TEXT NOT NULL,
   PRIMARY KEY(workspace,owner,stream,part)
+) WITHOUT ROWID;
+CREATE TABLE fp_statement_import (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  id TEXT NOT NULL,
+  total INTEGER NOT NULL CHECK(total BETWEEN 1 AND 5000),
+  revision INTEGER,
+  PRIMARY KEY(workspace,owner,id)
+) WITHOUT ROWID;
+
+CREATE TABLE fp_statement_import_chunk (
+  workspace TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  id TEXT NOT NULL,
+  part INTEGER NOT NULL CHECK(part BETWEEN 0 AND 49),
+  payload TEXT NOT NULL CHECK(json_valid(payload)),
+  PRIMARY KEY(workspace,owner,id,part)
 ) WITHOUT ROWID;

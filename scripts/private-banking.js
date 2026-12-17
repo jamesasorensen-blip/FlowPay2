@@ -105,6 +105,7 @@
     ready = false;
     sessionGeneration++;
     document.querySelector('.flowpay-confirmation[open]')?.close('cancel');
+    privateAttachments=false;attachmentCache.clear();
     coreRecords=false;financeRecords=false;financeCursor=null;financeSaving=false;financeError=false;financeRevisions.clear();
     saveQueue?.close();saveQueue=null;drafts.clear();updateSaveStatus();
     delete document.documentElement.dataset.bankingAuthorized;
@@ -124,6 +125,66 @@
     try { await action(); }
     catch (error) { status(error.message || 'Unable to complete this request.'); }
     finally { busy = false; root.removeAttribute('aria-busy'); }
+  }
+  let privateAttachments=false;
+  const attachmentCache=new Map();
+  const attachmentPrefix='fp-attachment:';
+  window.privateStoreImage=async(value,purpose)=>{
+    if(!privateAttachments)return value;
+    const match=/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/.exec(value);
+    if(!match)throw Error('Unsupported private image');
+    const generation=sessionGeneration;
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(purpose+':'+value));
+    const hex=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const id=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20,32)].join('-');
+    await api('/workspace-attachment?id='+id,'POST',{type:match[1],base64:match[2],purpose});
+    if(generation!==sessionGeneration)throw Error('Sign in to save the image');
+    attachmentCache.set(id,Promise.resolve(value));
+    return attachmentPrefix+id;
+  };
+  window.privateShowImage=(element,value)=>{
+    if(!value.startsWith(attachmentPrefix)){element.src=value;return;}
+    if(!privateAttachments)return;
+    const id=value.slice(attachmentPrefix.length),generation=sessionGeneration;
+    if(!attachmentCache.has(id)){
+      attachmentCache.set(id,api('/workspace-attachment?id='+encodeURIComponent(id)).then(({type,base64})=>{
+        if(!/^image\/(?:jpeg|png|webp)$/.test(type))throw Error('Unsupported private image');
+        return 'data:'+type+';base64,'+base64;
+      }).catch(()=>{attachmentCache.delete(id);return null;}));
+    }
+    void attachmentCache.get(id).then(url=>{if(url&&generation===sessionGeneration)element.src=url;});
+  };
+  window.privatePrepareStatementImport=async rows=>{
+    if(!coreRecords)return rows;
+    const values=rows.map(({date,description,signedCents,kind,employer})=>({date,description,signedCents,kind,employer}));
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(values)));
+    const id=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    return values.map((row,index)=>({...row,id:'statement-'+id+'-'+index}));
+  };
+  async function putCoreWorkspace(revision,payload){
+    if(!payload.statementImport)return api('/user-data','PUT',{revision,...payload,financeProtocol:2});
+    for(const chunk of payload.chunks){
+      const progress=await api('/user-data','PUT',{financeProtocol:2,statementImport:chunk});
+      if(progress.revision!=null)return progress;
+      window.dispatchEvent(new CustomEvent('private-statement-progress',{detail:progress.received}));
+    }
+    return api('/user-data','PUT',{financeProtocol:2,statementImport:{...payload.statementImport,revision}});
+  }
+  window.privatePrepareStatementImport=async rows=>{
+    if(!coreRecords)return rows;
+    const values=rows.map(({date,description,signedCents,kind,employer})=>({date,description,signedCents,kind,employer}));
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(values)));
+    const id=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    return values.map((row,index)=>({...row,id:'statement-'+id+'-'+index}));
+  };
+  async function putCoreWorkspace(revision,payload){
+    if(!payload.statementImport)return api('/user-data','PUT',{revision,...payload,financeProtocol:2});
+    for(const chunk of payload.chunks){
+      const progress=await api('/user-data','PUT',{financeProtocol:2,statementImport:chunk});
+      if(progress.revision!=null)return progress;
+      window.dispatchEvent(new CustomEvent('private-statement-progress',{detail:progress.received}));
+    }
+    return api('/user-data','PUT',{financeProtocol:2,statementImport:{...payload.statementImport,revision}});
   }
   window.privateStatementImportFits = () => {
     const key = 'flowpay_guest_v2:budget';
@@ -361,14 +422,15 @@
     loadGuestBudget();
     financeRecords=saved.financeRecords===true;
     coreRecords=saved.coreRecords===true;
+    privateAttachments=coreRecords&&saved.privateAttachments===true;
     if(financeRecords)await loadPrivateFinance(generation);
     if(generation!==sessionGeneration)return;
     document.dispatchEvent(new Event('guest-budget-loaded'));
     ready = true;
     saveQueue?.close();
     saveQueue=model.workspaceSaveQueue({revision:saved.revision,baseline:coreRecords&&config.preview&&saved.revision===0?{}:workspaceRecords(),snapshot:workspaceRecords,
-      ...(coreRecords?{prepare:model.coreWorkspacePatch,matches:model.sameCoreWorkspace}:{}),
-      put:(revision,records,payload)=>api('/user-data','PUT',coreRecords?{revision,...payload,financeProtocol:2}:
+      ...(coreRecords?{prepare:model.prepareCoreSave,matches:model.sameCoreWorkspace}:{}),
+      put:(revision,records,payload)=>coreRecords?putCoreWorkspace(revision,payload):api('/user-data','PUT',
         {revision,data:{records},...(financeRecords?{financeProtocol:1}:{})}),read:()=>api('/user-data'),change:updateSaveStatus});
     document.documentElement.dataset.bankingAuthorized = 'true';
     field('content').hidden = false;

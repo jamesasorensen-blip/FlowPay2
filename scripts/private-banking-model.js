@@ -102,15 +102,26 @@
   const taxKey='flowpay_guest_v2:tax-estimated-payments-2026';
   const planningFields=['goals','assets','tasks','services','quotes','reserves','scenarios'];
   const planningKind=field=>'planning:'+field;
-  const coreKinds=[...coreCollections,'debtAccounts','debtEvents','returnPurchases','taxQuarter',...planningFields.map(planningKind)];
-  function debtEventId(accountId,eventId){return JSON.stringify([String(accountId),String(eventId)]);}
+  const coreKinds=[...coreCollections,'debtAccounts','debtEvents','debtHistory','returnPurchases','returnCases','returnReceipts','taxQuarter',...planningFields.map(planningKind)];
+  function childId(parent,id){return JSON.stringify([String(parent),String(id)]);}
+  const childRecords={
+    debtEvents:{parent:'accountId',key:'id'},
+    debtHistory:{parent:'accountId',key:'date'},
+    returnCases:{parent:'purchaseId',key:'id'},
+    returnReceipts:{parent:'caseId',key:'id'}
+  };
   function validCoreChangeId(change){
     if(change.kind==='taxQuarter')return /^[0-3]$/.test(change.id)&&change.position===Number(change.id);
-    if(change.kind==='debtEvents'){
-      const {accountId,event}=change.value;
-      return typeof accountId==='string'&&event?.id!=null&&debtEventId(accountId,event.id)===change.id;
+    if(Object.hasOwn(childRecords,change.kind)){
+      const {parent,key}=childRecords[change.kind];
+      const value=change.value;
+      return typeof value[parent]==='string'&&value.event?.[key]!=null&&
+        childId(value[parent],value.event[key])===change.id&&
+        (change.kind!=='returnCases'||!Object.hasOwn(value.event,'receipts'));
     }
-    return String(change.value.id)===change.id&&(change.kind!=='debtAccounts'||!Object.hasOwn(change.value,'events'));
+    return String(change.value.id)===change.id&&
+      (change.kind!=='debtAccounts'||!['events','history'].some(field=>Object.hasOwn(change.value,field)))&&
+      (change.kind!=='returnPurchases'||!Object.hasOwn(change.value,'returns'));
   }
   function hasCoreFields(records){
     const budget=JSON.parse(records[budgetKey]??'{}');
@@ -126,19 +137,24 @@
     function take(kind,collection,parent){
       if(!Array.isArray(collection))throw Error('Invalid collection');
       collection.forEach((record,position)=>{
-        const recordId=record?.id;
-        const id=parent===undefined?String(recordId):debtEventId(parent,recordId);
+        const recordId=record?.[childRecords[kind]?.key??'id'];
+        const id=parent===undefined?String(recordId):childId(parent,recordId);
         const key=JSON.stringify([kind,id]);
         if(!['number','string'].includes(typeof recordId)||!String(recordId)||id.length>320||ids.has(key)){
           throw Error('Invalid or duplicate record ID');
         }
         ids.add(key);
-        let value=record;
-        if(kind==='debtAccounts'){
-          take('debtEvents',record.events??[],id);
-          value={...record};
-          delete value.events;
-        }else if(parent!==undefined)value={accountId:parent,event:record};
+        const children={
+          debtAccounts:[['events','debtEvents'],['history','debtHistory']],
+          returnPurchases:[['returns','returnCases']],
+          returnCases:[['receipts','returnReceipts']]
+        }[kind]??[];
+        let value={...record};
+        for(const [field,childKind] of children){
+          take(childKind,record[field]??[],id);
+          delete value[field];
+        }
+        if(parent!==undefined)value={[childRecords[kind].parent]:parent,event:value};
         rows.push({kind,id,position,value});
       });
     }
@@ -175,15 +191,18 @@
   function restoreCoreWorkspace(records,rows){
     const budget=JSON.parse(records[budgetKey]??'{}');
     const debt=JSON.parse(records[debtKey]??'{}');
-    const accounts=[],events=new Map(),purchases=[],quarters=[];
+    const accounts=[],purchases=[],quarters=[];
+    const children=Object.fromEntries(Object.keys(childRecords).map(kind=>[kind,new Map()]));
+    const childrenOf=(kind,parent)=>children[kind].get(String(parent))??[];
     const planning=budget.moneyPlanning;
     if(planning)for(const field of planningFields)planning[field]=[];
     for(const kind of coreCollections)budget[kind]=[];
     for(const {kind,value} of rows){
-      if(kind==='debtEvents'){
-        const list=events.get(value.accountId)??[];
+      if(Object.hasOwn(childRecords,kind)){
+        const parent=value[childRecords[kind].parent];
+        const list=childrenOf(kind,parent);
         list.push(value.event);
-        events.set(value.accountId,list);
+        children[kind].set(parent,list);
       }else if(kind==='debtAccounts')accounts.push(value);
       else if(kind==='returnPurchases')purchases.push(value);
       else if(kind==='taxQuarter')quarters.push(value);
@@ -195,12 +214,13 @@
     }
     const result={...records,[budgetKey]:JSON.stringify(budget)};
     if(records[debtKey]!==undefined||accounts.length){
-      debt.accounts=accounts.map(account=>({...account,events:events.get(String(account.id))??[]}));
+      debt.accounts=accounts.map(account=>({...account,events:childrenOf('debtEvents',account.id),history:childrenOf('debtHistory',account.id)}));
       result[debtKey]=JSON.stringify(debt);
     }
     if(records[returnsKey]!==undefined||purchases.length){
       const returns=JSON.parse(records[returnsKey]??'{"warningDays":14}');
-      returns.purchases=purchases;
+      returns.purchases=purchases.map(purchase=>({...purchase,returns:childrenOf('returnCases',purchase.id)
+        .map(entry=>({...entry,receipts:childrenOf('returnReceipts',childId(purchase.id,entry.id))}))}));
       result[returnsKey]=JSON.stringify(returns);
     }
     if(quarters.length){
@@ -251,13 +271,31 @@
     };
     return sameJson(normalized(left),normalized(right));
   }
+  function prepareCoreSave(previous,next){
+    const patch=coreWorkspacePatch(previous,next);
+    if(patch.budgetChanges.length||patch.workspaceChanges.length||!patch.changes.length)return patch;
+    const match=/^statement-([a-f0-9]{64})-0$/.exec(patch.changes[0].id);
+    if(!match)return patch;
+    const id=match[1], rows=[];
+    const priorIds=new Set(splitCoreWorkspace(previous).rows.filter(row=>row.kind==='statementTransactions').map(row=>row.id));
+    for(const [index,change] of patch.changes.entries()){
+      if(change.kind!=='statementTransactions'||!change.value||change.id!=='statement-'+id+'-'+index||priorIds.has(change.id))return patch;
+      const {date,description,signedCents,kind,employer}=change.value;
+      rows.push({date,description,signedCents,kind,employer});
+    }
+    const chunks=[];
+    for(let offset=0;offset<rows.length;offset+=100)chunks.push({id,total:rows.length,part:chunks.length,rows:rows.slice(offset,offset+100)});
+    return {statementImport:{id,total:rows.length},chunks};
+  }
   function workspaceSaveQueue({revision, baseline, snapshot, put, read, change, prepare, matches=sameWorkspace}) {
     let confirmed=baseline, pending=null, closed=false, error=null;
     const changed=()=>!closed&&!sameWorkspace(snapshot(),confirmed);
     const status=()=>({pending:Boolean(pending), dirty:changed(), error});
     const report=()=>{if(!closed)change(status());};
     function payloadBytes(records,payload){
-      return payload===undefined?workspaceDataBytes(records):new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+      const bytes=value=>new TextEncoder().encode(JSON.stringify(value)).byteLength;
+      if(payload?.statementImport)return Math.max(...payload.chunks.map(bytes));
+      return payload===undefined?workspaceDataBytes(records):bytes(payload);
     }
     function fits(records,limit){
       try{return payloadBytes(records,prepare?.(confirmed,records))<=limit;}
@@ -309,7 +347,7 @@
     return {flush,status,report,fits,close(){closed=true;}};
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
-    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, validCoreChangeId, coreWorkspacePatch, sameCoreWorkspace};
+    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;
 })(globalThis);

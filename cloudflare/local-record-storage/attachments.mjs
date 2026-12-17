@@ -55,6 +55,10 @@ export function attachmentStorage(bucket) {
       }
       return {id,type,bytes:bytes.byteLength};
     },
+    async hasImage(identity,id,purpose){
+      const object=await bucket.head(blobKey(identity,id));
+      return object?.customMetadata?.purpose===purpose&&/^image\/(?:jpeg|png|webp)$/.test(object.httpMetadata?.contentType);
+    },
     read:(identity,id)=>bucket.get(blobKey(identity,id)),
     async remove(identity,id,isReferenced){
       const key=blobKey(identity,id);

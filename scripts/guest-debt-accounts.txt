@@ -77,11 +77,11 @@
       const heading=tag('div','','flowpay-debt-heading');
       const icon=tag('i','','fa-solid '+(isCard(a)?'fa-credit-card':'fa-landmark'));
       icon.setAttribute('aria-hidden','true');
-      const exactLogo=appearance?.logoChoice!=='none' && appearance?.logoChoice!=='brand' && debtLogo(appearance?.logo)?appearance.logo:
+      const exactLogo=appearance?.logoChoice!=='none' && appearance?.logoChoice!=='brand' && (debtLogo(appearance?.logo)||window.privateShowImage&&/^fp-attachment:[a-f0-9-]{36}$/.test(appearance?.logo??''))?appearance.logo:
         appearance?.logoChoice!=='none' && appearance?.logoChoice!=='custom' && window.privateCreditCards && brand.logo?'/private-assets/'+brand.logo:null;
       if(exactLogo){
         const img=tag('img','','flowpay-debt-logo');
-        img.src=exactLogo;
+        if(window.privateShowImage)window.privateShowImage(img,exactLogo);else img.src=exactLogo;
         img.alt=exactLogo.startsWith('data:')?'':brand.name;
         if(brand.name==='Capital One')img.classList.add('flowpay-debt-logo-light');
         heading.append(img);
@@ -276,12 +276,19 @@
           bitmap?.close();bitmap=null;zoom.disabled=true;file.value='';
           mode.value='automatic';direction.value='horizontal';darkness.value=55;logos.value='auto';drawPreview();
         }),
-        button('Save appearance',()=>{
+        button('Save appearance',async()=>{
           const current=book.accounts.find(row=>row.id===a.id);
           if(!current){error.textContent='This account is no longer available.';return;}
           if(!hex.checkValidity()){error.textContent='Enter a six-digit hex color.';return;}
-          try{if(put('accounts',{...current,appearance:draft}))dialog.close();}
+          const control=[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Save appearance');
+          control.disabled=true;
+          try{
+            const appearance={...draft};
+            if(window.privateStoreImage&&debtLogo(appearance.logo))appearance.logo=await window.privateStoreImage(appearance.logo,'debt-logo');
+            if(dialog.open&&put('accounts',{...current,appearance}))dialog.close();
+          }
           catch(e){error.textContent=e.message;}
+          finally{control.disabled=false;}
         }),button('Cancel',()=>dialog.close()));
       dialog.addEventListener('close',()=>{bitmap?.close();dialog.remove();},{once:true});
       document.body.append(dialog);drawPreview();dialog.showModal();

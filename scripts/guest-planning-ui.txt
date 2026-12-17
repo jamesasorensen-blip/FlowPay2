@@ -356,7 +356,9 @@ document.addEventListener('DOMContentLoaded',()=>{
     canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
     const photo=canvas.toDataURL('image/jpeg',.7);
     if(!model.validPhoto(photo))throw Error('Photo too large');
-    photoDraft=photo;photoStatus.textContent='Photo ready to save.';
+    const uploaded=window.privateStoreImage?await window.privateStoreImage(photo,'upkeep-photo'):photo;
+    if(revision!==photoRevision)return;
+    photoDraft=uploaded;photoStatus.textContent='Photo ready to save.';
    }finally{bitmap.close();}
   }catch{
    if(revision===photoRevision){photoInput.value='';photoStatus.textContent='Choose a JPEG, PNG, or WebP under 8 MB.';}
@@ -364,7 +366,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  photoInput.form.addEventListener('reset',()=>{photoStatus.textContent='';});
  function photoElement(asset,cls){
-  const img=make('img','',cls);img.alt='';img.src=asset.photo;return img;
+  const img=make('img','',cls);img.alt='';if(window.privateShowImage)window.privateShowImage(img,asset.photo);else img.src=asset.photo;return img;
  }
  const categoryPicker=make('div','','guest-plan-segment');
  categoryPicker.setAttribute('role','group');categoryPicker.setAttribute('aria-label','Asset category');

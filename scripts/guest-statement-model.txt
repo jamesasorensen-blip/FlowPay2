@@ -114,13 +114,18 @@ const guestStatements = (() => {
    Math.abs(row.signedCents)<=1_000_000_000&&choices(row.signedCents>0).some(([kind])=>kind===row.kind)&&
    typeof row.employer==='string'&&row.employer.length<=120&&(row.kind!=='payroll'||!!row.employer.trim());
  }
- function duplicate(row,state){
-  if((state.statementTransactions??[]).some(record=>fingerprint(record)===fingerprint(row)))return true;
-  if((state.manualTransactions??[]).some(record=>record.date===row.date&&
-   Math.round(record.amount*100)*(record.type==='expense'?-1:1)===row.signedCents&&normalize(record.name)===normalize(row.description)))return true;
-  return row.kind==='payroll'&&[...(state.paychecks??[]),...(state.taxHistory??[])].some(record=>
-   record.status==='received'&&record.date===row.date&&Math.round(record.amount*100)===row.signedCents);
+ function duplicateChecker(state){
+  const transactions=new Set((state.statementTransactions??[]).map(fingerprint));
+  for(const row of state.manualTransactions??[]){
+   transactions.add(fingerprint({date:row.date,description:row.name,
+    signedCents:Math.round(row.amount*100)*(row.type==='expense'?-1:1)}));
+  }
+  const paychecks=new Set([...(state.paychecks??[]),...(state.taxHistory??[])].filter(row=>row.status==='received')
+   .map(row=>JSON.stringify([row.date,Math.round(row.amount*100)])));
+  return row=>transactions.has(fingerprint(row))||
+   (row.kind==='payroll'&&paychecks.has(JSON.stringify([row.date,row.signedCents])));
  }
+ function duplicate(row,state){return duplicateChecker(state)(row);}
  function paycheck(row){
   return {id:row.id,name:row.employer,date:row.date,amount:row.signedCents/100,status:'received',
    statement:true,taxBreakdown:row.taxBreakdown};
@@ -130,5 +135,5 @@ const guestStatements = (() => {
    .map(row=>row.date+':'+Math.round(row.signedCents*100)));
   return (state.statementTransactions??[]).filter(row=>row.kind==='payroll'&&!known.has(row.date+':'+row.signedCents));
  }
- return {limit,choices,open,parse,classify,fingerprint,objectIsValid,duplicate,paycheck,payrollRows};
+ return {limit,choices,open,parse,classify,fingerprint,objectIsValid,duplicate,duplicateChecker,paycheck,payrollRows};
 })();

@@ -1,3 +1,5 @@
+import {attachmentStorage} from './local-record-storage/attachments.mjs';
+import {writeStatementImport} from './local-record-storage/statement-import.mjs';
 import {readCoreWorkspace,writeCoreWorkspace} from './local-record-storage/core-workspace.mjs';
 import {applyCorrection,financeActive,readFinancePage,readHistory} from './local-record-storage/finance.mjs';
 import {attachStoredBalances} from "./bank-balance-snapshots.mjs";
@@ -813,6 +815,9 @@ export default {
       "/consent/withdraw",
       "/my-data"
     ];
+    const attachmentsEnabled=env.REAL_BANKING&&env.ENABLE_FINANCE_RECORD_STORAGE==='true'&&
+      env.ENABLE_PRIVATE_ATTACHMENTS==='true'&&env.BANKING_ATTACHMENTS;
+    if(attachmentsEnabled)endpoints.push('/workspace-attachment');
     if (env.REAL_BANKING && env.ENABLE_FINANCE_RECORD_STORAGE==='true') endpoints.push('/finance-records','/finance-history');
     if (env.REAL_BANKING) endpoints.push("/banking-usage", "/live-balance", "/paid-requests", "/banking-session", "/banking-enrollment", "/banking-session/approve");
     if (url.pathname === "/" && request.method === "GET") {
@@ -828,7 +833,7 @@ export default {
       });
     }
     const productionEnabled = env.REAL_BANKING && await bankingEnabled(env);
-    const localOnly = ["/finance-records", "/finance-history", "/me", "/user-data", "/bank-accounts", "/bank-transactions",
+    const localOnly = ["/workspace-attachment", "/finance-records", "/finance-history", "/me", "/user-data", "/bank-accounts", "/bank-transactions",
       "/banking-usage", "/paid-requests", "/consent", "/diagnostics/sync-status",
       "/banking-session", "/banking-enrollment", "/banking-session/approve"].includes(url.pathname);
     if (env.REAL_BANKING ? !productionEnabled && !localOnly : env.PLAID_ENV !== "sandbox") {
@@ -1172,6 +1177,37 @@ export default {
           return error.status?send({error:error.message},error.status):send({error:'Unable to access financial records'},503);
         }
       }
+      if(url.pathname==='/workspace-attachment'){
+        if(!attachmentsEnabled)return send({error:'Endpoint not found'},404);
+        if(!allowed)return send({error:'Origin not allowed'},403);
+        if(!await financeActive(env.DB,financeIdentity))return send({error:'Record storage is inactive'},409);
+        const id=url.searchParams.get('id');
+        if(!/^[a-f0-9-]{36}$/.test(id??''))return send({error:'Invalid attachment identifier'},400);
+        const store=attachmentStorage(env.BANKING_ATTACHMENTS);
+        if(request.method==='GET'){
+          const object=await store.read(financeIdentity,id);
+          if(!object)return send({error:'Attachment not found'},404);
+          const bytes=object.bytes??new Uint8Array(await object.arrayBuffer());
+          return send({type:object.httpMetadata.contentType,base64:b64encode(bytes)});
+        }
+        if(request.method!=='POST')return send({error:'Method not allowed'},405);
+        const attachment=await readJson(request,3*1024*1024);
+        if(typeof attachment?.base64!=='string'||!/^[A-Za-z0-9+/]+={0,2}$/.test(attachment.base64)){
+          return send({error:'Invalid attachment data'},400);
+        }
+        try{
+          return send(await store.upload(financeIdentity,{id,purpose:attachment.purpose,
+            type:attachment.type,bytes:b64decode(attachment.base64)}));
+        }catch(error){
+          if(error.message==='Attachment format or size is unsupported'||error.name==='InvalidCharacterError'){
+            return send({error:'Attachment format or size is unsupported'},400);
+          }
+          if(error.message==='Attachment identifier is already used'||error.message==='Attachment insertion conflict'){
+            return send({error:'Attachment identifier is already used'},409);
+          }
+          return send({error:'Attachment upload unavailable'},503);
+        }
+      }
       let residualWorkspace=false;
       if(env.REAL_BANKING&&url.pathname==='/user-data'){
         const hasFence=await env.DB.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='fp_legacy_fence'").first();
@@ -1193,6 +1229,7 @@ export default {
           success: true,
           ...(financeRecords?{financeRecords:true}:{}),
           ...(residualWorkspace?{coreRecords:true}:{}),
+          ...(residualWorkspace&&attachmentsEnabled?{privateAttachments:true}:{}),
           exists: true,
           data: row.data??JSON.parse(row.data_json),
           revision: row.revision,
@@ -1211,7 +1248,30 @@ export default {
         const body = await readJson(request, 512 * 1024);
         if(residualWorkspace){
           if(body?.financeProtocol!==2)return send({error:'Refresh FlowPay to save these records'},409);
-          try{return send(await writeCoreWorkspace(env.DB,financeIdentity,body));}
+          try{
+            if(!body.statementImport&&Array.isArray(body.changes)){
+              const refs=new Map();
+              for(const {kind,value} of body.changes.filter(Boolean)){
+                const purpose=kind==='debtAccounts'?'debt-logo':kind==='planning:assets'?'upkeep-photo':null;
+                const source=kind==='debtAccounts'?value?.appearance?.logo:value?.photo;
+                if(!purpose||typeof source!=='string'||!source.startsWith('fp-attachment:'))continue;
+                const id=source.slice('fp-attachment:'.length);
+                if(!/^[a-f0-9-]{36}$/.test(id))return send({error:'Invalid attachment reference'},400);
+                refs.set(purpose+':'+id,{purpose,id});
+              }
+              if(refs.size>20)return send({error:'Too many attachment references in one change'},400);
+              if(refs.size){
+                if(!attachmentsEnabled)return send({error:'Private attachments unavailable'},503);
+                const store=attachmentStorage(env.BANKING_ATTACHMENTS);
+                for(const {purpose,id} of refs.values()){
+                  if(!await store.hasImage(financeIdentity,id,purpose))return send({error:'Attachment not found'},409);
+                }
+              }
+            }
+            const result=body.statementImport?await writeStatementImport(env.DB,financeIdentity,body.statementImport):
+              await writeCoreWorkspace(env.DB,financeIdentity,body);
+            return send(result);
+          }
           catch(error){return error.status?send({error:error.message},error.status):send({error:'Unable to save workspace records'},503);}
         }
         if (

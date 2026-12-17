@@ -42,14 +42,19 @@ function createPreview(env, frontend) {
   const api = '/preview-api';
   const financeEnabled = env.FLOWPAY_PREVIEW_FINANCE_RECORDS === 'true';
   const coreEnabled=financeEnabled&&env.FLOWPAY_PREVIEW_CORE_RECORDS==='true';
+  const attachmentsEnabled=coreEnabled&&env.FLOWPAY_PREVIEW_ATTACHMENTS==='true';
   const fictional = {workspace:'developer-preview',owner:'fictional-owner'};
   const createFinance = async () => {
-    const {localD1}=await import('./cloudflare/local-record-storage/fixtures.mjs');
+    const {localD1,memoryBucket}=await import('./cloudflare/local-record-storage/fixtures.mjs');
     const {stageMigration}=await import('./cloudflare/local-record-storage/migration.mjs');
     const store=localD1();
     await stageMigration(store.db,fictional,{source:JSON.stringify({records:{}}),revision:0});
     if(coreEnabled)store.sql.prepare('INSERT INTO fp_residual_workspace(workspace,owner,data_json,revision) VALUES (?,?,?,0)')
       .run(fictional.workspace,fictional.owner,JSON.stringify({records:{}}));
+    if(attachmentsEnabled){
+      const {attachmentStorage}=await import('./cloudflare/local-record-storage/attachments.mjs');
+      store.images=attachmentStorage(memoryBucket());
+    }
     return store;
   };
   let financeStore=financeEnabled?createFinance():null;
@@ -65,6 +70,22 @@ function createPreview(env, frontend) {
     router.post(api+'/finance-records',serve((finance,db,req)=>finance.applyCorrection(db,fictional,req.body)));
   }
 
+  if(attachmentsEnabled){
+    router.get(api+'/workspace-attachment',async(req,res)=>{
+      try{
+        const image=await (await financeStore).images.read(fictional,req.query.id);
+        if(!image)return res.status(404).json({error:'Attachment not found'});
+        res.json({type:image.httpMetadata.contentType,base64:Buffer.from(image.bytes).toString('base64')});
+      }catch{res.status(400).json({error:'Invalid attachment reference'});}
+    });
+    router.post(api+'/workspace-attachment',async(req,res)=>{
+      try{
+        const {purpose,type,base64}=req.body??{};
+        if(typeof base64!=='string'||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))throw Error('Invalid attachment data');
+        res.json(await (await financeStore).images.upload(fictional,{id:req.query.id,purpose,type,bytes:Buffer.from(base64,'base64')}));
+      }catch{res.status(400).json({error:'Unable to upload fictional attachment'});}
+    });
+  }
   router.get(api+'/banking-session', (_req,res)=>res.json({approved:true}));
   router.get(api+'/me', (_req,res)=>res.json({workspace:'full-guest-staging-private-banking'}));
   router.get(api+'/user-data', async (_req,res)=>{
@@ -72,13 +93,17 @@ function createPreview(env, frontend) {
     try{
       const {readCoreWorkspace}=await import('./cloudflare/local-record-storage/core-workspace.mjs');
       const saved=await readCoreWorkspace((await financeStore).db,fictional);
-      res.json({revision:saved.revision,data:saved.revision?saved.data:{records:{}},financeRecords:true,coreRecords:true});
+      res.json({revision:saved.revision,data:saved.revision?saved.data:{records:{}},financeRecords:true,coreRecords:true,privateAttachments:attachmentsEnabled});
     }catch{res.status(503).json({error:'Unable to read fictional workspace records'});}
   });
   router.put(api+'/user-data', async (req,res)=>{
     if(coreEnabled){
       if(req.body?.financeProtocol!==2)return res.status(409).json({error:'Refresh to save these records'});
       try{
+        if(req.body.statementImport){
+          const {writeStatementImport}=await import('./cloudflare/local-record-storage/statement-import.mjs');
+          return res.json(await writeStatementImport((await financeStore).db,fictional,req.body.statementImport));
+        }
         const {writeCoreWorkspace}=await import('./cloudflare/local-record-storage/core-workspace.mjs');
         return res.json(await writeCoreWorkspace((await financeStore).db,fictional,req.body));
       }catch(error){
