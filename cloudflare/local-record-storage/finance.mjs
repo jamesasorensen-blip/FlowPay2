@@ -45,7 +45,7 @@ export async function applyCorrection(db, identity, request) {
     await db.prepare('INSERT INTO fp_finance_request(workspace,owner,id,digest,changes,event) VALUES (?,?,?,?,?,?) ON CONFLICT(workspace,owner,id) DO NOTHING')
       .bind(...owner,id,hash,serialized,audit).run();
   } catch (failure) {
-    if (String(failure).includes('FP_RECORD_CONFLICT')) throw error(409,'Record revision changed');
+    if (/FP_RECORD_CONFLICT|FP_UNDO_CONFLICT/.test(String(failure))) throw error(409,'Record revision changed');
     if (String(failure).includes('FP_WORKSPACE_INACTIVE')) throw error(409,'Record storage is inactive');
     throw failure;
   }
@@ -71,10 +71,35 @@ export async function readHistory(db, identity, before=Number.MAX_SAFE_INTEGER, 
     throw error(400,'Invalid history page');
   }
   const {results} = await db.prepare(`
-    SELECT sequence,payload FROM fp_finance_event WHERE workspace=? AND owner=? AND sequence<?
+    SELECT current.sequence,current.payload,EXISTS (
+      SELECT 1 FROM fp_finance_event AS undo
+      WHERE undo.workspace=current.workspace AND undo.owner=current.owner
+      AND json_extract(undo.payload,'$.op')='undo' AND json_extract(undo.payload,'$.target')=current.id
+    ) AS undone FROM fp_finance_event AS current WHERE current.workspace=? AND current.owner=? AND current.sequence<?
     AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=1)
     ORDER BY sequence DESC LIMIT ?
   `).bind(...owner,before,...owner,limit+1).all();
   const page = results.slice(0,limit);
-  return {events:page.map(row=>JSON.parse(row.payload)), next:results.length>limit?page.at(-1).sequence:null};
+  return {events:page.map(row=>({...JSON.parse(row.payload),...(row.undone?{undone:true}:{})})), next:results.length>limit?page.at(-1).sequence:null};
+}
+
+export async function financeActive(db, identity) {
+  const owner=scope(identity);
+  return Boolean(await db.prepare(`
+    SELECT 1 FROM fp_record_workspace AS w WHERE workspace=? AND owner=? AND active=1
+    AND (fence_required=0 OR EXISTS (
+      SELECT 1 FROM fp_legacy_fence AS f WHERE f.owner=w.owner AND f.workspace=w.workspace))
+  `).bind(...owner).first());
+}
+
+export async function readFinancePage(db, identity, kind, after='') {
+  const owner=scope(identity);
+  if(!kinds.has(kind)||after&&!idPattern.test(after))throw error(400,'Invalid record cursor');
+  if(!await financeActive(db,identity))throw error(409,'Record storage is inactive');
+  const {results}=await db.prepare(`
+    SELECT id,revision,value FROM fp_finance_record WHERE workspace=? AND owner=? AND kind=? AND id>?
+    ORDER BY id LIMIT 101
+  `).bind(...owner,kind,after).all();
+  const rows=results.slice(0,100);
+  return {rows:rows.map(row=>({...row,value:JSON.parse(row.value)})),next:results.length>100?rows.at(-1).id:null};
 }

@@ -1,3 +1,4 @@
+import {applyCorrection,financeActive,readFinancePage,readHistory} from './local-record-storage/finance.mjs';
 import {attachStoredBalances} from "./bank-balance-snapshots.mjs";
 
 const PLAID_URL = "https://sandbox.plaid.com";
@@ -811,6 +812,7 @@ export default {
       "/consent/withdraw",
       "/my-data"
     ];
+    if (env.REAL_BANKING && env.ENABLE_FINANCE_RECORD_STORAGE==='true') endpoints.push('/finance-records','/finance-history');
     if (env.REAL_BANKING) endpoints.push("/banking-usage", "/live-balance", "/paid-requests", "/banking-session", "/banking-enrollment", "/banking-session/approve");
     if (url.pathname === "/" && request.method === "GET") {
       if (env.REAL_BANKING || env.PLAID_ENV !== "sandbox") {
@@ -825,7 +827,7 @@ export default {
       });
     }
     const productionEnabled = env.REAL_BANKING && await bankingEnabled(env);
-    const localOnly = ["/me", "/user-data", "/bank-accounts", "/bank-transactions",
+    const localOnly = ["/finance-records", "/finance-history", "/me", "/user-data", "/bank-accounts", "/bank-transactions",
       "/banking-usage", "/paid-requests", "/consent", "/diagnostics/sync-status",
       "/banking-session", "/banking-enrollment", "/banking-session/approve"].includes(url.pathname);
     if (env.REAL_BANKING ? !productionEnabled && !localOnly : env.PLAID_ENV !== "sandbox") {
@@ -1143,14 +1145,42 @@ export default {
           message: "D1 records deleted. Supabase account remains active."
         });
       }
+      const financeRoute=url.pathname==='/finance-records'||url.pathname==='/finance-history';
+      const recordsEnabled=env.REAL_BANKING&&env.ENABLE_FINANCE_RECORD_STORAGE==='true';
+      const financeIdentity={workspace:'private-banking',owner:user.id};
+      if(financeRoute){
+        if(!recordsEnabled)return send({error:'Endpoint not found'},404);
+        if(!allowed)return send({error:'Origin not allowed'},403);
+        try{
+          if(!await financeActive(env.DB,financeIdentity))return send({error:'Record storage is inactive'},409);
+          if(url.pathname==='/finance-history'&&request.method==='GET'){
+            const before=Number(url.searchParams.get('before')??Number.MAX_SAFE_INTEGER);
+            return send(await readHistory(env.DB,financeIdentity,before));
+          }
+          if(url.pathname==='/finance-records'&&request.method==='GET'){
+            return send(await readFinancePage(env.DB,financeIdentity,url.searchParams.get('kind'),url.searchParams.get('after')??''));
+          }
+          if(url.pathname==='/finance-records'&&request.method==='POST'){
+            const body=await readJson(request,70*1024);
+            if(!body)return send({error:'Invalid or oversized correction'},400);
+            if(body.event?.op==='undo'&&typeof body.event.target!=='string')return send({error:'Undo requires an audit event'},400);
+            return send(await applyCorrection(env.DB,financeIdentity,body));
+          }
+          return send({error:'Method not allowed'},405);
+        }catch(error){
+          return error.status?send({error:error.message},error.status):send({error:'Unable to access financial records'},503);
+        }
+      }
       // CLOUD STORAGE: READ
       if (url.pathname === "/user-data" && request.method === "GET") {
         const row = await env.DB.prepare(
           `SELECT data_json, revision, updated_at
            FROM user_data WHERE user_id = ?`
         ).bind(user.id).first();
+        const financeRecords=recordsEnabled&&await financeActive(env.DB,financeIdentity);
         return send(row ? {
           success: true,
+          ...(financeRecords?{financeRecords:true}:{}),
           exists: true,
           data: JSON.parse(row.data_json),
           revision: row.revision,
@@ -1176,6 +1206,17 @@ export default {
           Array.isArray(body.data)
         ) {
           return send({ error: "Expected revision and data object" }, 400);
+        }
+        if(recordsEnabled&&await financeActive(env.DB,financeIdentity)){
+          if(body.financeProtocol!==1)return send({error:'Refresh FlowPay to save this workspace'},409);
+          const packed=body.data.records?.['flowpay_guest_v2:budget'];
+          if(typeof packed==='string'){
+            let budget;
+            try{budget=JSON.parse(packed);}catch{return send({error:'Invalid budget'},400);}
+            if(!budget||typeof budget!=='object'||Array.isArray(budget)||Object.hasOwn(budget,'finance')){
+              return send({error:'Finance uses record storage'},409);
+            }
+          }
         }
         const serialized = JSON.stringify(body.data);
         if (encoder.encode(serialized).byteLength > 500 * 1024) {

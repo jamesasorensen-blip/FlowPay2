@@ -68,6 +68,9 @@
   };
   let ready = false, busy = false, factorId;
   let saveQueue, guardingUnload=false;
+  let financeRecords=false, financeCursor=null, financeSaving=false, financeError=false;
+  const financeRevisions=new Map();
+
   const drafts=new Set();
   let accounts = [], transactions = new Map(), usage, visibleCount = 40, lastRead = 0;
   let consent = false;
@@ -95,6 +98,7 @@
     ready = false;
     sessionGeneration++;
     document.querySelector('.flowpay-confirmation[open]')?.close('cancel');
+    financeRecords=false;financeCursor=null;financeSaving=false;financeError=false;financeRevisions.clear();
     saveQueue?.close();saveQueue=null;drafts.clear();updateSaveStatus();
     delete document.documentElement.dataset.bankingAuthorized;
     field('content').hidden = true;
@@ -120,10 +124,90 @@
     records[key] = JSON.stringify(state);
     return model.workspaceDataBytes(records) <= 480 * 1024;
   };
-  const workspaceRecords=()=>model.persistableRecords(privateStorage.snapshot());
+  function workspaceRecords(){
+    const records=model.persistableRecords(privateStorage.snapshot());
+    const key='flowpay_guest_v2:budget';
+    if(financeRecords&&records[key]){
+      const budget=JSON.parse(records[key]);
+      delete budget.finance;
+      records[key]=JSON.stringify(budget);
+    }
+    return records;
+  }
+  async function loadPrivateFinance(generation){
+    const finance={entries:[],rules:[],history:[]}, revisions=new Map();
+    for(const kind of ['override','rule']){
+      let after='';
+      do{
+        const query=new URLSearchParams({kind,after});
+        const page=await api('/finance-records?'+query);
+        for(const record of page.rows){
+          revisions.set(kind+':'+record.id,record.revision);
+          if(record.value===null)continue;
+          if(kind==='override')finance.entries.push([record.id,record.value]);
+          else finance.rules.push(record.value);
+        }
+        after=page.next;
+      }while(after);
+    }
+    const history=await api('/finance-history');
+    if(generation!==sessionGeneration)return;
+    finance.history=history.events.reverse();
+    financeCursor=history.next;
+    financeRevisions.clear();
+    for(const [key,revision] of revisions)financeRevisions.set(key,revision);
+    state.finance=finance;
+  }
+  window.privateUsesFinanceRecords=()=>financeRecords;
+  window.privateLoadOlderFinanceHistory=async()=>{
+    if(!financeRecords||!financeCursor)return false;
+    const generation=sessionGeneration;
+    const history=await api('/finance-history?before='+financeCursor);
+    if(generation!==sessionGeneration)return false;
+    const current=state.finance.history;
+    const ids=new Set(current.map(e=>e.id).filter(Boolean));
+    state.finance={...state.finance,history:[...history.events.reverse().filter(e=>!e.id||!ids.has(e.id)),...current]};
+    financeCursor=history.next;
+    return true;
+  };
+  window.privateHasOlderFinanceHistory=()=>!!financeCursor;
+  const financeRequests=new WeakMap();
+  window.privateSaveFinanceRecords=async(next,deltas)=>{
+    if(!ready||!financeRecords)throw Error('Sign in to save financial records.');
+    let request=financeRequests.get(next);
+    if(!request){
+      const event=next.history.at(-1), changes=[];
+      for(const [collection,rows] of Object.entries(deltas)){
+        const kind=collection==='entries'?'override':'rule';
+        for(const [id,,after] of rows)changes.push({
+          kind,id,revision:financeRevisions.get(kind+':'+id)??0,
+          value:after?(kind==='override'?after[1][1]:after[1]):null
+        });
+      }
+      if(!changes.length)return;
+      request={id:event.id,changes,event};
+      financeRequests.set(next,request);
+    }
+    const generation=sessionGeneration;
+    financeSaving=true;financeError=false;updateSaveStatus();
+    try{
+      const answer=await api('/finance-records','POST',request);
+      if(generation!==sessionGeneration)throw Error('Sign in to confirm the save.');
+      for(const record of answer.revisions)financeRevisions.set(record.kind+':'+record.id,record.revision);
+      state.finance=next;
+    }catch(error){
+      if(generation===sessionGeneration)financeError=true;
+      if(error.httpStatus===409)throw Error('These records changed in another tab. Your edits are still open.');
+      throw Error('Unable to confirm this save. Retry before refreshing.');
+    }finally{
+      if(generation===sessionGeneration){financeSaving=false;updateSaveStatus();}
+    }
+
+  };
+
   function unsaved(){
     const state=saveQueue?.status();
-    return !!(state?.dirty||state?.pending||drafts.size);
+    return !!(state?.dirty||state?.pending||financeSaving||drafts.size);
   }
   function protectUnload(event){event.preventDefault();event.returnValue='';}
   function updateSaveStatus(){
@@ -135,7 +219,7 @@
     }
     const badge=document.getElementById('guest-save-status');
     if(!badge)return;
-    const tone=state?.error?'error':state?.pending?'saving':needed?'dirty':'saved';
+    const tone=state?.error||financeError?'error':state?.pending||financeSaving?'saving':needed?'dirty':'saved';
     badge.dataset.saveTone=tone;
     badge.textContent={error:state?.error?.httpStatus===409?'Unable to save. A newer revision exists. Keep this tab open and compare your edits with the saved workspace.':state?.error?.httpStatus===413?'Unable to save. Workspace storage limit reached. Keep this tab open to preserve your edits.':'Unable to save changes',
       saving:'Saving changes…',dirty:'Unsaved changes',saved:ready?(config.preview?'Saved in temporary preview':'All changes saved'):'Private workspace'}[tone];
@@ -217,11 +301,14 @@
     if (generation !== sessionGeneration) return;
     privateStorage.hydrate(saved.data?.records || {});
     loadGuestBudget();
+    financeRecords=saved.financeRecords===true;
+    if(financeRecords)await loadPrivateFinance(generation);
+    if(generation!==sessionGeneration)return;
     document.dispatchEvent(new Event('guest-budget-loaded'));
     ready = true;
     saveQueue?.close();
     saveQueue=model.workspaceSaveQueue({revision:saved.revision,baseline:workspaceRecords(),snapshot:workspaceRecords,
-      put:(revision,records)=>api('/user-data','PUT',{revision,data:{records}}),read:()=>api('/user-data'),change:updateSaveStatus});
+      put:(revision,records)=>api('/user-data','PUT',{revision,data:{records},...(financeRecords?{financeProtocol:1}:{})}),read:()=>api('/user-data'),change:updateSaveStatus});
     document.documentElement.dataset.bankingAuthorized = 'true';
     field('content').hidden = false;
     updateSaveStatus();
