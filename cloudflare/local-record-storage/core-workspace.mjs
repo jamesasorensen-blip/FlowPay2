@@ -2,6 +2,15 @@ import model from '../../scripts/private-banking-model.js';
 
 const {coreKinds,splitCoreWorkspace,restoreCoreWorkspace,validCoreChangeId}=model;
 
+export function splitSupportingRecords(records) {
+  const budget=JSON.parse(records[model.budgetKey]??'{}');
+  return [
+    ...Object.entries(budget).map(([id,value])=>({kind:'budgetField',id,position:0,value:{value}})),
+    ...Object.entries(records).filter(([key])=>key!==model.budgetKey)
+      .map(([id,value])=>({kind:'workspaceField',id,position:0,value:{value}}))
+  ];
+}
+
 export function seedCoreWorkspace(db,scope,rows) {
   return db.prepare(`
     INSERT INTO fp_core_record(workspace,owner,kind,id,position,value)
@@ -16,65 +25,53 @@ export async function readCoreWorkspace(db,{workspace,owner}) {
   const scope=[workspace,owner];
   const [workspaceResult, coreResult]=await db.batch([
     db.prepare('SELECT data_json,revision,updated_at FROM fp_residual_workspace WHERE workspace=? AND owner=?').bind(...scope),
-    db.prepare('SELECT kind,value FROM fp_core_record WHERE workspace=? AND owner=? ORDER BY kind,position,id').bind(...scope)
+    db.prepare('SELECT kind,id,value FROM fp_core_record WHERE workspace=? AND owner=? ORDER BY kind,position,id').bind(...scope)
   ]);
   const row=workspaceResult.results[0];
   if(!row)return null;
-  const data=JSON.parse(row.data_json);
-  data.records=restoreCoreWorkspace(data.records,coreResult.results.map(row=>({...row,value:JSON.parse(row.value)})));
+  const rows=[],budget=new Map(),entries=new Map();
+  for(const record of coreResult.results){
+    const value=JSON.parse(record.value);
+    if(record.kind==='budgetField')budget.set(record.id,value.value);
+    else if(record.kind==='workspaceField')entries.set(record.id,value.value);
+    else rows.push({...record,value});
+  }
+  entries.set(model.budgetKey,JSON.stringify(Object.fromEntries(budget)));
+  const data={records:restoreCoreWorkspace(Object.fromEntries(entries),rows)};
   return {...row,data};
 }
 
 export async function writeCoreWorkspace(db,{workspace,owner},body) {
   const {revision,changes,budgetChanges=[],workspaceChanges=[]}=body;
-  let {data}=body;
-  if(!Number.isSafeInteger(revision)||revision<0||
-    (data!==null&&(!data?.records||typeof data.records!=='object'||Array.isArray(data.records)))||
-    !Array.isArray(changes)||changes.length>5000){
+  if(body.data!==null)throw Object.assign(Error('Use record changes'),{status:409});
+  if(!Number.isSafeInteger(revision)||revision<0||!Array.isArray(changes)||changes.length>5000||
+    !Array.isArray(budgetChanges)||!Array.isArray(workspaceChanges)||budgetChanges.length+workspaceChanges.length>500){
     throw Object.assign(Error('Invalid record save'),{status:400});
   }
-  const scope=[workspace,owner];
-  if(!Array.isArray(budgetChanges)||!Array.isArray(workspaceChanges)||
-    budgetChanges.length+workspaceChanges.length>500||
-    (data!==null&&(budgetChanges.length||workspaceChanges.length))){
-    throw Object.assign(Error('Invalid workspace changes'),{status:400});
-  }
-  if(budgetChanges.length||workspaceChanges.length){
-    const row=await db.prepare('SELECT data_json FROM fp_residual_workspace WHERE workspace=? AND owner=? AND revision=?')
-      .bind(...scope,revision).first();
-    if(!row)throw Object.assign(Error('Revision conflict'),{status:409});
-    data=JSON.parse(row.data_json);
-    const budget=JSON.parse(data.records[model.budgetKey]??'{}');
-    function applyFields(target,fields,validKey){
-      const entries=new Map(Object.entries(target));
-      for(const change of fields){
-        if(!Array.isArray(change)||change.length<1||change.length>2||typeof change[0]!=='string'||!validKey(change[0])){
-          throw Object.assign(Error('Invalid workspace field'),{status:400});
-        }
-        const [key,value]=change;
-        if(change.length===1)entries.delete(key);
-        else entries.set(key,value);
+  function fields(kind,entries,valid){
+    const seen=new Set();
+    return entries.map(change=>{
+      if(!Array.isArray(change)||change.length<1||change.length>2||typeof change[0]!=='string'||
+        !change[0]||change[0].length>320||seen.has(change[0])||!valid(...change)){
+        throw Object.assign(Error('Invalid workspace field'),{status:400});
       }
-      return Object.fromEntries(entries);
-    }
-    const nextBudget=applyFields(budget,budgetChanges,key=>key.length<=100);
-    data.records=applyFields(data.records,workspaceChanges,key=>key.startsWith('flowpay_guest_v2:')&&key!==model.budgetKey);
-    data.records[model.budgetKey]=JSON.stringify(nextBudget);
+      const [id,value]=change;
+      seen.add(id);
+      return {kind,id,position:0,value:change.length===1?null:{value}};
+    });
   }
-  if(data!==null){
-    let budget,split;
-    try{
-      split=splitCoreWorkspace(data.records);
-      budget=JSON.parse(data.records[model.budgetKey]??'{}');
-    }catch{
-      throw Object.assign(Error('Invalid workspace fields'),{status:400});
-    }
-    if(Object.hasOwn(budget,'finance')||model.hasCoreFields(data.records)||split.rows.length||
-      Object.keys(data.records).some(key=>!key.startsWith('flowpay_guest_v2:')||typeof data.records[key]!=='string')){
-      throw Object.assign(Error('Use the record save protocol'),{status:409});
-    }
-  }
-  const serialized=data===null?null:JSON.stringify(data);
+  const support=[
+    ...fields('budgetField',budgetChanges,(key,value)=>{
+      if(key==='finance')return false;
+      return !model.hasCoreFields({[model.budgetKey]:JSON.stringify({[key]:value??null})});
+    }),
+    ...fields('workspaceField',workspaceChanges,(key,value)=>{
+      if(key===model.budgetKey||!key.startsWith('flowpay_guest_v2:')||(value!==undefined&&typeof value!=='string'))return false;
+      try{return !model.hasCoreFields({[key]:value??'{}'});}
+      catch{return false;}
+    })
+  ];
+  const scope=[workspace,owner];
   const keys=new Set();
   for(const change of changes){
     if(!change||!coreKinds.includes(change.kind)||typeof change.id!=='string'||!change.id||
@@ -86,7 +83,7 @@ export async function writeCoreWorkspace(db,{workspace,owner},body) {
     keys.add(JSON.stringify([change.kind,change.id]));
   }
   const guard='EXISTS (SELECT 1 FROM fp_residual_workspace WHERE workspace=? AND owner=? AND revision=?)';
-  const payload=JSON.stringify(changes);
+  const payload=JSON.stringify([...changes,...support]);
   const result=await db.batch([
     db.prepare(`
       DELETE FROM fp_core_record WHERE workspace=? AND owner=? AND ${guard}
@@ -100,9 +97,9 @@ export async function writeCoreWorkspace(db,{workspace,owner},body) {
       ON CONFLICT(workspace,owner,kind,id) DO UPDATE SET position=excluded.position,value=excluded.value
     `).bind(...scope,payload,...scope,revision),
     db.prepare(`
-      UPDATE fp_residual_workspace SET data_json=COALESCE(?,data_json),revision=revision+1,updated_at=CURRENT_TIMESTAMP
+      UPDATE fp_residual_workspace SET revision=revision+1,updated_at=CURRENT_TIMESTAMP
       WHERE workspace=? AND owner=? AND revision=?
-    `).bind(serialized,...scope,revision)
+    `).bind(...scope,revision)
   ]);
   if(result[2].meta?.changes!==1)throw Object.assign(Error('Revision conflict'),{status:409});
   return {success:true,revision:revision+1};

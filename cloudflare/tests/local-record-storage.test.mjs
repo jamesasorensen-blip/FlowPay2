@@ -6,6 +6,8 @@ import {join} from 'node:path';
 import {backup} from 'node:sqlite';
 import {applyCorrection,readRecord,readHistory} from '../local-record-storage/finance.mjs';
 import {stageMigration,recoverSource,readMigratedEvent,freezeLegacy,rollbackBeforeWrites,buildRecoverySnapshot} from '../local-record-storage/migration.mjs';
+import model from '../../scripts/private-banking-model.js';
+import {readCoreWorkspace,writeCoreWorkspace} from '../local-record-storage/core-workspace.mjs';
 import {attachmentStorage} from '../local-record-storage/attachments.mjs';
 import {localD1,memoryBucket} from '../local-record-storage/fixtures.mjs';
 
@@ -87,9 +89,9 @@ test('private attachment prefixes isolate owners and workspace, and protect refe
 test('local legacy writer fence rejects stale cutover and permits rollback only before the first new write',async()=>{
   const {db,sql}=localD1();
   try{
-    sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER)');
+    sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER,updated_at TEXT)');
     sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
-    const insert=sql.prepare('INSERT INTO user_data VALUES (?,?,?)');
+    const insert=sql.prepare('INSERT INTO user_data(user_id,data_json,revision) VALUES (?,?,?)');
     insert.run(a.owner,source,3);
     insert.run(b.owner,source,4);
     await stageMigration(db,a,{source,revision:3},{requireFence:true});
@@ -177,17 +179,17 @@ test('a local database restore preserves the legacy backup, latest residual work
     budget.bills=[{id:'keep',amount:100},{id:'remove',amount:20}];
     original.records[key]=JSON.stringify(budget);
     const originalBytes=JSON.stringify(original);
-    sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER)');
+    sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER,updated_at TEXT)');
     sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
-    sql.prepare('INSERT INTO user_data VALUES (?,?,?)').run(a.owner,originalBytes,3);
+    sql.prepare('INSERT INTO user_data(user_id,data_json,revision) VALUES (?,?,?)').run(a.owner,originalBytes,3);
     await stageMigration(db,a,{source:originalBytes,revision:3},{requireFence:true});
     await freezeLegacy(db,a,3);
     await applyCorrection(db,a,change('post-cutover',[mutation('bank:fictional',1,null),
       mutation('rule-restore',0,{id:'rule-restore',type:'expense'},'rule')]));
     const current={records:{[key]:JSON.stringify({balance:841,bills:[{id:'keep',amount:110},{id:'new',amount:30}],
       paychecks:[{id:'new-paycheck',amount:400}]})}};
-    sql.prepare('UPDATE fp_residual_workspace SET data_json=?,revision=4 WHERE workspace=? AND owner=?')
-      .run(JSON.stringify(current),a.workspace,a.owner);
+    const previous=(await readCoreWorkspace(db,a)).data.records;
+    await writeCoreWorkspace(db,a,{revision:3,...model.coreWorkspacePatch(previous,current.records)});
     await backup(sql,backupPath);
     // Simulate losing the active database after the backup completed.
     sql.exec('DELETE FROM fp_finance_record; DELETE FROM fp_finance_event; DELETE FROM fp_residual_workspace');
@@ -197,10 +199,9 @@ test('a local database restore preserves the legacy backup, latest residual work
       assert.equal((await recoverSource(restored.db,a)).source,originalBytes);
       assert.equal((await row(restored.db)).value,null);
       assert.equal((await readHistory(restored.db,a)).events[0].id,'post-cutover');
-      const residual=restored.sql.prepare('SELECT data_json,revision FROM fp_residual_workspace WHERE workspace=? AND owner=?')
-        .get(a.workspace,a.owner);
+      const residual=await readCoreWorkspace(restored.db,a);
       assert.equal(residual.revision,4);
-      assert.deepEqual(JSON.parse(residual.data_json),current);
+      assert.ok(model.sameCoreWorkspace(residual.data.records,current.records));
       assert.throws(()=>restored.sql.prepare('UPDATE user_data SET revision=4 WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
       restored.sql.close();
       restored=undefined;

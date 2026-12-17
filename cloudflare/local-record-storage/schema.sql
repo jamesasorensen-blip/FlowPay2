@@ -18,8 +18,7 @@ CREATE TABLE fp_residual_workspace (
   revision INTEGER NOT NULL CHECK(revision >= 0),
   updated_at TEXT,
   PRIMARY KEY(workspace, owner),
-  CHECK(json_type(data_json, '$.records') IS 'object'),
-  CHECK(json_type(json_extract(data_json, '$.records."flowpay_guest_v2:budget"'), '$.finance') IS NULL)
+  CHECK(data_json = '{"records":{}}')
 ) WITHOUT ROWID;
 
 CREATE TABLE fp_core_record (
@@ -27,7 +26,7 @@ CREATE TABLE fp_core_record (
   owner TEXT NOT NULL,
   kind TEXT NOT NULL CHECK(kind IN ('manualTransactions','statementTransactions','bills','paychecks','debtAccounts','debtEvents',
     'returnPurchases','taxQuarter','planning:goals','planning:assets','planning:tasks','planning:services',
-    'planning:quotes','planning:reserves','planning:scenarios')),
+    'planning:quotes','planning:reserves','planning:scenarios','budgetField','workspaceField')),
   id TEXT NOT NULL,
   position INTEGER NOT NULL CHECK(position >= 0),
   value TEXT NOT NULL CHECK(json_valid(value)),

@@ -256,13 +256,20 @@
     const changed=()=>!closed&&!sameWorkspace(snapshot(),confirmed);
     const status=()=>({pending:Boolean(pending), dirty:changed(), error});
     const report=()=>{if(!closed)change(status());};
+    function payloadBytes(records,payload){
+      return payload===undefined?workspaceDataBytes(records):new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+    }
+    function fits(records,limit){
+      try{return payloadBytes(records,prepare?.(confirmed,records))<=limit;}
+      catch{return false;}
+    }
     async function drain() {
       while(changed()) {
         const records=snapshot(), expected=revision+1;
         let payload;
         try{payload=prepare?.(confirmed,records);}
         catch(failure){error=failure;return false;}
-        const bytes=payload===undefined?workspaceDataBytes(records):new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+        const bytes=payloadBytes(records,payload);
         if(bytes>500*1024){
           error=Object.assign(Error('Workspace storage limit reached.'),{httpStatus:413});
           return false;
@@ -299,7 +306,7 @@
       report();
       return pending;
     }
-    return {flush,status,report,close(){closed=true;}};
+    return {flush,status,report,fits,close(){closed=true;}};
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
     availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, validCoreChangeId, coreWorkspacePatch, sameCoreWorkspace};
