@@ -1458,6 +1458,25 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   assert.deepEqual(single.changes.map(({kind,id})=>[kind,id]),[['paychecks','paycheck-1']]);
   assert.equal((await post(3,single)).status,200);
   assert.ok(model.sameCoreWorkspace(updated,(await read()).body.data.records));
+  const returnsKey='flowpay_guest_v2:returns-v1';
+  const taxKey='flowpay_guest_v2:tax-estimated-payments-2026';
+  const goals=[{id:'goal-1',target:800}];
+  const assets=[{id:'asset-1',name:'Synthetic appliance'}];
+  const managed={...updated,[key]:JSON.stringify({...JSON.parse(updated[key]),moneyPlanning:{version:1,goals,assets}}),
+    [returnsKey]:JSON.stringify({warningDays:14,purchases:[{id:'purchase-1',returns:[{id:'return-1',receipts:[]}]}]}),
+    [taxKey]:JSON.stringify(Array.from({length:4},()=>({federal:100,state:50})))};
+  const managedPatch=model.coreWorkspacePatch(updated,managed);
+  assert.equal((await post(4,{...managedPatch,changes:managedPatch.changes.slice(0,-1)})).status,503);
+  assert.ok(model.sameCoreWorkspace(updated,(await read()).body.data.records));
+  assert.equal((await post(4,managedPatch)).status,200);
+  assert.ok(model.sameCoreWorkspace(managed,(await read()).body.data.records));
+  const edited={...managed,[key]:JSON.stringify({...JSON.parse(managed[key]),moneyPlanning:{version:1,goals,assets:[{...assets[0],name:'New name'}]}})};
+  const oneAsset=model.coreWorkspacePatch(managed,edited);
+  assert.deepEqual(oneAsset.budgetChanges,[]);
+  assert.deepEqual(oneAsset.workspaceChanges,[]);
+  assert.deepEqual(oneAsset.changes.map(({kind,id})=>[kind,id]),[['planning:assets','asset-1']]);
+  assert.equal((await post(5,oneAsset)).status,200);
+  assert.ok(model.sameCoreWorkspace(edited,(await read()).body.data.records));
   assert.equal((await f.real('/user-data')).status,503);
   assert.equal(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json,source);
   await assert.rejects(rollbackBeforeWrites(f.db,identity),/reviewed reconciliation/);

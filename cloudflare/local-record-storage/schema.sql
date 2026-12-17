@@ -25,7 +25,9 @@ CREATE TABLE fp_residual_workspace (
 CREATE TABLE fp_core_record (
   workspace TEXT NOT NULL,
   owner TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK(kind IN ('manualTransactions','statementTransactions','bills','paychecks','debtAccounts','debtEvents')),
+  kind TEXT NOT NULL CHECK(kind IN ('manualTransactions','statementTransactions','bills','paychecks','debtAccounts','debtEvents',
+    'returnPurchases','taxQuarter','planning:goals','planning:assets','planning:tasks','planning:services',
+    'planning:quotes','planning:reserves','planning:scenarios')),
   id TEXT NOT NULL,
   position INTEGER NOT NULL CHECK(position >= 0),
   value TEXT NOT NULL CHECK(json_valid(value)),
@@ -44,6 +46,11 @@ WHEN EXISTS (
     )
 )
 BEGIN SELECT RAISE(ABORT,'FP_ORPHAN_DEBT_EVENT'); END;
+
+CREATE TRIGGER fp_core_tax_quarters BEFORE UPDATE ON fp_residual_workspace
+WHEN (SELECT count(*) FROM fp_core_record
+  WHERE workspace=NEW.workspace AND owner=NEW.owner AND kind='taxQuarter') NOT IN (0,4)
+BEGIN SELECT RAISE(ABORT,'FP_INCOMPLETE_TAX_QUARTERS'); END;
 
 CREATE TABLE fp_finance_record (
   workspace TEXT NOT NULL,
