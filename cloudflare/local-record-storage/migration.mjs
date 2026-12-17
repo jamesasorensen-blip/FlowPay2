@@ -1,0 +1,147 @@
+import {digest} from './finance.mjs';
+
+const chunkLength = 16000;
+const readChunk = (db,scope,stream) => db.prepare(
+  'SELECT value FROM fp_legacy_chunk WHERE workspace=? AND owner=? AND stream=? ORDER BY part'
+).bind(...scope,stream).all();
+
+export async function recoverSource(db, identity) {
+  const scope=[identity.workspace,identity.owner];
+  const manifest=await db.prepare('SELECT source_revision,source_digest FROM fp_record_workspace WHERE workspace=? AND owner=?')
+    .bind(...scope).first();
+  if(!manifest)throw Error('Migration not found');
+  const {results}=await readChunk(db,scope,'workspace');
+  const source=results.map(row=>row.value).join('');
+  if(await digest(source)!==manifest.source_digest)throw Error('Backup verification failed');
+  return {source,revision:manifest.source_revision};
+}
+
+// Trusted local migration entry point. Freeze legacy writes before taking
+// the source snapshot. This helper never changes user_data.
+export async function stageMigration(db, identity, {source,revision}, {stopAfter=Infinity,requireFence=false}={}) {
+  const scope=[identity.workspace,identity.owner];
+  if(scope.some(value=>typeof value!=='string'||!value)||!Number.isSafeInteger(revision)||revision<0)throw Error('Invalid migration scope');
+  const hash=await digest(source);
+  const workspace=JSON.parse(source);
+  const budget=JSON.parse(workspace.records['flowpay_guest_v2:budget']??'{}');
+  const finance=budget.finance??{};
+  const rows=[...(finance.entries??[]).map(([id,value])=>['override',id,value]),
+    ...(finance.rules??[]).map(value=>['rule',value.id,value])];
+  const ids=new Set();
+  for(const [kind,id,value] of rows){
+    const k=kind+':'+id;
+    if(typeof id!=='string'||!/^[a-zA-Z0-9:_-]{1,160}$/.test(id)||ids.has(k)||
+      !value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid or duplicate legacy record');
+    ids.add(k);
+  }
+  const events=(finance.history??[]).map((event,i)=>({id:event.id??'legacy-'+i,event}));
+  if(new Set(events.map(row=>row.id)).size!==events.length)throw Error('Duplicate legacy event');
+  await db.prepare('INSERT INTO fp_record_workspace(workspace,owner,source_revision,source_digest,fence_required) VALUES (?,?,?,?,?) ON CONFLICT(workspace,owner) DO NOTHING')
+    .bind(...scope,revision,hash,Number(requireFence)).run();
+  const existing=await db.prepare('SELECT * FROM fp_record_workspace WHERE workspace=? AND owner=?').bind(...scope).first();
+  if(existing.source_digest!==hash||existing.source_revision!==revision||existing.fence_required!==Number(requireFence))throw Error('Migration source changed');
+  if(existing.active)return {active:true,records:rows.length,events:events.length};
+
+  let pending=[], batches=0;
+  async function add(sql,params) {
+    pending.push(db.prepare(sql).bind(...params));
+    if(pending.length===40){
+      await db.batch(pending);
+      pending=[];
+      batches++;
+    }
+  }
+  async function chunks(stream,text) {
+    for(let offset=0,part=0;offset<text.length;part++){
+      let end=Math.min(text.length,offset+chunkLength);
+      if(end<text.length&&text.charCodeAt(end-1)>=0xd800&&text.charCodeAt(end-1)<=0xdbff)end--;
+      await add('INSERT INTO fp_legacy_chunk VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING',[...scope,stream,part,text.slice(offset,end)]);
+      if(batches>=stopAfter)return;
+      offset=end;
+    }
+  }
+  await chunks('workspace',source);
+  if(batches>=stopAfter)return {active:false};
+  for(const [kind,id,value] of rows){
+    await add('INSERT INTO fp_finance_record VALUES (?,?,?,?,1,?) ON CONFLICT DO NOTHING',[...scope,kind,id,JSON.stringify(value)]);
+    if(batches>=stopAfter)return {active:false};
+  }
+  for(const [i,{id,event}] of events.entries()){
+    const serialized=JSON.stringify(event);
+    let payload=serialized;
+    if(serialized.length>chunkLength){
+      const stream='event:'+i;
+      await chunks(stream,serialized);
+      if(batches>=stopAfter)return {active:false};
+      payload=JSON.stringify({archived:true,stream,id,time:event.time});
+    }
+    await add('INSERT INTO fp_finance_event VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING',[...scope,i+1,id,payload]);
+    if(batches>=stopAfter)return {active:false};
+  }
+  if(pending.length)await db.batch(pending);
+  const recovered=await recoverSource(db,identity);
+  if(recovered.source!==source)throw Error('Backup bytes changed');
+  const {results:stored}=await db.prepare('SELECT kind,id,value FROM fp_finance_record WHERE workspace=? AND owner=?')
+    .bind(...scope).all();
+  const byId=new Map(stored.map(row=>[row.kind+':'+row.id,row.value]));
+  if(stored.length!==rows.length || rows.some(([kind,id,value])=>byId.get(kind+':'+id)!==JSON.stringify(value))) {
+    throw Error('Record migration verification failed');
+  }
+  const {results:audit}=await db.prepare('SELECT id,payload FROM fp_finance_event WHERE workspace=? AND owner=? ORDER BY sequence')
+    .bind(...scope).all();
+  if(audit.length!==events.length)throw Error('History migration count changed');
+  for(const [i,row] of audit.entries()){
+    const archived=JSON.parse(row.payload);
+    const restored=archived.archived?(await readChunk(db,scope,archived.stream)).results.map(x=>x.value).join(''):row.payload;
+    if(row.id!==events[i].id||restored!==JSON.stringify(events[i].event))throw Error('History migration verification failed');
+  }
+  // Local fixture activation only. Production needs a transactional legacy
+  // write fence and a placement check against the frozen source revision.
+  await db.prepare('UPDATE fp_record_workspace SET active=1 WHERE workspace=? AND owner=? AND source_digest=? AND source_revision=?')
+    .bind(...scope,hash,revision).run();
+  return {active:true,records:rows.length,events:events.length};
+}
+
+export async function readMigratedEvent(db, identity, sequence) {
+  const scope=[identity.workspace,identity.owner];
+  if(!Number.isSafeInteger(sequence)||sequence<1)throw Error('Invalid history position');
+  const row=await db.prepare(`
+    SELECT payload FROM fp_finance_event WHERE workspace=? AND owner=? AND sequence=?
+    AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=1)
+  `).bind(...scope,sequence,...scope).first();
+  if(!row)return null;
+  const event=JSON.parse(row.payload);
+  if(!event.archived)return event;
+  const {results}=await readChunk(db,scope,event.stream);
+  return JSON.parse(results.map(chunk=>chunk.value).join(''));
+}
+
+export async function freezeLegacy(db, identity, sourceRevision) {
+  const {source,revision}=await recoverSource(db,identity);
+  if(revision!==sourceRevision)throw Error('Legacy revision changed');
+  // Recheck exact source bytes inside the fencing statement.
+  await db.prepare(`
+    INSERT INTO fp_legacy_fence(owner,workspace)
+    SELECT user_id, ? FROM user_data WHERE user_id=? AND data_json=? AND revision=?
+    AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=1)
+    ON CONFLICT(owner) DO NOTHING
+  `).bind(identity.workspace,identity.owner,source,revision,identity.workspace,identity.owner).run();
+  const fence=await db.prepare('SELECT workspace FROM fp_legacy_fence WHERE owner=?').bind(identity.owner).first();
+  if(fence?.workspace!==identity.workspace)throw Error('Legacy source changed before cutover');
+}
+
+export async function rollbackBeforeWrites(db, identity) {
+  const scope=[identity.workspace,identity.owner];
+  await db.batch([
+    db.prepare(`
+      UPDATE fp_record_workspace SET active=0 WHERE workspace=? AND owner=?
+      AND NOT EXISTS (SELECT 1 FROM fp_finance_request WHERE workspace=? AND owner=?)
+    `).bind(...scope,...scope),
+    db.prepare(`
+      DELETE FROM fp_legacy_fence WHERE workspace=? AND owner=?
+      AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=0)
+    `).bind(...scope,...scope)
+  ]);
+  const fence=await db.prepare('SELECT workspace FROM fp_legacy_fence WHERE owner=?').bind(identity.owner).first();
+  if(fence?.workspace===identity.workspace)throw Error('Targeted writes require reviewed reconciliation');
+}

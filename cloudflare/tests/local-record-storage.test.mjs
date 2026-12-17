@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {applyCorrection,readRecord,readHistory} from '../local-record-storage/finance.mjs';
+import {stageMigration,recoverSource,readMigratedEvent,freezeLegacy,rollbackBeforeWrites} from '../local-record-storage/migration.mjs';
+import {attachmentStorage} from '../local-record-storage/attachments.mjs';
+import {localD1,memoryBucket} from '../local-record-storage/fixtures.mjs';
+
+const a={workspace:'private',owner:'fictional-a'}, b={workspace:'private',owner:'fictional-b'};
+const now='2026-12-16T14:00:00Z';
+const source=JSON.stringify({records:{'flowpay_guest_v2:budget':JSON.stringify({
+  balance:841,finance:{entries:[['bank:fictional',{type:'loan'}]],rules:[],history:[]}
+})}});
+const mutation=(id,revision,value,kind='override')=>({id,revision,value,kind});
+const change=(id,changes,op='change')=>({id,changes,event:{id,v:1,op,time:now}});
+const row=(db,identity=a)=>readRecord(db,identity,'override','bank:fictional');
+
+test('record revisions, scoped access, atomic related mutations and idempotent replay',async()=>{
+  const {db,sql}=localD1();
+  try{
+    for(const identity of [a,b,{...a,workspace:'preview'}])await stageMigration(db,identity,{source,revision:3});
+    const correction=change('correction-a',[mutation('bank:fictional',1,{type:'shared',links:[{name:'Fictional participant',cents:50}]}),mutation('rule-1',0,{type:'shared'},'rule')]);
+    assert.deepEqual(await applyCorrection(db,a,correction),await applyCorrection(db,a,correction));
+    assert.equal((await row(db)).revision,2);
+    assert.deepEqual((await row(db,b)).value,{type:'loan'});
+    assert.deepEqual((await row(db,{...a,workspace:'preview'})).value,{type:'loan'});
+    await assert.rejects(applyCorrection(db,a,change('atomic-conflict',[mutation('bank:fictional',2,{type:'taxRefund'}),mutation('rule-1',0,{type:'taxRefund'},'rule')])),{status:409});
+    assert.equal((await row(db)).value.type,'shared');
+    await assert.rejects(applyCorrection(db,a,{...correction,changes:[mutation('bank:fictional',2,null)]}),{status:409});
+    const page=await readHistory(db,a);
+    assert.equal(page.events.length,1);
+    assert.equal(page.events[0].effects[0].before.type,'loan');
+    await applyCorrection(db,a,change('undo-a',[mutation('bank:fictional',2,page.events[0].effects[0].before),mutation('rule-1',1,null,'rule')],'undo'));
+    assert.equal((await row(db)).value.type,'loan');
+    assert.equal((await readHistory(db,a,Number.MAX_SAFE_INTEGER,1)).next,2);
+    assert.equal((await readHistory(db,b)).events.length,0);
+    await assert.rejects(readHistory(db,null),{status:401});
+  }finally{sql.close();}
+});
+
+test('oversized legacy migration resumes, verifies and preserves source, balances and audit',async()=>{
+  const {db,sql}=localD1();
+  try{
+    const entries=Array.from({length:2000},(_,i)=>['bank:'+i,{type:'taxRefund',inflow:{year:'2025',agency:'Synthetic'}}]);
+    const history=[{title:'Reversed legacy event',undone:true,before:{entries:entries.concat(entries)}}];
+    const raw=JSON.stringify({records:{'flowpay_guest_v2:budget':JSON.stringify({balance:742.15,finance:{entries,history}}),
+      'flowpay_guest_v2:fictional-archive':'x'.repeat(700000)}});
+    assert.ok(Buffer.byteLength(raw)>512000);
+    assert.deepEqual(await stageMigration(db,a,{source:raw,revision:7},{stopAfter:1}),{active:false});
+    assert.deepEqual((await readHistory(db,a)).events,[]);
+    await assert.rejects(applyCorrection(db,a,change('inactive',[mutation('bank:0',0,null)])),{status:409});
+    assert.deepEqual(await stageMigration(db,a,{source:raw,revision:7}),{active:true,records:2000,events:1});
+    assert.deepEqual(await stageMigration(db,a,{source:raw,revision:7}),{active:true,records:2000,events:1});
+    assert.deepEqual(await recoverSource(db,a),{source:raw,revision:7});
+    assert.equal((await readRecord(db,a,'override','bank:5')).value.type,'taxRefund');
+    assert.equal((await readHistory(db,a)).events[0].archived,true);
+    assert.deepEqual(await readMigratedEvent(db,a,1),history[0]);
+    assert.equal(await readMigratedEvent(db,b,1),null);
+    await assert.rejects(stageMigration(db,a,{source:raw+' ',revision:7}),/source changed/);
+    const duplicate=JSON.stringify({records:{'flowpay_guest_v2:budget':JSON.stringify({finance:{entries:[entries[0],entries[0]]}})}});
+    await assert.rejects(stageMigration(db,b,{source:duplicate,revision:1}),/duplicate/);
+  }finally{sql.close();}
+});
+
+test('private attachment prefixes isolate owners and workspace, and protect referenced files',async()=>{
+  const store=attachmentStorage(memoryBucket());
+  const bytes=Uint8Array.from([255,216,255,224,0,4,255,217]);
+  const id=crypto.randomUUID();
+  const data={id,bytes,purpose:'upkeep-photo',type:'image/jpeg',at:10};
+  assert.deepEqual(await store.upload(a,data),await store.upload(a,data));
+  assert.equal(await store.read(b,id),null);
+  assert.equal(await store.read({...a,workspace:'preview'},id),null);
+  await assert.rejects(store.remove(a,id,()=>true),/in use/);
+  await store.remove(b,id,()=>false);
+  assert.ok(await store.read(a,id));
+  assert.deepEqual((await store.findOrphans(a,11,()=>false)).orphans,[id]);
+  await assert.rejects(store.upload(a,{...data,type:'image/png'}),/unsupported/);
+  await assert.rejects(store.upload(a,{...data,bytes:new Uint8Array(600000)}),/unsupported/);
+  await store.remove(a,id,()=>false);
+  assert.equal(await store.read(a,id),null);
+});
+
+
+test('local legacy writer fence rejects stale cutover and permits rollback only before the first new write',async()=>{
+  const {db,sql}=localD1();
+  try{
+    sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER)');
+    sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
+    const insert=sql.prepare('INSERT INTO user_data VALUES (?,?,?)');
+    insert.run(a.owner,source,3);
+    insert.run(b.owner,source,4);
+    await stageMigration(db,a,{source,revision:3},{requireFence:true});
+    await stageMigration(db,b,{source,revision:3},{requireFence:true});
+    await assert.rejects(freezeLegacy(db,b,3),/changed/);
+    await assert.rejects(applyCorrection(db,a,change('before-cutover',[mutation('bank:fictional',1,null)])),{status:409});
+    await freezeLegacy(db,a,3);
+    assert.throws(()=>sql.prepare('UPDATE user_data SET revision=4 WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
+    assert.throws(()=>sql.prepare('DELETE FROM user_data WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
+    await rollbackBeforeWrites(db,a);
+    assert.equal((await row(db)),null);
+    await stageMigration(db,a,{source,revision:3},{requireFence:true});
+    await freezeLegacy(db,a,3);
+    await applyCorrection(db,a,change('new-write',[mutation('bank:fictional',1,{type:'taxRefund'})]));
+    await assert.rejects(rollbackBeforeWrites(db,a),/require reviewed/);
+    assert.equal((await row(db)).value.type,'taxRefund');
+    assert.throws(()=>sql.prepare('UPDATE user_data SET revision=4 WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
+  }finally{sql.close();}
+});
+
+test('migrated overrides and rules produce the same shared expenses, earnings and cash totals',async()=>{
+  const {db,sql}=localD1();
+  try{
+    const code=readFileSync(new URL('../../scripts/guest-finance-model.txt',import.meta.url),'utf8');
+    const finance=Function(code+';return financeModel()')();
+    const rules=[{id:'rent-rule',type:'expense',incoming:false,party:'Synthetic Rent',parts:[{name:'Roommate',value:5000,unit:'%'}]}];
+    const entries=[['deposit',{type:'reimbursement',links:[{key:'rent',name:'Roommate',amount:23000}]}],
+      ['pay',{type:'employment'}],['borrow',{type:'loan'}],['refund',{type:'taxRefund'}]];
+    const budget={balance:740,finance:{rules,entries}};
+    const dated='2026-12-16';
+    const sample=[
+      {key:'rent',incoming:false,cents:100001,date:dated,party:'Synthetic Rent',base:'expense'},
+      {key:'deposit',incoming:true,cents:23000,date:dated,base:'review'},
+      {key:'pay',incoming:true,cents:42000,date:dated,base:'review'},
+      {key:'borrow',incoming:true,cents:75000,date:dated,base:'review'},
+      {key:'refund',incoming:true,cents:31000,date:dated,base:'review'}
+    ];
+    const raw=JSON.stringify({records:{'flowpay_guest_v2:budget':JSON.stringify(budget)}});
+    await stageMigration(db,a,{source:raw,revision:8});
+    const landed={rules:[],entries:[]};
+    for(const rule of rules)landed.rules.push((await readRecord(db,a,'rule',rule.id)).value);
+    for(const [id] of entries)landed.entries.push([id,(await readRecord(db,a,'override',id)).value]);
+    const before=finance.evaluate(sample,budget.finance,dated), after=finance.evaluate(sample,landed,dated);
+    assert.deepEqual(after,before);
+    assert.deepEqual(finance.project(after),finance.project(before));
+    assert.deepEqual(finance.project(after,true),finance.project(before,true));
+    assert.equal((await recoverSource(db,a)).source,raw);
+  }finally{sql.close();}
+});
