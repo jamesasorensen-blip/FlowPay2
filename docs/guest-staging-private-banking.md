@@ -135,6 +135,66 @@ together. Never restore a stale legacy snapshot over confirmed new activity.
 Keep `ENABLE_PRIVATE_ATTACHMENTS=false`; object conversion and cleanup remain
 out of scope.
 
+### Phase 1 deployment status
+
+The owner confirmed Private Banking frontend commit `5a142ad` on
+`flowpay-private-banking-staging`. The compatible Worker deployment is
+`84c276ae-b5d0-4633-8600-5e9a69b9911f`, version
+`ee077092-be83-4d2e-9ceb-badc0f903e97`, from source candidate `fafffb9`.
+The Worker remains bound to D1 database
+`flowpay-full-guest-staging-banking` (`2541d171-bfaf-4094-b7d0-13490a778b5c`)
+and retains `ENABLE_PRODUCTION_BANKING=true`,
+`ENABLE_LIVE_BALANCE=false`, `ENABLE_FINANCE_RECORD_STORAGE=false`,
+`ENABLE_PRIVATE_ATTACHMENTS=false`, and the existing self-service approval
+setting. The live frontend deploy ID remains an owner-recorded value; the
+repository does not contain a reliable live Render deploy identifier.
+
+The current non-mutating database check found migrations `0001` through
+`0005` present and source revision 155. Revision 155 is a checkpoint, not a
+Phase 2 authorization. Recheck the authoritative revision immediately before
+cutover and refresh the encrypted backup if it changed.
+
+The encrypted production backup remains recoverable at the owner-controlled
+session-state path recorded in the Phase 1 report. Its plain export checksum
+is `3fcab8955262b1b6e7bcf2f99aab57e93e8ac55efe96b4f2fd31e7978df7d7c0`.
+The certificate private key remains in the current Windows user certificate
+store. The isolated restore passed integrity and restored revision 155.
+
+### Phase 2 preparation
+
+Do not execute the owner-data cutover. The following is the controlled
+preparation sequence:
+
+1. Verify the live frontend commit, Worker deployment/version, D1 database,
+   migration state and feature flags.
+2. With separate owner authorization, quiesce writes and create a fresh
+   encrypted export. Preserve the exact source bytes, checksum, source
+   revision and creation timestamp. Restore it into an isolated database before
+   proceeding.
+3. Run the reviewed `stageMigration` entry point with `requireFence=true` for
+   the exact source bytes and current revision. Verify the source digest,
+   record count, history count and exact archived event bytes.
+4. Run `freezeLegacy` for that exact revision. It installs the legacy fence and
+   seeds the residual workspace in one transaction.
+5. Verify that old `user_data` writes are rejected, the residual revision
+   matches the frozen source, and all financial totals, deletions and import
+   replay are unchanged.
+6. Before the first targeted write, `rollbackBeforeWrites` can remove the
+   staged target and restore legacy-write availability. After any targeted
+   write, require reviewed reconciliation and use `buildRecoverySnapshot` to
+   export the residual workspace plus current correction and rule history.
+7. Enable `ENABLE_FINANCE_RECORD_STORAGE=true` only after every verification
+   gate passes. Keep `ENABLE_PRIVATE_ATTACHMENTS=false`.
+8. Verify stale and old-client write rejection, reload, owner-only access and
+   recovery. Keep the immutable backup and compatible forward-recovery path.
+
+The current D1 insight check reported 16,149 rows read and 24 rows written
+over the one-day window. The database was 0.81 MB after migration. The
+reviewed migration performed 19 queries, 14 reads and 32 writes. These values
+remain below the published Workers Free limits for database count, storage,
+daily reads and daily writes. The Phase 2 cutover must still be measured
+against the exact source size and record count before activation.
+
 ## 3. Configure Plaid
 
 1. In the Plaid Dashboard's Production configuration, confirm Transactions

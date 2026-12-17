@@ -10,6 +10,26 @@ This checkpoint is local. Private Banking uses the authenticated Worker and its 
 - Synthetic recovery tests verify that export preserves original balances and the legacy backup, incorporates post-migration corrections and rules, preserves a newer bill and does not resurrect residual deletions.
 - Full suites passed with 298 Private Banking and 306 Private Beta tests. The Private Banking Worker bundle passed Wrangler dry run.
 
+## Phase 1 deployment status
+
+The owner confirmed the Private Banking frontend live commit `5a142ad`.
+The compatible Worker deployment is
+`84c276ae-b5d0-4633-8600-5e9a69b9911f`, version
+`ee077092-be83-4d2e-9ceb-badc0f903e97`, from source candidate `fafffb9`.
+The Worker remains bound to D1 database
+`flowpay-full-guest-staging-banking` (`2541d171-bfaf-4094-b7d0-13490a778b5c`)
+with `ENABLE_FINANCE_RECORD_STORAGE=false`,
+`ENABLE_PRIVATE_ATTACHMENTS=false`, `ENABLE_LIVE_BALANCE=false`, and
+`ENABLE_PRODUCTION_BANKING=true`.
+
+The current non-mutating D1 check found migrations `0001` through `0005`
+present and source revision 155. Revision 155 is only the latest checked
+checkpoint. Recheck the authoritative revision before Phase 2.
+
+The verified encrypted backup remains accessible and decrypts to the same
+checksum. The isolated restore passed integrity and restored revision 155.
+No additional production export was performed for this preparation.
+
 ## Remaining verification
 
 The browser matrix now covers classification, shared allocations, reimbursement associations, smart rules, undo, refund posting, cross-tab draft protection, concurrent editing and synthetic reauthentication with recoverable unsaved changes at 1440 and 390 pixels. Cross-environment token rejection, storage-layer fault injection and complete financial equivalence still need explicit integrated coverage. The earlier prototype benchmark remains the only 1,000 through 25,000 correction benchmark. The 637-byte classification result is a single integrated browser fixture, with no claim about bulk throughput or cost.
