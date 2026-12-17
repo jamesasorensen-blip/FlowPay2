@@ -17,14 +17,14 @@ The shared authenticated queue serializes writes and verifies the server revisio
 | Bank connections and stored data | Authenticated Worker routes and dedicated D1 tables | Worker isolation tests pass with synthetic identities. Hosted owner flow pending. |
 | Bank transaction reconciliation | Budget decisions bound to bank transaction identity and signature | Existing decision and sync tests pass. Browser reload and transaction replacement matrix pending. |
 | Financial Insights classifications | Budget finance overrides and history | Local Chrome at 1440 and 390 px passed failed save, slow retry, authoritative readback and calendar reload. |
-| Shared expense allocations and Smart rules | Budget finance overrides, rules and history | Split and rule suites pass locally. Per-form failure, reload and restart coverage pending. |
-| Credit & Debt | Separate workspace record through the same queue | Existing unit tests pass. Updated editor awaits confirmation. Browser save and retry pending. |
+| Shared expense allocations and Smart rules | Budget finance overrides, rules and history | Split and rule suites pass locally. Desktop and mobile Chrome verify allocation, reimbursement and rule save, authoritative reload and retry boundaries. |
+| Credit & Debt | Separate workspace record through the same queue | Existing unit tests pass. Desktop and mobile Chrome verify debt payment save and exact principal, interest and remaining balance. |
 | Loan and credit card payments | Linked debt record and budget update submitted together | Existing model tests pass. Browser failure and duplicate-payment check pending. |
-| Returns & Refunds | Separate workspace record, with linked budget writes where applicable | Existing model tests pass. Updated editor awaits confirmation. Browser save and retry pending. |
-| Tax Center and statement imports | Budget payroll, tax and CSV records | Tax and import tests pass. Some handlers still display success after the local update. |
-| Money Map and Upkeep | Beta budget planning records and embedded photos | Beta model tests pass. Browser save and reload pending. Six fictional 90 KB photos exceed workspace capacity. |
+| Returns & Refunds | Separate workspace record, with linked budget writes where applicable | Existing model tests pass. Desktop and mobile Chrome verify purchase registration and refund posting with authoritative balance and transaction readback. |
+| Tax Center and statement imports | Budget payroll, tax and CSV records | Tax and import tests pass. Desktop and mobile Chrome verify estimated-payment save and exact cents. |
+| Money Map and Upkeep | Beta budget planning records and embedded photos | Beta model tests pass. Desktop and mobile Chrome verify failure, retry, save and reload. Six fictional 90 KB photos exceed workspace capacity. |
 | Additional Tools | Shift and annotation workspace records | Existing tests pass. Per-form browser persistence and dirty-state checks pending. |
-| User settings | Budget JSON and applicable browser preferences | Source review found optimistic settings feedback. Per-form tests pending. |
+| User settings | Budget JSON and applicable browser preferences | Desktop and mobile Chrome verify emergency-buffer save, readback and concurrent-tab revision protection. Other preference forms remain pending. |
 | Custom appearance and logo uploads | Debt appearance record with embedded image | Existing debt tests pass. Upload persistence at capacity boundary and failure recovery pending. |
 
 ## Capacity measurements

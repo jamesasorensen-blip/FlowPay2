@@ -37,10 +37,10 @@ The largest tested payload that fits the existing limit is 500 corrections in th
 | Workflow | Change and verification scope |
 | --- | --- |
 | Financial Insights classifications | Version 1 correction and undo, legacy conversion, replay and active undo-chain tests. Local Preview browser tests verify failure, slow retry, server readback, navigation and reload. |
-| Shared allocations and Smart rules | Existing financial tests pass with the same calculation model. Batch history regression validates exact rule and override order. Full form-by-form browser verification remains pending. |
+| Shared allocations and Smart rules | Existing financial tests pass with the same calculation model. Batch history regression validates exact rule and override order. Desktop and mobile Chrome now verify allocation, reimbursement and rule saves with authoritative reload. |
 | CSV import and type correction | Await server confirmation. An already staged import retries the same snapshot rather than appending another batch. Local desktop and mobile browser tests verified readback of an imported fictional record. |
 | Tax historical paychecks, breakdowns, freelance, expenses, estimated payments | Await server confirmation before closing or reporting success. Failed tax editor submissions retain the completion callback for retry. Local desktop and mobile browser tests verified readback of a fictional historical paycheck. The full per-editor failure and sign-in matrix remains pending. |
-| Budget settings | Await server confirmation before closing or reporting success. Local desktop and mobile browser tests verified server readback. |
-| Dashboard, bills, paychecks, calendar edits, bank reconciliation, debt and refunds, Money Map, Upkeep, Additional Tools, appearance and uploads | Prior verification matrix applies. Additional browser and authenticated-session coverage remains pending. |
+| Budget settings | Desktop and mobile Chrome verify emergency-buffer save, server readback and concurrent-tab revision protection. |
+| Dashboard, bills, paychecks, calendar edits, bank reconciliation, debt and refunds, Money Map, Upkeep, Additional Tools, appearance and uploads | Browser matrix covers recurring bills, paychecks, debt payments, refund posting, Money Map and Upkeep. Additional authenticated-session coverage remains pending. |
 
-The complete local suites passed, with 286 tests for Private Banking and 294 for Private Beta. The dedicated Worker template dry run passed. The Worker source is unchanged. No production workspace conversion, Worker release, hosted write, Plaid request or Tester provisioning was performed.
+The complete local suites passed, with 296 tests for Private Banking and 304 for Private Beta. The dedicated Worker template dry run passed. The Worker source is unchanged. No production workspace conversion, Worker release, hosted write, Plaid request or Tester provisioning was performed.
