@@ -43,7 +43,7 @@ Copy-Item cloudflare/wrangler.private-banking.example.toml cloudflare/wrangler.p
 ```
 
 Set these values in the ignored local Wrangler file. Keep the secrets in
-Cloudflare's secret bindings. Run the five SQL files in order once on a fresh
+Cloudflare's secret bindings. Run the six SQL files in order once on a fresh
 database. For the existing private database, follow section 5.
 
 | Worker setting | Value |
@@ -57,6 +57,8 @@ database. For the existing private database, follow section 5.
 | `PLAID_ENV` | `production` |
 | `ENABLE_PRODUCTION_BANKING` | `false` |
 | `ENABLE_LIVE_BALANCE` | `false` |
+| `ENABLE_FINANCE_RECORD_STORAGE` | `false` |
+| `ENABLE_PRIVATE_ATTACHMENTS` | `false` |
 | `LIVE_BALANCE_ITEM_MONTHLY_LIMIT` | `2` |
 | `LIVE_BALANCE_GLOBAL_MONTHLY_LIMIT` | `5` |
 | `LIVE_BALANCE_COOLDOWN_SECONDS` | `3600` |
@@ -68,6 +70,7 @@ npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migr
 npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0002_webhook_sync_jobs.sql
 npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0003_sync_reconnect_state.sql
 npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0004_private_banking_access.sql
+npx wrangler d1 execute BANKING_DB --config $cfg --remote --file cloudflare/migrations/0005_private_record_storage.sql
 npx wrangler deploy --config $cfg
 ```
 
@@ -91,6 +94,46 @@ existing webhook or retry jobs. An empty queue makes zero Plaid requests.
 Keep this Worker and its D1 binding separate from both existing banking Workers.
 
 [Cloudflare Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/) · [D1 initialization commands](https://developers.cloudflare.com/workers/wrangler/commands/d1/)
+
+### Record-storage release packaging
+
+The reviewed candidate source is `fafffb9` on
+`fix/verified-workspace-save-banking`. The Private Banking frontend build uses
+the repository Docker build, `scripts/private-banking.js`, and
+`scripts/private-banking-model.js`. The private Worker build uses
+`cloudflare/production-banking-worker.mjs`. The exact `0005` migration is the
+packaged copy of the local schema and legacy-fence SQL used by the completed
+synthetic hosted recovery rehearsal. It is additive and does not activate
+record storage.
+
+The candidate deployment must keep `ENABLE_FINANCE_RECORD_STORAGE=false` and
+`ENABLE_PRIVATE_ATTACHMENTS=false`. Keep `ENABLE_PRODUCTION_BANKING=false` and
+`ENABLE_LIVE_BALANCE=false` until separately authorized. Apply `0005` before
+the compatible Worker and frontend deployment. Verify disabled-mode behavior,
+owner MFA, tenant isolation, and the existing legacy workspace before any
+activation. The dedicated private D1 binding is `BANKING_DB`; never point the
+candidate config at a public or unrelated database.
+
+The owner approval boundary is:
+
+1. Preserve an encrypted owner-approved backup and verify restoration and
+   checksums in isolation.
+2. Apply `0005` with both storage opt-ins disabled.
+3. Deploy the compatible Worker and private frontend candidate, verify
+   disabled-mode behavior and authentication, and record the live commit and
+   deploy ID.
+4. With separate owner approval, quiesce writes and run the reviewed fenced
+   cutover. Verify source revision, record counts, signed financial totals,
+   audit events, deletions, and import replay.
+5. Enable `ENABLE_FINANCE_RECORD_STORAGE=true` only after those checks.
+6. Verify stale and old-client write rejection, reload, and owner-only access.
+
+Before the first targeted write, rollback can use the reviewed
+`rollbackBeforeWrites` path. After any targeted write, recovery must export the
+residual workspace and forward-recover the scoped record and revision stores
+together. Never restore a stale legacy snapshot over confirmed new activity.
+Keep `ENABLE_PRIVATE_ATTACHMENTS=false`; object conversion and cleanup remain
+out of scope.
 
 ## 3. Configure Plaid
 
@@ -343,7 +386,9 @@ Keep the browser profile and authenticator secure.
   `scripts/build-private-banking-assets.cjs`
 - Owner banking interface and calculations `scripts/private-banking.js` and `scripts/private-banking-model.js`
 - Worker and policy `cloudflare/production-banking-worker.mjs`, `cloudflare/staging-worker.mjs`, and `cloudflare/real-banking.mjs`
-- Database and deployment configuration `cloudflare/production-banking-schema.sql`, `cloudflare/wrangler.private-banking.example.toml`, and `.gitignore`
+- Database and deployment configuration `cloudflare/production-banking-schema.sql`,
+  `cloudflare/migrations/0005_private_record_storage.sql`,
+  `cloudflare/wrangler.private-banking.example.toml`, and `.gitignore`
 - Tests `cloudflare/tests/account-isolation.test.mjs`, `test/private-banking.test.js`, and `tests/server.test.js`
 - Deployment and connection runbook `docs/guest-staging-private-banking.md`
 
