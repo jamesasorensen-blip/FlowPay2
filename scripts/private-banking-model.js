@@ -95,7 +95,121 @@
   const workspaceDataBytes = records => new TextEncoder().encode(JSON.stringify({records})).byteLength;
   const sameWorkspace = (a,b) => Object.keys(a).length===Object.keys(b).length &&
     Object.keys(a).every(key=>Object.hasOwn(b,key)&&a[key]===b[key]);
-  function workspaceSaveQueue({revision, baseline, snapshot, put, read, change}) {
+  const budgetKey='flowpay_guest_v2:budget';
+  const debtKey='flowpay_guest_v2:credit-debt-v1';
+  const coreCollections=['manualTransactions','statementTransactions','bills','paychecks'];
+  const coreKinds=[...coreCollections,'debtAccounts','debtEvents'];
+  function debtEventId(accountId,eventId){return JSON.stringify([String(accountId),String(eventId)]);}
+  function validCoreChangeId(change){
+    if(change.kind==='debtEvents'){
+      const {accountId,event}=change.value;
+      return typeof accountId==='string'&&event?.id!=null&&debtEventId(accountId,event.id)===change.id;
+    }
+    return String(change.value.id)===change.id&&(change.kind!=='debtAccounts'||!Object.hasOwn(change.value,'events'));
+  }
+  function hasCoreFields(records){
+    const budget=JSON.parse(records[budgetKey]??'{}');
+    const debt=JSON.parse(records[debtKey]??'{}');
+    return coreCollections.some(kind=>Object.hasOwn(budget,kind))||Object.hasOwn(debt,'accounts');
+  }
+  function splitCoreWorkspace(records){
+    const remaining={...records},rows=[];
+    const ids=new Set();
+    function take(kind,collection,parent){
+      if(!Array.isArray(collection))throw Error('Invalid collection');
+      collection.forEach((record,position)=>{
+        const recordId=record?.id;
+        const id=parent===undefined?String(recordId):debtEventId(parent,recordId);
+        const key=JSON.stringify([kind,id]);
+        if(!['number','string'].includes(typeof recordId)||!String(recordId)||id.length>320||ids.has(key)){
+          throw Error('Invalid or duplicate record ID');
+        }
+        ids.add(key);
+        let value=record;
+        if(kind==='debtAccounts'){
+          take('debtEvents',record.events??[],id);
+          value={...record};
+          delete value.events;
+        }else if(parent!==undefined)value={accountId:parent,event:record};
+        rows.push({kind,id,position,value});
+      });
+    }
+    function splitRecord(key,fields){
+      const document=JSON.parse(remaining[key]??'{}');
+      if(!document||typeof document!=='object'||Array.isArray(document))throw Error('Invalid workspace record');
+      for(const [field,kind] of fields){
+        if(Object.hasOwn(document,field))take(kind,document[field]);
+        delete document[field];
+      }
+      if(key===budgetKey||Object.hasOwn(remaining,key))remaining[key]=JSON.stringify(document);
+    }
+    splitRecord(budgetKey,coreCollections.map(kind=>[kind,kind]));
+    splitRecord(debtKey,[['accounts','debtAccounts']]);
+    return {records:remaining,rows};
+  }
+  function restoreCoreWorkspace(records,rows){
+    const budget=JSON.parse(records[budgetKey]??'{}');
+    const debt=JSON.parse(records[debtKey]??'{}');
+    const accounts=[],events=new Map();
+    for(const kind of coreCollections)budget[kind]=[];
+    for(const {kind,value} of rows){
+      if(kind==='debtEvents'){
+        const list=events.get(value.accountId)??[];
+        list.push(value.event);
+        events.set(value.accountId,list);
+      }else if(kind==='debtAccounts')accounts.push(value);
+      else budget[kind].push(value);
+    }
+    const result={...records,[budgetKey]:JSON.stringify(budget)};
+    if(records[debtKey]!==undefined||accounts.length){
+      debt.accounts=accounts.map(account=>({...account,events:events.get(String(account.id))??[]}));
+      result[debtKey]=JSON.stringify(debt);
+    }
+    return result;
+  }
+  function coreWorkspacePatch(previous,next){
+    const before=splitCoreWorkspace(previous);
+    const after=splitCoreWorkspace(next);
+    const key=row=>JSON.stringify([row.kind,row.id]);
+    const previousRows=new Map(before.rows.map(row=>[key(row),row]));
+    const changes=[];
+    for(const row of after.rows){
+      const existing=previousRows.get(key(row));
+      if(!existing||JSON.stringify(existing)!==JSON.stringify(row))changes.push(row);
+      previousRows.delete(key(row));
+    }
+    for(const row of previousRows.values())changes.push({kind:row.kind,id:row.id,value:null});
+    const previousBudget=JSON.parse(before.records[budgetKey]);
+    const nextBudget=JSON.parse(after.records[budgetKey]);
+    const budgetChanges=fieldChanges(previousBudget,nextBudget);
+    delete before.records[budgetKey];
+    delete after.records[budgetKey];
+    return {data:null,changes,budgetChanges,workspaceChanges:fieldChanges(before.records,after.records)};
+  }
+  function fieldChanges(before,after){
+    const changes=[];
+    for(const key of new Set([...Object.keys(before),...Object.keys(after)])){
+      if(!Object.hasOwn(after,key))changes.push([key]);
+      else if(!Object.hasOwn(before,key)||!sameJson(before[key],after[key]))changes.push([key,after[key]]);
+    }
+    return changes;
+  }
+  function sameJson(left,right){
+    if(left===right)return true;
+    if(!left||!right||typeof left!=='object'||typeof right!=='object'||Array.isArray(left)!==Array.isArray(right))return false;
+    const keys=Object.keys(left);
+    return keys.length===Object.keys(right).length&&keys.every(key=>Object.hasOwn(right,key)&&sameJson(left[key],right[key]));
+  }
+  function sameCoreWorkspace(left,right){
+    const normalized=records=>{
+      const {records:remaining,rows}=splitCoreWorkspace(records);
+      const normalized={...remaining,[budgetKey]:JSON.parse(remaining[budgetKey])};
+      if(remaining[debtKey]!==undefined)normalized[debtKey]=JSON.parse(remaining[debtKey]);
+      return {remaining:normalized,rows};
+    };
+    return sameJson(normalized(left),normalized(right));
+  }
+  function workspaceSaveQueue({revision, baseline, snapshot, put, read, change, prepare, matches=sameWorkspace}) {
     let confirmed=baseline, pending=null, closed=false, error=null;
     const changed=()=>!closed&&!sameWorkspace(snapshot(),confirmed);
     const status=()=>({pending:Boolean(pending), dirty:changed(), error});
@@ -103,13 +217,17 @@
     async function drain() {
       while(changed()) {
         const records=snapshot(), expected=revision+1;
-        if(workspaceDataBytes(records)>500*1024){
+        let payload;
+        try{payload=prepare?.(confirmed,records);}
+        catch(failure){error=failure;return false;}
+        const bytes=payload===undefined?workspaceDataBytes(records):new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+        if(bytes>500*1024){
           error=Object.assign(Error('Workspace storage limit reached.'),{httpStatus:413});
           return false;
         }
         let result;
         try {
-          result=await put(revision,records);
+          result=await put(revision,records,payload);
           if(result.revision!==expected)throw Error('Unexpected save confirmation.');
         }catch(failure){
           if(closed)return false;
@@ -117,7 +235,7 @@
           // returns the exact submitted records and the expected revision.
           try {
             const current=await read();
-            if(current.revision!==expected||!sameWorkspace(records,current.data?.records||{}))throw failure;
+            if(current.revision!==expected||!matches(records,current.data?.records||{}))throw failure;
             result=current;
           }catch{
             if(!closed)error=failure;
@@ -142,7 +260,7 @@
     return {flush,status,report,close(){closed=true;}};
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
-    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue};
+    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, validCoreChangeId, coreWorkspacePatch, sameCoreWorkspace};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;
 })(globalThis);

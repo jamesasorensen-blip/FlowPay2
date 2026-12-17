@@ -75,7 +75,7 @@
   };
   let ready = false, busy = false, factorId;
   let saveQueue, guardingUnload=false;
-  let financeRecords=false, financeCursor=null, financeSaving=false, financeError=false;
+  let coreRecords=false, financeRecords=false, financeCursor=null, financeSaving=false, financeError=false;
   const financeRevisions=new Map();
 
   const drafts=new Set();
@@ -105,7 +105,7 @@
     ready = false;
     sessionGeneration++;
     document.querySelector('.flowpay-confirmation[open]')?.close('cancel');
-    financeRecords=false;financeCursor=null;financeSaving=false;financeError=false;financeRevisions.clear();
+    coreRecords=false;financeRecords=false;financeCursor=null;financeSaving=false;financeError=false;financeRevisions.clear();
     saveQueue?.close();saveQueue=null;drafts.clear();updateSaveStatus();
     delete document.documentElement.dataset.bankingAuthorized;
     field('content').hidden = true;
@@ -126,6 +126,7 @@
     finally { busy = false; root.removeAttribute('aria-busy'); }
   }
   window.privateStatementImportFits = () => {
+    if(coreRecords)return true;
     const key = 'flowpay_guest_v2:budget';
     const records = workspaceRecords();
     records[key] = JSON.stringify(state);
@@ -357,13 +358,16 @@
     privateStorage.hydrate(records);
     loadGuestBudget();
     financeRecords=saved.financeRecords===true;
+    coreRecords=saved.coreRecords===true;
     if(financeRecords)await loadPrivateFinance(generation);
     if(generation!==sessionGeneration)return;
     document.dispatchEvent(new Event('guest-budget-loaded'));
     ready = true;
     saveQueue?.close();
-    saveQueue=model.workspaceSaveQueue({revision:saved.revision,baseline:workspaceRecords(),snapshot:workspaceRecords,
-      put:(revision,records)=>api('/user-data','PUT',{revision,data:{records},...(financeRecords?{financeProtocol:1}:{})}),read:()=>api('/user-data'),change:updateSaveStatus});
+    saveQueue=model.workspaceSaveQueue({revision:saved.revision,baseline:coreRecords&&config.preview&&saved.revision===0?{}:workspaceRecords(),snapshot:workspaceRecords,
+      ...(coreRecords?{prepare:model.coreWorkspacePatch,matches:model.sameCoreWorkspace}:{}),
+      put:(revision,records,payload)=>api('/user-data','PUT',coreRecords?{revision,...payload,financeProtocol:2}:
+        {revision,data:{records},...(financeRecords?{financeProtocol:1}:{})}),read:()=>api('/user-data'),change:updateSaveStatus});
     document.documentElement.dataset.bankingAuthorized = 'true';
     field('content').hidden = false;
     updateSaveStatus();

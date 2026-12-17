@@ -1,3 +1,5 @@
+import model from '../../scripts/private-banking-model.js';
+import {seedCoreWorkspace} from './core-workspace.mjs';
 import {digest} from './finance.mjs';
 
 const chunkLength = 16000;
@@ -124,6 +126,8 @@ export async function freezeLegacy(db, identity, sourceRevision) {
   const budget=JSON.parse(residual.records[key]??'{}');
   delete budget.finance;
   residual.records[key]=JSON.stringify(budget);
+  const split=model.splitCoreWorkspace(residual.records);
+  residual.records=split.records;
   // Install the fence and seed the residual store in the same transaction.
   await db.batch([
     db.prepare(`
@@ -132,6 +136,7 @@ export async function freezeLegacy(db, identity, sourceRevision) {
       AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=1)
       ON CONFLICT(owner) DO NOTHING
     `).bind(identity.workspace,identity.owner,source,revision,identity.workspace,identity.owner),
+    seedCoreWorkspace(db,[identity.workspace,identity.owner],split.rows),
     db.prepare(`
       INSERT INTO fp_residual_workspace(workspace,owner,data_json,revision)
       SELECT workspace,owner,?,? FROM fp_legacy_fence WHERE workspace=? AND owner=?
@@ -151,6 +156,10 @@ export async function rollbackBeforeWrites(db, identity) {
       AND NOT EXISTS (SELECT 1 FROM fp_residual_workspace AS r WHERE r.workspace=? AND r.owner=?
         AND r.revision<>fp_record_workspace.source_revision)
     `).bind(...scope,...scope,...scope),
+    db.prepare(`
+      DELETE FROM fp_core_record WHERE workspace=? AND owner=?
+      AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=0)
+    `).bind(...scope,...scope),
     db.prepare(`
       DELETE FROM fp_residual_workspace WHERE workspace=? AND owner=?
       AND EXISTS (SELECT 1 FROM fp_record_workspace WHERE workspace=? AND owner=? AND active=0)

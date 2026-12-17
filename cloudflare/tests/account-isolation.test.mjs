@@ -1395,8 +1395,7 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   const {stageMigration,freezeLegacy,rollbackBeforeWrites}=await import('../local-record-storage/migration.mjs');
   const identity={workspace:'private-banking',owner:A};
   const key='flowpay_guest_v2:budget';
-  const workspace=bills=>({records:{[key]:JSON.stringify({bills})}});
-  const source=JSON.stringify({records:{[key]:JSON.stringify({bills:['fixture'],finance:{entries:[]}})}});
+  const source=JSON.stringify({records:{[key]:JSON.stringify({bills:[{id:'fixture'}],finance:{entries:[]}})}});
   f.sql.prepare('UPDATE user_data SET data_json=? WHERE user_id=?').run(source,A);
   await stageMigration(f.db,identity,{source,revision:1},{requireFence:true});
   await freezeLegacy(f.db,identity,1);
@@ -1421,18 +1420,44 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   assert.equal((await f.real('/finance-records?kind=override','GET',undefined,aal2Token,config)).body.rows[0].value,null);
   assert.equal((await f.real('/user-data','PUT',{revision:1,data:{records:{}}},aal2Token,config)).status,409);
   const read=()=>f.real('/user-data','GET',undefined,aal2Token,config);
-  const save=(revision,data)=>f.real('/user-data','PUT',{revision,data,financeProtocol:1},aal2Token,config);
-  assert.deepEqual((await read()).body.data,workspace(['fixture']));
-  assert.equal((await save(1,{records:{[key]:'{"finance":null}'}})).status,409);
+  const save=(revision,changes,data=null)=>f.real('/user-data','PUT',{revision,changes,data,financeProtocol:2},aal2Token,config);
+  const bill={id:'fixture',amount:12};
+  const originalBudget={manualTransactions:[],statementTransactions:[],bills:[{id:'fixture'}],paychecks:[]};
+  const readBudget=async()=>JSON.parse((await read()).body.data.records[key]);
+  assert.deepEqual(await readBudget(),originalBudget);
+  assert.equal((await save(1,[],{records:{[key]:'{"finance":null}'}})).status,409);
+  const change={kind:'bills',id:bill.id,position:0,value:bill};
   f.sql.exec(`CREATE TRIGGER fail_residual_write BEFORE UPDATE ON fp_residual_workspace
     BEGIN SELECT RAISE(ABORT, 'synthetic outage'); END`);
-  assert.ok((await save(1,workspace([]))).status>=500);
-  assert.deepEqual((await read()).body.data,workspace(['fixture']));
+  assert.equal((await save(1,[change])).status,503);
+  assert.deepEqual(await readBudget(),originalBudget);
   f.sql.exec('DROP TRIGGER fail_residual_write');
-  const writes=await Promise.all([save(1,workspace([])),save(1,workspace([]))]);
+  const deletion={...change,value:null};
+  const writes=await Promise.all([save(1,[deletion]),save(1,[deletion])]);
   assert.deepEqual(writes.map(result=>result.status).sort(),[200,409]);
-  assert.equal((await save(1,workspace(['fixture']))).status,409);
-  assert.deepEqual((await read()).body.data,workspace([]));
+  assert.equal((await save(1,[change])).status,409);
+  assert.deepEqual(await readBudget(),{...originalBudget,bills:[]});
+  const {default:model}=await import('../../scripts/private-banking-model.js');
+  const debtKey='flowpay_guest_v2:credit-debt-v1';
+  const previous=(await read()).body.data.records;
+  const next={...previous,[key]:JSON.stringify({balance:83,...originalBudget,bills:[],
+    manualTransactions:[{id:'manual-1',amount:17}],statementTransactions:[{id:'csv-1',signedCents:1200}],
+    paychecks:[{id:'paycheck-1',amount:450}]}),
+    [debtKey]:JSON.stringify({accounts:[{id:'debt-1',balance:83,events:[{id:'payment-1',principal:17}]}]})};
+  const patch=model.coreWorkspacePatch(previous,next);
+  const post=(revision,delta)=>f.real('/user-data','PUT',{revision,...delta,financeProtocol:2},aal2Token,config);
+  assert.deepEqual(new Set(patch.changes.map(row=>row.kind)),
+    new Set(['manualTransactions','statementTransactions','paychecks','debtAccounts','debtEvents']));
+  assert.equal((await post(2,patch)).status,200);
+  assert.equal((await post(2,patch)).status,409);
+  assert.ok(model.sameCoreWorkspace(next,(await read()).body.data.records));
+  const updated={...next,[key]:JSON.stringify({...JSON.parse(next[key]),paychecks:[{id:'paycheck-1',amount:475}]})};
+  const single=model.coreWorkspacePatch(next,updated);
+  assert.deepEqual(single.budgetChanges,[]);
+  assert.deepEqual(single.workspaceChanges,[]);
+  assert.deepEqual(single.changes.map(({kind,id})=>[kind,id]),[['paychecks','paycheck-1']]);
+  assert.equal((await post(3,single)).status,200);
+  assert.ok(model.sameCoreWorkspace(updated,(await read()).body.data.records));
   assert.equal((await f.real('/user-data')).status,503);
   assert.equal(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json,source);
   await assert.rejects(rollbackBeforeWrites(f.db,identity),/reviewed reconciliation/);

@@ -41,12 +41,15 @@ function createPreview(env, frontend) {
   let revision = 0, records = {}, scenario = 'normal', updated = new Date().toISOString(), transactions = ledger();
   const api = '/preview-api';
   const financeEnabled = env.FLOWPAY_PREVIEW_FINANCE_RECORDS === 'true';
+  const coreEnabled=financeEnabled&&env.FLOWPAY_PREVIEW_CORE_RECORDS==='true';
   const fictional = {workspace:'developer-preview',owner:'fictional-owner'};
   const createFinance = async () => {
     const {localD1}=await import('./cloudflare/local-record-storage/fixtures.mjs');
     const {stageMigration}=await import('./cloudflare/local-record-storage/migration.mjs');
     const store=localD1();
     await stageMigration(store.db,fictional,{source:JSON.stringify({records:{}}),revision:0});
+    if(coreEnabled)store.sql.prepare('INSERT INTO fp_residual_workspace(workspace,owner,data_json,revision) VALUES (?,?,?,0)')
+      .run(fictional.workspace,fictional.owner,JSON.stringify({records:{}}));
     return store;
   };
   let financeStore=financeEnabled?createFinance():null;
@@ -64,8 +67,24 @@ function createPreview(env, frontend) {
 
   router.get(api+'/banking-session', (_req,res)=>res.json({approved:true}));
   router.get(api+'/me', (_req,res)=>res.json({workspace:'full-guest-staging-private-banking'}));
-  router.get(api+'/user-data', (_req,res)=>res.json({revision,data:{records},...(financeEnabled?{financeRecords:true}:{})}));
-  router.put(api+'/user-data', (req,res)=>{
+  router.get(api+'/user-data', async (_req,res)=>{
+    if(!coreEnabled)return res.json({revision,data:{records},...(financeEnabled?{financeRecords:true}:{})});
+    try{
+      const {readCoreWorkspace}=await import('./cloudflare/local-record-storage/core-workspace.mjs');
+      const saved=await readCoreWorkspace((await financeStore).db,fictional);
+      res.json({revision:saved.revision,data:saved.revision?saved.data:{records:{}},financeRecords:true,coreRecords:true});
+    }catch{res.status(503).json({error:'Unable to read fictional workspace records'});}
+  });
+  router.put(api+'/user-data', async (req,res)=>{
+    if(coreEnabled){
+      if(req.body?.financeProtocol!==2)return res.status(409).json({error:'Refresh to save these records'});
+      try{
+        const {writeCoreWorkspace}=await import('./cloudflare/local-record-storage/core-workspace.mjs');
+        return res.json(await writeCoreWorkspace((await financeStore).db,fictional,req.body));
+      }catch(error){
+        return res.status(error.status??503).json({error:error.status?error.message:'Unable to save fictional workspace records'});
+      }
+    }
     const data = req.body?.data?.records;
     if(req.body?.revision!==revision) return res.status(409).json({error:'Preview was changed in another tab'});
     if(!data || typeof data!=='object' || Array.isArray(data) ||
