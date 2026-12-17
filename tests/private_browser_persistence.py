@@ -1,0 +1,242 @@
+"""Desktop/mobile browser persistence matrix for the synthetic private workspace.
+
+Start the local frontend and synthetic Worker fixture first:
+  npm run build:guest
+  node cloudflare/tests/browser-fixture-server.mjs
+  FLOWPAY_FULL_GUEST_STAGING=true ... node server.js
+
+Then run: python tests/private_browser_persistence.py
+All records, identities and API traffic are synthetic and local.
+"""
+import json
+import os
+from datetime import date
+from time import perf_counter
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+FRONTEND = os.environ.get("FLOWPAY_BROWSER_FRONTEND", "http://127.0.0.1:8800")
+FIXTURE = os.environ.get("FLOWPAY_BROWSER_FIXTURE", "http://127.0.0.1:8799")
+BROWSER_HOST = "guest-staging.test"
+API_HOST = "worker.example"
+
+
+for base in (FRONTEND, FIXTURE):
+    origin = urlsplit(base)
+    if origin.scheme != "http" or origin.hostname != "127.0.0.1" or origin.username or origin.password:
+        raise ValueError("Browser fixture URLs must use local loopback")
+
+
+def request_local(port_host, path, method="GET", body=None, headers=None, host=None):
+    headers = dict(headers or {})
+    if host:
+        headers["Host"] = host
+    request = urllib.request.Request(port_host + path, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers), error.read()
+
+
+def reset_fixture():
+    size = "?size=4500" if os.environ.get("FLOWPAY_BROWSER_SCALE") == "4500" else ""
+    status, _, body = request_local(FIXTURE, "/__reset" + size, "POST", b"{}")
+    assert status == 200, body.decode()
+    return json.loads(body)
+
+
+def fixture_state():
+    status, _, body = request_local(FIXTURE, "/__state")
+    assert status == 200, body.decode()
+    return json.loads(body)
+
+
+def auth_stub(token):
+    return """
+      window.supabase = {createClient(){
+        const session={access_token:%s,refresh_token:'synthetic',token_type:'bearer'};
+        const ok=value=>Promise.resolve({data:value,error:null});
+        return {auth:{
+          onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),
+          getSession:()=>ok({session}),
+          signInWithPassword:()=>ok({session}),
+          signOut:()=>ok({}),
+          mfa:{
+            getAuthenticatorAssuranceLevel:()=>ok({currentLevel:'aal2',
+              currentAuthenticationMethods:[{method:'password'},{method:'totp'}]}),
+            listFactors:()=>ok({totp:[{id:'synthetic-factor'}]}),
+            challengeAndVerify:()=>ok({})
+          }
+        }};
+      }};
+    """ % json.dumps(token)
+
+
+def route_front(route):
+    path = urlsplit(route.request.url)
+    target = path.path + (("?" + path.query) if path.query else "")
+    status, headers, body = request_local(FRONTEND, target, route.request.method,
+                                          route.request.post_data_buffer, route.request.headers, BROWSER_HOST)
+    headers = {key: value for key, value in headers.items()
+               if key.lower() not in {"content-length", "transfer-encoding", "content-encoding", "connection"}}
+    route.fulfill(status=status, headers=headers, body=body)
+
+
+def make_worker_router(requests, faults):
+    def route_worker(route):
+        request = route.request
+        url = urlsplit(request.url)
+        target = url.path + (("?" + url.query) if url.query else "")
+        headers = {key: value for key, value in request.headers.items()
+                   if key.lower() not in {"content-length", "host", "content-encoding"}}
+        entry = {"method": request.method, "path": target,
+                 "bytes": len(request.post_data_buffer or b"")}
+        requests.append(entry)
+        if request.method == "PUT" and target == "/user-data" and faults.pop("fail", False):
+            route.abort()
+            return
+        status, response_headers, body = request_local(FIXTURE, target, request.method,
+                                                       request.post_data_buffer, headers)
+        entry["responseBytes"] = len(body)
+        response_headers = {key: value for key, value in response_headers.items()
+                            if key.lower() not in {"content-length", "transfer-encoding", "content-encoding", "connection"}}
+        route.fulfill(status=status, headers=response_headers, body=body)
+    return route_worker
+
+
+def wait_ready(page):
+    page.locator('html[data-banking-authorized="true"]').wait_for(state="attached", timeout=10000)
+    assert page.locator("#guest-save-status").inner_text() in ("All changes saved", "Private workspace")
+
+
+def add_manual(page, name):
+    page.evaluate("switchPage('guest-activity')")
+    page.locator("#guest-tx-name").fill(name)
+    page.locator("#guest-tx-amount").fill("12.34")
+    page.locator("#guest-transaction-form button[type=submit]").click()
+
+
+def manual_rows():
+    records = fixture_state()["records"]
+    return json.loads(records["flowpay_guest_v2:budget"])["manualTransactions"]
+
+
+def run():
+    requests = []
+    errors = []
+    observations = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", args=["--disable-background-networking"])
+        for width, height in [(1440, 1000), (390, 844)]:
+            fixture = reset_fixture()
+            faults = {}
+            context = browser.new_context(viewport={"width": width, "height": height},
+                                          timezone_id="UTC")
+            context.route("**/*", lambda route: route.abort())
+            context.route("https://" + BROWSER_HOST + "/**", route_front)
+            context.route("https://" + API_HOST + "/**", make_worker_router(requests, faults))
+            context.route("https://" + BROWSER_HOST + "/private-assets/supabase.js",
+                          lambda route: route.fulfill(status=200, content_type="text/javascript",
+                                                      body=auth_stub(fixture["token"])))
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            started = perf_counter()
+            page.goto("https://" + BROWSER_HOST + "/private-banking", wait_until="domcontentloaded")
+            wait_ready(page)
+            assert page.evaluate("typeof state === 'object' && state.balance === 1800")
+            ready_ms = round((perf_counter() - started) * 1000)
+            workspace_bytes = next(entry["responseBytes"] for entry in reversed(requests)
+                                   if entry["method"] == "GET" and entry["path"] == "/user-data")
+            page.evaluate("switchPage('dashboard')")
+            page.locator("#guest-pay-open").click()
+            page.locator("#guest-pay-name").fill("Synthetic overtime")
+            page.locator("#guest-pay-amount").fill("135.79")
+            page.locator("#guest-pay-date").fill(page.evaluate("plusDays(day(),7)"))
+            page.locator("#guest-pay-form").get_by_role("button", name="Save paycheck").click()
+            expect(page.locator("#guest-pay-modal")).not_to_be_visible()
+            budget = json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])
+            assert [row["amount"] for row in budget["paychecks"] if row["name"] == "Synthetic overtime"] == [135.79]
+            page.evaluate("switchPage('dashboard')")
+            page.locator("#open-add-bill-btn").click()
+            page.locator("#bill-name").fill("Synthetic utility")
+            page.locator("#bill-amount").fill("42.67")
+            page.locator("#bill-frequency").select_option("monthly")
+            due = date.fromisoformat(page.evaluate("plusDays(day(),8)"))
+            page.locator("#bill-due-date").fill(due.strftime("%m/%d/%Y"))
+            page.locator("#form-bill button[type=submit]").click()
+            expect(page.locator("#modal-bill")).not_to_be_visible()
+            expect(page.locator("#guest-save-status")).to_have_text("All changes saved")
+            budget = json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])
+            assert [(row["amount"], row["frequency"]) for row in budget["bills"]
+                    if row["name"] == "Synthetic utility"] == [(42.67, "monthly")]
+            page.evaluate("switchPage('financial-insights')")
+            insights = page.locator("#view-financial-insights")
+            insights.locator('[data-destination="transactions"]').click()
+            insights.locator("[data-search]").fill("Corner Store")
+            insights.locator(".finance-transaction").first.click()
+            insights.locator('[data-types] [data-tone="transfer"]').click(timeout=5000)
+            insights.locator("[data-preview]").click()
+            with page.expect_response(lambda response: response.url.endswith("/finance-records") and
+                                      response.request.method == "POST") as correction:
+                insights.locator("[data-changes] button").first.click()
+            assert correction.value.status == 200
+            assert len(correction.value.request.post_data_buffer or b"") < 2000
+            legacy_status = page.evaluate("""async token => {
+              const response=await fetch('https://worker.example/user-data',{
+                method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+                body:JSON.stringify({revision:3,data:{records:{}},financeProtocol:1})
+              });
+              return response.status;
+            }""", fixture["token"])
+            assert legacy_status == 409
+            first = len(requests)
+            faults["fail"] = True
+            add_manual(page, "Synthetic lunch")
+            expect(page.locator("#guest-save-status")).to_have_attribute("data-save-tone", "error")
+            assert not any(row["name"] == "Synthetic lunch" for row in manual_rows())
+            assert page.evaluate("privateConfirmSave()")
+            expect(page.locator("#guest-save-status")).to_have_text("All changes saved")
+            assert sum(row["name"] == "Synthetic lunch" for row in manual_rows()) == 1
+            page.evaluate("switchPage('calendar')")
+            page.reload(wait_until="domcontentloaded")
+            wait_ready(page)
+            assert page.evaluate("state.manualTransactions.some(row => row.name === 'Synthetic lunch')")
+            assert page.evaluate("state.finance.entries.some(([id,row]) => id === 's:statement-seed' && row.type === 'transfer')")
+            page.evaluate("switchPage('financial-insights')")
+            insights.locator('[data-destination="history"]').click()
+            insights.locator("[data-undo]").click()
+            with page.expect_response(lambda response: response.url.endswith("/finance-records") and
+                                      response.request.method == "POST") as undo:
+                insights.locator("[data-changes] button").first.click()
+            assert undo.value.status == 200
+            page.reload(wait_until="domcontentloaded")
+            wait_ready(page)
+            assert not page.evaluate("state.finance.entries.some(([id]) => id === 's:statement-seed')")
+            status, _, _ = request_local(FIXTURE, "/__bump", "POST", b"{}")
+            assert status == 200
+            add_manual(page, "Stale draft")
+            expect(page.locator("#guest-save-status")).to_have_attribute("data-save-tone", "error")
+            assert not any(row["name"] == "Stale draft" for row in manual_rows())
+            writes = [entry["bytes"] for entry in requests[first:] if entry["method"] == "PUT"]
+            assert len(writes) == 3 and writes[0] == writes[1] and max(writes) < 2000, writes
+            assert page.evaluate("state.paychecks.filter(row => row.name === 'Synthetic overtime').length") == 1
+            assert page.evaluate("state.bills.some(row => row.name === 'Synthetic utility')")
+            observations.append({"width": width, "recurringBillSaved": True, "manualSaveBytes": writes[:2], "paycheckSaved": True,
+                                 "staleRejected": True, "readyMs": ready_ms, "workspaceBytes": workspace_bytes})
+            context.close()
+        browser.close()
+    print(json.dumps(observations))
+    assert not errors, errors
+    endpoints = [entry["path"].split("?")[0] for entry in requests]
+    for endpoint in ["/banking-session", "/me", "/user-data"]:
+        assert endpoint in endpoints, endpoints
+    print(json.dumps({"viewportCount": 2, "apiRequests": len(requests),
+                      "persistenceEndpoints": sorted(set(endpoints))}))
+
+
+if __name__ == "__main__":
+    run()

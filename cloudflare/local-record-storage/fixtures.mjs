@@ -8,14 +8,14 @@ export function localD1(restoredPath) {
   const db={
     prepare(query){
       const statement=sql.prepare(query);
-      return {bind(...args){
-        return {
-          run(){metrics.writes++;return statement.run(...args);},
-          first(){metrics.reads++;return statement.get(...args);},
-          batchResult(){return statement.columns().length?{results:this.all().results}:{meta:this.run()};},
-          all(){metrics.reads++;return {results:statement.all(...args)};}
-        };
-      }};
+      let values=[];
+      return {
+        bind(...args){values=args;return this;},
+        run(){metrics.writes++;return statement.run(...values);},
+        first(){metrics.reads++;return statement.get(...values)??null;},
+        batchResult(){return statement.columns().length?{results:this.all().results}:{meta:this.run()};},
+        all(){metrics.reads++;return {results:statement.all(...values)};}
+      };
     },
     async batch(items){
       metrics.batches++;

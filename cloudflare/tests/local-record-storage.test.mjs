@@ -174,10 +174,13 @@ test('a local database restore preserves the legacy backup, latest residual work
   let restored;
   try{
     const key='flowpay_guest_v2:budget';
+    const debtKey='flowpay_guest_v2:credit-debt-v1';
+    const logo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/f4sAAAAASUVORK5CYII=';
     const original=JSON.parse(source);
     const budget=JSON.parse(original.records[key]);
     budget.bills=[{id:'keep',amount:100},{id:'remove',amount:20}];
     original.records[key]=JSON.stringify(budget);
+    original.records[debtKey]=JSON.stringify({accounts:[{id:'synthetic-card',appearance:{logo}}]});
     const originalBytes=JSON.stringify(original);
     sql.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER,updated_at TEXT)');
     sql.exec(readFileSync(new URL('../local-record-storage/legacy-fence.sql',import.meta.url),'utf8'));
@@ -186,7 +189,7 @@ test('a local database restore preserves the legacy backup, latest residual work
     await freezeLegacy(db,a,3);
     await applyCorrection(db,a,change('post-cutover',[mutation('bank:fictional',1,null),
       mutation('rule-restore',0,{id:'rule-restore',type:'expense'},'rule')]));
-    const current={records:{[key]:JSON.stringify({balance:841,bills:[{id:'keep',amount:110},{id:'new',amount:30}],
+    const current={records:{[debtKey]:original.records[debtKey],[key]:JSON.stringify({balance:841,bills:[{id:'keep',amount:110},{id:'new',amount:30}],
       paychecks:[{id:'new-paycheck',amount:400}]})}};
     const previous=(await readCoreWorkspace(db,a)).data.records;
     await writeCoreWorkspace(db,a,{revision:3,...model.coreWorkspacePatch(previous,current.records)});
@@ -201,6 +204,7 @@ test('a local database restore preserves the legacy backup, latest residual work
       assert.equal((await readHistory(restored.db,a)).events[0].id,'post-cutover');
       const residual=await readCoreWorkspace(restored.db,a);
       assert.equal(residual.revision,4);
+      assert.equal(JSON.parse(residual.data.records[debtKey]).accounts[0].appearance.logo,logo);
       assert.ok(model.sameCoreWorkspace(residual.data.records,current.records));
       assert.throws(()=>restored.sql.prepare('UPDATE user_data SET revision=4 WHERE user_id=?').run(a.owner),/FP_LEGACY_FROZEN/);
       restored.sql.close();
