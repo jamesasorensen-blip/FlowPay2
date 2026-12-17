@@ -215,13 +215,20 @@ function financeControls(view,refresh){
   }
   saving=true;button.disabled=true;button.textContent='Saving changes…';
   try{
-   if(pendingFinance!==next){
-    state.finance=next;
-    if(!save())throw Error('Unable to save. Your editor is still open.');
-    pendingFinance=next;pendingKind=kind;
-   }
-   if(window.privateConfirmSave&&!await window.privateConfirmSave()){
-    throw Error('Unable to confirm this save. Retry before refreshing.');
+   if(window.privateUsesFinanceRecords?.()){
+    draft(kind||'transaction',true);
+    const delta=finance.diffHistory(book,next,['entries','rules']);
+    await window.privateSaveFinanceRecords(next,delta);
+    if(!kind)draft('transaction',false);
+   }else{
+    if(pendingFinance!==next){
+     state.finance=next;
+     if(!save())throw Error('Unable to save. Your editor is still open.');
+     pendingFinance=next;pendingKind=kind;
+    }
+    if(window.privateConfirmSave&&!await window.privateConfirmSave()){
+     throw Error('Unable to confirm this save. Retry before refreshing.');
+    }
    }
    pendingFinance=null;
    if(kind)draft(kind,false);
@@ -589,10 +596,21 @@ function financeControls(view,refresh){
    }
   }
   if(!list.childElementCount)el(list,'p','No matching changes.');
-  q('history-more').hidden=matched<=historyLimit;
+  q('history-more').hidden=matched<=historyLimit&&!window.privateHasOlderFinanceHistory?.();
  }
  q('history-search').oninput=()=>{historyLimit=50;renderHistory();};
- q('history-more').onclick=()=>{historyLimit+=50;renderHistory();};
+ q('history-more').onclick=async()=>{
+  const control=q('history-more');
+  if(control.disabled)return;
+  control.disabled=true;
+  try{
+   if(historyLimit>=book.history?.length&&await window.privateLoadOlderFinanceHistory?.()){
+    book=state.finance;serialized=JSON.stringify(book);
+   }
+   historyLimit+=50;renderHistory();
+  }catch(error){q('error').textContent=error.message;}
+  finally{control.disabled=false;}
+ };
  options(q('filter-type'),[['','All classifications'],...Object.entries(finance.labels)]);
  destination('overview');
  return {

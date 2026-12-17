@@ -145,3 +145,38 @@ export async function rollbackBeforeWrites(db, identity) {
   const fence=await db.prepare('SELECT workspace FROM fp_legacy_fence WHERE owner=?').bind(identity.owner).first();
   if(fence?.workspace===identity.workspace)throw Error('Targeted writes require reviewed reconciliation');
 }
+
+export async function buildRecoverySnapshot(db, identity, residual) {
+  const scope=[identity.workspace,identity.owner];
+  const backup=await recoverSource(db,identity);
+  const key='flowpay_guest_v2:budget';
+  const base=JSON.parse(backup.source);
+  if(!residual?.records||typeof residual.records[key]!=='string')throw Error('Recovery requires a complete residual snapshot');
+  const records={...residual.records};
+  const budget=JSON.parse(records[key]);
+  const {results:current}=await db.prepare(`
+    SELECT kind,id,value FROM fp_finance_record WHERE workspace=? AND owner=?
+    ORDER BY kind,id
+  `).bind(...scope).all();
+  const original=JSON.parse(base.records[key]??'{}').finance??{};
+  const entries=new Map((original.entries??[]).map(([id])=>[id,null]));
+  const rules=new Map((original.rules??[]).map(({id})=>[id,null]));
+  for(const record of current)(record.kind==='override'?entries:rules).set(record.id,JSON.parse(record.value));
+  const {results:sequences}=await db.prepare(`
+    SELECT sequence FROM fp_finance_event WHERE workspace=? AND owner=? ORDER BY sequence
+  `).bind(...scope).all();
+  const history=[];
+  for(const {sequence} of sequences){
+    const entry=await readMigratedEvent(db,identity,sequence);
+    if(!entry)throw Error('Recovery requires an active record workspace');
+    history.push(entry);
+  }
+  const reversed=new Set(history.filter(entry=>entry.op==='undo').map(entry=>entry.target));
+  for(const entry of history)if(reversed.has(entry.id))entry.undone=true;
+  budget.finance={...original,entries:[...entries].filter(([,value])=>value!==null),
+    rules:[...rules.values()].filter(Boolean),history};
+  records[key]=JSON.stringify(budget);
+  // Export only. The caller must freeze both writers and verify the source
+  // revisions before using this snapshot to recover a deployment.
+  return {records, legacyRevision:backup.revision};
+}

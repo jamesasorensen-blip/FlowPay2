@@ -31,6 +31,9 @@ CREATE TABLE fp_finance_event (
   UNIQUE(workspace, owner, id)
 ) WITHOUT ROWID;
 
+CREATE INDEX fp_finance_undo_target ON fp_finance_event(workspace,owner,json_extract(payload,'$.target'))
+  WHERE json_extract(payload,'$.op')='undo';
+
 CREATE TABLE fp_finance_request (
   workspace TEXT NOT NULL,
   owner TEXT NOT NULL,
@@ -61,6 +64,33 @@ BEGIN
       AND record.id=json_extract(change.value,'$.id')
     WHERE coalesce(record.revision,0)<>json_extract(change.value,'$.revision')
   ) THEN RAISE(ABORT, 'FP_RECORD_CONFLICT') END;
+
+  SELECT CASE WHEN json_extract(NEW.event,'$.op')='undo' AND json_extract(NEW.event,'$.target') IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM fp_finance_event AS target
+      WHERE target.workspace=NEW.workspace AND target.owner=NEW.owner
+        AND target.id=json_extract(NEW.event,'$.target')
+        AND json_extract(target.payload,'$.op')='change'
+        AND json_array_length(target.payload,'$.effects')=json_array_length(NEW.changes)
+        AND NOT EXISTS (
+          SELECT 1 FROM fp_finance_event AS undone WHERE undone.workspace=NEW.workspace AND undone.owner=NEW.owner
+          AND json_extract(undone.payload,'$.op')='undo' AND json_extract(undone.payload,'$.target')=target.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(NEW.changes) AS changed
+          WHERE NOT EXISTS (
+            SELECT 1 FROM json_each(target.payload,'$.effects') AS effect
+            WHERE json_extract(effect.value,'$.kind')=json_extract(changed.value,'$.kind')
+              AND json_extract(effect.value,'$.id')=json_extract(changed.value,'$.id')
+              AND json(effect.value -> '$.after')=coalesce((
+                SELECT json(record.value) FROM fp_finance_record AS record
+                WHERE record.workspace=NEW.workspace AND record.owner=NEW.owner
+                AND record.kind=json_extract(changed.value,'$.kind') AND record.id=json_extract(changed.value,'$.id')
+              ),'null')
+              AND json(effect.value -> '$.before')=json(changed.value -> '$.value')
+          )
+        )
+    ) THEN RAISE(ABORT, 'FP_UNDO_CONFLICT') END;
 
   INSERT INTO fp_finance_event(workspace,owner,sequence,id,payload)
   VALUES(NEW.workspace,NEW.owner,1+coalesce((

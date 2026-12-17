@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {applyCorrection,readRecord,readHistory} from '../local-record-storage/finance.mjs';
-import {stageMigration,recoverSource,readMigratedEvent,freezeLegacy,rollbackBeforeWrites} from '../local-record-storage/migration.mjs';
+import {stageMigration,recoverSource,readMigratedEvent,freezeLegacy,rollbackBeforeWrites,buildRecoverySnapshot} from '../local-record-storage/migration.mjs';
 import {attachmentStorage} from '../local-record-storage/attachments.mjs';
 import {localD1,memoryBucket} from '../local-record-storage/fixtures.mjs';
 
@@ -135,4 +135,23 @@ test('migrated overrides and rules produce the same shared expenses, earnings an
     assert.deepEqual(finance.project(after,true),finance.project(before,true));
     assert.equal((await recoverSource(db,a)).source,raw);
   }finally{sql.close();}
+});
+
+
+test('forward recovery exports legacy data, latest residual bills, new corrections and rules',async()=>{
+ const {db,sql}=localD1();
+ try{
+  await stageMigration(db,a,{source,revision:3});
+  await applyCorrection(db,a,change('new-classification',[mutation('bank:fictional',1,{type:'taxRefund'}),
+    mutation('new-rule',0,{id:'new-rule',type:'expense'},'rule')]));
+  const residual={records:{'flowpay_guest_v2:budget':JSON.stringify({balance:841,bills:[{id:'synthetic-bill',amount:350}]})}};
+  const result=await buildRecoverySnapshot(db,a,residual);
+  const restored=JSON.parse(result.records['flowpay_guest_v2:budget']);
+  assert.equal(restored.balance,841);
+  assert.deepEqual(restored.bills,[{id:'synthetic-bill',amount:350}]);
+  assert.deepEqual(restored.finance.entries,[['bank:fictional',{type:'taxRefund'}]]);
+  assert.equal(restored.finance.rules[0].id,'new-rule');
+  assert.equal(restored.finance.history[0].id,'new-classification');
+  assert.equal((await recoverSource(db,a)).source,source);
+ }finally{sql.close();}
 });

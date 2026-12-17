@@ -1385,3 +1385,33 @@ test('private workspace persists a correction through D1 and rejects another tab
   assert.equal(f.externalCalls(),0);
  }finally{f.close();}
 });
+
+test('targeted finance API authenticates, writes one correction and rejects stale or foreign requests',async()=>{
+ const f=fixture(true);
+ try{
+  const {readFileSync}=await import('node:fs');
+  f.sql.exec(readFileSync(new URL('../local-record-storage/schema.sql',import.meta.url),'utf8'));
+  f.sql.prepare('INSERT INTO fp_record_workspace(workspace,owner,source_revision,source_digest,active) VALUES (?,?,1,?,1)').run('private-banking',A,'synthetic');
+  const config={ENABLE_FINANCE_RECORD_STORAGE:'true',ENABLE_PRODUCTION_BANKING:'false'};
+  const request={id:'fictional-correction',changes:[{kind:'override',id:'bank:fictional',revision:0,value:{type:'taxRefund'}}],
+    event:{v:1,id:'fictional-correction',op:'change',time:'2026-12-16T14:00:00Z'}};
+  assert.equal((await f.real('/finance-records','POST',request,'invalid',config)).status,401);
+  assert.equal((await f.real('/finance-records','POST',request,await token(B,'aal2'),config)).status,403);
+  const expired=await token(A,'aal2',{exp:Math.floor(Date.now()/1000)-1});
+  assert.equal((await f.real('/finance-records','POST',request,expired,config)).status,401);
+  assert.equal((await f.real('/finance-records','POST',request,aal2Token,config)).status,200);
+  assert.equal((await f.real('/finance-records','POST',request,aal2Token,config)).status,200);
+  const page=await f.real('/finance-records?kind=override','GET',undefined,aal2Token,config);
+  assert.deepEqual(page.body.rows,[{id:'bank:fictional',revision:1,value:{type:'taxRefund'}}]);
+  assert.equal((await f.real('/finance-records','POST',{...request,id:'stale',event:{...request.event,id:'stale'}},aal2Token,config)).status,409);
+  assert.equal((await f.real('/finance-history','GET',undefined,aal2Token,config)).body.events.length,1);
+  const undo={id:'fictional-undo',changes:[{kind:'override',id:'bank:fictional',revision:1,value:null}],
+    event:{v:1,id:'fictional-undo',op:'undo',target:request.id,time:'2026-12-16T14:10:00Z'}};
+  const forged={...undo,changes:[{...undo.changes[0],value:{type:'loan'}}]};
+  assert.equal((await f.real('/finance-records','POST',forged,aal2Token,config)).status,409);
+  assert.equal((await f.real('/finance-records','POST',undo,aal2Token,config)).status,200);
+  assert.equal((await f.real('/finance-records?kind=override','GET',undefined,aal2Token,config)).body.rows[0].value,null);
+  assert.equal((await f.real('/user-data','PUT',{revision:1,data:{records:{}}},aal2Token,config)).status,409);
+  assert.equal(f.externalCalls(),0);
+ }finally{f.close();}
+});

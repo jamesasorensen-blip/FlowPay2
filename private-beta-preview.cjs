@@ -40,9 +40,31 @@ function createPreview(env, frontend) {
     account_id:'preview-checking',transaction_date:date(ago),currency:'USD'}));
   let revision = 0, records = {}, scenario = 'normal', updated = new Date().toISOString(), transactions = ledger();
   const api = '/preview-api';
+  const financeEnabled = env.FLOWPAY_PREVIEW_FINANCE_RECORDS === 'true';
+  const fictional = {workspace:'developer-preview',owner:'fictional-owner'};
+  const createFinance = async () => {
+    const {localD1}=await import('./cloudflare/local-record-storage/fixtures.mjs');
+    const {stageMigration}=await import('./cloudflare/local-record-storage/migration.mjs');
+    const store=localD1();
+    await stageMigration(store.db,fictional,{source:JSON.stringify({records:{}}),revision:0});
+    return store;
+  };
+  let financeStore=financeEnabled?createFinance():null;
+  if(financeEnabled){
+    const serve=handler=>async(req,res)=>{
+      try{
+        const finance=await import('./cloudflare/local-record-storage/finance.mjs');
+        res.json(await handler(finance,(await financeStore).db,req));
+      }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Unable to access fictional financial records'});}
+    };
+    router.get(api+'/finance-records',serve((finance,db,req)=>finance.readFinancePage(db,fictional,req.query.kind,req.query.after??'')));
+    router.get(api+'/finance-history',serve((finance,db,req)=>finance.readHistory(db,fictional,Number(req.query.before??Number.MAX_SAFE_INTEGER))));
+    router.post(api+'/finance-records',serve((finance,db,req)=>finance.applyCorrection(db,fictional,req.body)));
+  }
+
   router.get(api+'/banking-session', (_req,res)=>res.json({approved:true}));
   router.get(api+'/me', (_req,res)=>res.json({workspace:'full-guest-staging-private-banking'}));
-  router.get(api+'/user-data', (_req,res)=>res.json({revision,data:{records}}));
+  router.get(api+'/user-data', (_req,res)=>res.json({revision,data:{records},...(financeEnabled?{financeRecords:true}:{})}));
   router.put(api+'/user-data', (req,res)=>{
     const data = req.body?.data?.records;
     if(req.body?.revision!==revision) return res.status(409).json({error:'Preview was changed in another tab'});
@@ -50,6 +72,7 @@ function createPreview(env, frontend) {
        Object.entries(data).some(([key,value])=>!key.startsWith('flowpay_guest_v2:')||typeof value!=='string')) {
       return res.status(400).json({error:'Invalid preview workspace'});
     }
+    if(financeEnabled&&req.body.financeProtocol!==1)return res.status(409).json({error:'Fictional finance uses record storage'});
     records=data;res.json({revision:++revision});
   });
   router.get(api+'/bank-accounts', (_req,res)=>{
@@ -67,7 +90,7 @@ function createPreview(env, frontend) {
     const value=req.body?.scenario;
     if(!['normal','error','loading','stale','missing','disconnected','reset'].includes(value))return res.status(400).json({error:'Unknown preview scenario'});
     scenario=value==='reset'?'normal':value;
-    if(value==='reset'){records={};revision++;updated=new Date().toISOString();transactions=ledger();}
+    if(value==='reset'){if(financeStore){const previous=financeStore;financeStore=createFinance();void previous.then(store=>store.sql.close());}records={};revision++;updated=new Date().toISOString();transactions=ledger();}
     res.json({success:true});
   });
   for(const endpoint of ['/live-balance','/sync-transactions','/reconnect-complete']){

@@ -233,5 +233,5 @@ function financeModel() {
   const terms=searchText(query).split(/\s+/);
   return choices.filter(([, ,text])=>terms.every(term=>text.includes(term)));
  }
- return {otherInflows,jurisdictions,inflowSignal,refundDetails,loanDetails,search,searchText,consolidate,labels,split,evaluate,project,change,undo,undoable,compactHistory,matches,norm,sum,earned};
+ return {otherInflows,jurisdictions,inflowSignal,refundDetails,loanDetails,search,searchText,consolidate,labels,split,evaluate,project,change,undo,undoable,compactHistory,diffHistory,matches,norm,sum,earned};
 }
