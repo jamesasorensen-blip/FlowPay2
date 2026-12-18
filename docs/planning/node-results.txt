@@ -1,0 +1,309 @@
+Banking npm test | 307 passed, 0 failed, 0 skipped
+
+PASS  a valid second user is rejected by the actual staging allowlist before data access
+PASS  each allowed identity sees only its own data even with forged query user IDs
+PASS  foreign connection sync and disconnect return 404 without Plaid calls or writes
+PASS  forged body user_id cannot overwrite the other user cloud data
+PASS  consent withdrawal affects only the authenticated user
+PASS  local D1 batch simulator rolls back successful writes if a later statement fails
+PASS  failed sync batch rolls back transaction changes, cursor and audit together
+PASS  optional MFA gate rejects AAL1 and accepts signed AAL2 token
+PASS  actual sync route commits a valid Plaid page and advances its cursor
+PASS  private production banking requires owner MFA and rejects guest access before any Plaid calls
+PASS  banking accepts only signed owner password and TOTP sessions with valid JWT claims
+PASS  enrollment opens only for the configured owner and never admits AAL1 to financial data
+PASS  D1 approval is scoped to one session and revocation rejects both original and refreshed JWTs
+PASS  provider revocation and session-check outages fail closed for previously issued JWTs
+PASS  closing access during the live session check prevents stored data from being returned
+PASS  emergency cutoff blocks stored data and intake independently of flags and reopening does not restore sessions
+PASS  emergency cutoff fences a transaction sync already waiting on Plaid
+PASS  mocked Production sync handles pending-to-posted, modifications, removals and cursor updates
+PASS  paid requests require explicit confirmation and enforce atomic Item, global, cooldown and disable controls
+PASS  stored live balance survives later cached writes and late older responses
+PASS  duplicate institution is removed and disconnect calls item/remove before deleting stored data
+PASS  private Plaid Link rejects an upstream redirect
+PASS  new private Link uses Transactions only and bootstraps a removable, encrypted Item
+PASS  private webhook verifies the original body and deduplicates a signed delivery
+PASS  actual sync route rejects foreign-account transactions without moving cursor
+PASS  actual sync route restarts pagination after Plaid mutation without duplicate writes
+PASS  actual sync route rejects malformed dates without committing the cursor
+PASS  actual sync route rejects cyclic Plaid cursors without saving partial pages
+PASS  actual sync route rejects transaction ID already owned by another account
+PASS  actual sync route rejects contradictory account IDs for one transaction
+PASS  actual sync rejects impossible calendar dates without advancing cursor
+PASS  actual sync checks transaction ownership across multiple SQL lookup chunks
+PASS  withdrawn bank consent blocks actual sync before Plaid or cursor changes
+PASS  withdrawn bank consent blocks balance refresh before Plaid calls
+PASS  balance refresh refuses Plaid account ID owned by another connection
+PASS  duplicate Plaid account IDs reject refresh without partial balance updates
+PASS  staging health endpoint refuses non-sandbox Plaid configuration
+PASS  Plaid webhook receiver rejects unsigned and malformed events without database access
+PASS  Plaid webhook receiver never accepts GET or non-sandbox environment
+PASS  signed NEW_ACCOUNTS_AVAILABLE webhook is acknowledged only with matching body hash
+PASS  Link token URL bindings accept only exact frontend and Worker HTTPS destinations
+PASS  Plaid webhook envelope rejects malformed fields but accepts future event codes
+PASS  staging item webhook diagnostic rejects malformed and foreign connections without Plaid calls
+PASS  webhook receipts deduplicate deliveries, retain distinct tokens and expire old receipts
+PASS  webhook receipts require an unambiguous owned Item and active bank consent
+PASS  a receipt storage failure remains retryable without a partial receipt
+PASS  webhook enqueue is atomic, deduplicated and processed through the existing sync engine
+PASS  queue failure rolls back receipt so a redelivery can enqueue successfully
+PASS  failed background sync backs off and survives until a later successful retry
+PASS  events arriving during sync remain pending and manual sync shares the lease
+PASS  lost leases and consent withdrawn during a Plaid call prevent all financial writes
+PASS  sync status is private to the connection owner and exposes only operational fields
+PASS  withdrawn-consent jobs are cancelled before Plaid calls and scheduled processing is sandbox-only
+PASS  login-required sync pauses both scheduled and manual retries without exposing Plaid details
+PASS  owned login-error and login-repaired events persist and deduplicate recovery state
+PASS  Link update tokens use only an owned consented connection and keep access tokens server-side
+PASS  bodyless Link creation retains the original new-connection contract
+PASS  reconnection completion requires a healthy matching Plaid Item before resuming
+PASS  verified reconnection queues sync once, audits atomically and preserves the existing connection
+PASS  reconnection audit failure rolls back the released job and consent revocation prevents release
+PASS  an old in-flight login error cannot overwrite a verified reconnection
+PASS  a login-error webhook during sync fences the commit and retains the reconnection requirement
+PASS  self-service approval requires opt-in, owner, fresh password plus TOTP, and open access
+PASS  private workspace persists a correction through D1 and rejects another tab stale revision
+PASS  packaged private record migration applies to a fresh dedicated database
+PASS  targeted finance API authenticates, writes one correction and rejects stale or foreign requests
+PASS  full financial equivalence across migration and dependent-page calculations
+PASS  record revisions, scoped access, atomic related mutations and idempotent replay
+PASS  actual D1 commit followed by a lost response is read back without a duplicate retry
+PASS  oversized legacy migration resumes, verifies and preserves source, balances and audit
+PASS  private attachment prefixes isolate owners and workspace, and protect referenced files
+PASS  local legacy writer fence rejects stale cutover and permits rollback only before the first new write
+PASS  migrated overrides and rules produce the same shared expenses, earnings and cash totals
+PASS  forward recovery exports legacy data, latest residual bills, new corrections and rules
+PASS  a local database restore preserves the legacy backup, latest residual workspace and audit
+PASS  cutover preserves numerical cash, bill, calendar, paycheck, debt and tax totals
+PASS  production cutover runner preflight rejects unsafe conditions
+PASS  production cutover runner resumes, retries, rolls back and recovers
+PASS  production cutover runner rejects concurrent source changes and legacy fence failures
+PASS  notification-test.cjs
+PASS  automatic bill icons cover requested categories and common utility names
+PASS  manual choice wins over automatic matching and invalid stored icons fall back safely
+PASS  guest calendar separates upcoming obligations from overdue balances and applied payments
+PASS  guest calendar counts only forecast income and preserves distinct deposit statuses
+PASS  computes asymmetric multi-day trips and keeps take-home separate
+PASS  supports one way, one round trip, total round-trip mileage and pay-period incidentals
+PASS  selects exact grade and category, preserves price history, and compares detours
+PASS  uses known actuals, estimates missing values and handles loss and zero denominators
+PASS  projection outlays respect opt-in and existing expense or fuel purchase links
+PASS  expected paycheck amount remains intact while opted-in travel affects the forecast and Safe to Spend
+PASS  guest backups round-trip travel plans and reject invalid records
+PASS  zero-interest payoff and monthly date anchors
+PASS  insufficient and unknown payments, and promotional rate transition
+PASS  snowball, avalanche and custom choose different eligible debts
+PASS  utilization uses credit limit weights and net worth excludes available credit
+PASS  score comparisons require matching bureau and model version
+PASS  posting is immutable, full payment reduces balance once, and only interest and fees become expenses
+PASS  card refunds in excess of the balance become a non-cash card credit
+PASS  partial allocation posts only once and tolerates cumulative installments without a paid flag
+PASS  card refunds mark only the applied receipt and preserve the return workflow for partial refunds
+PASS  connected cards use stored current balances and retain manual details on refresh
+PASS  single-account payoff amortizes contractual frequency and a partial final payment
+PASS  debt branding distinguishes providers, validates appearance input, and preserves unknown fees
+PASS  dates keep four digit years and do not shift date-only values across timezones
+PASS  date entry validates calendar dates and returns ISO for existing calculation code
+PASS  date fields display US format while programmatic reads and writes remain ISO
+PASS  manual dates insert separators and retain the logical caret across edits
+PASS  the same calculator date control has a modal picker and manual entry
+PASS  financial dates retain their calendar day and validate leap years
+PASS  clock times show uppercase AM and PM without seconds
+PASS  timestamp offsets, midnight rollover and daylight saving use the chosen zone
+PASS  known SQLite retrieval times are displayed as UTC instants
+PASS  variable bills, inclusive start and end dates and odd cents conserve every cent
+PASS  fixed plus custom percentages and largest remainders
+PASS  early, partial, late and spanning payments reduce cash exactly once, never personal share
+PASS  unsplit reimbursement offsets the original expense once and cannot reuse a deposit
+PASS  duplicate imports, pending replacements and unpaid shares
+PASS  normalized sender alone suggests, memo disambiguates, conflicts review, manual wins
+PASS  historical selection, audit and undo leave source data unchanged
+PASS  selected bank cash uses posted USD records independently of reconciled personal data
+PASS  consolidation retains unmatched transfers and equal unrelated deposits
+PASS  transaction search combines terms and preserves dropdown order when cleared
+PASS  three participants conserve cents on variable bills and keep reimbursements out of income
+PASS  loan and tax entries remain cash inflows without becoming earned income
+PASS  inflow detection distinguishes disbursements, weak evidence and repayments
+PASS  loan links and refund metadata keep bank amounts and dates independent
+PASS  incremental history changes only the targeted overrides and reverses batches in order
+PASS  legacy compaction preserves audit metadata, financial outputs and the full active undo chain
+PASS  ambiguous legacy rows and already reversed snapshots remain available verbatim
+PASS  overdue installments including leap day reserve once and negative balances retain cent precision
+PASS  monthly bill due-day changes keep already paid cycles and avoid a second reservation
+PASS  Safe to Spend reserves next-month bills only when selected
+PASS  financial insight reconciliation reserves explicit paycheck links before legacy lookalikes
+PASS  existing paycheck deposits are matched by normalized label, exact cents and date
+PASS  Safe to Spend and projected cash reserve only cumulative occurrence remainders
+PASS  overdue expected income is excluded while the dashboard exposes reconciliation
+PASS  identical independently recorded income remains distinct until explicitly reconciled
+PASS  expected Safe to Spend uses projected obligations at payday and formats all three cent signs
+PASS  received cash uses explicit reconciliation links and ignores tax and schedule-only history
+PASS  an incomplete month compares the same elapsed days and excludes future actuals
+PASS  February clamps the comparison window, and completed months use the entire prior month
+PASS  missing history and expenses remain unknown rather than creating a zero or savings rate
+PASS  recorded spending distinguishes positive, zero, and negative remaining income
+PASS  detail views reuse recorded cash and keep incomplete and uncategorized history explicit
+PASS  shift duration supports overnight work, validates breaks and rejects invalid times
+PASS  financial CSV preserves negative amounts and prevents spreadsheet formula execution
+PASS  recognizes only supported station brand prefixes and bundles each logo
+PASS  compares earlier purchases or reports only for the same station, grade and category
+PASS  handles freshness boundaries, thousandths, rounding, and potential duplicate addresses
+PASS  looks up EPA variants without substituting another body style or vehicle
+PASS  computes quarter through full tank estimates from gallons and price, rounded once
+PASS  only explicit posting allocates a ledger expense, and a second posting is rejected
+PASS  existing guest backups stay readable and fuel records round-trip with their budget
+PASS  a failed settings save restores displayed values and preserves budget bytes
+PASS  a stale tab cannot show its unsaved changes as committed
+PASS  bill deletion recognizes existing debt links without modifying either record
+PASS  indexed paid occurrences retain old month-day matching and exact weekly matching
+PASS  manual activity initially renders the latest batch without changing record order in storage
+PASS  linked postings roll back both records when the module write fails after the budget write
+PASS  the guest build exposes focus, reduced motion and accessible save notices
+PASS  transaction correction uses one labelled dialog and keeps linked entries protected
+PASS  quota failure in the optional legacy autosave copy leaves an ordinary valid budget write available
+PASS  debt accounts archive their history instead of deleting the account
+PASS  scenario projections do not mutate confirmed money or persisted plans
+PASS  600 dollars in six months proposes 100 a month, rounding up fractional cents
+PASS  reserves are unique per source and month, and only approved outstanding amounts reduce Safe to Spend
+PASS  completed maintenance, changed goals and deleted assets cannot leave unrelated holds
+PASS  planning records round-trip through the guest backup validator, while old budgets remain valid
+PASS  asset photos are optional, stay within browser backup limits, and accept only bounded JPEG data
+PASS  2026 Worksheet 1A separates federal, NC and FICA using paycheck frequency
+PASS  official 15-T annual percentage rows and Step 2 checkbox for each filing status
+PASS  NC-30 official weekly example, independent exemptions and manual state fallback
+PASS  pre-tax deductions apply to the configured bases and stay separate from other deductions
+PASS  Social Security and Additional Medicare account for separate employer YTD bases
+PASS  Pub. 15 supplemental examples, aggregate separate bonuses and the mandatory excess rate
+PASS  determines overtime independently for uneven workweeks, multiple rates and premiums
+PASS  weekly and biweekly comparison carries YTD forward and reports uneven check differences
+PASS  zero income, invalid amounts and tax-year transitions do not invent taxes or rates
+PASS  legacy paychecks and the new withholding breakdown round-trip in the same guest backup
+PASS  employer profiles reuse confirmed settings without carrying per-paycheck values
+PASS  payroll preferences survive a full workspace backup alongside preserved budget amounts
+PASS  the guest build includes ten opt-in paycheck definitions and retains the supported tax year boundary
+PASS  purchase costs use integer cents, quantity, subtotal tax and one delivery fee
+PASS  recurrence preserves the original monthly day at short months
+PASS  affordability differentiates expected from earlier conditional income
+PASS  product links accept ordinary HTTP URLs and refuse scripts and URL credentials
+PASS  duplicate expense checks use a stable occurrence ID and corrupt planner data is rejected
+PASS  guest calendar and Safe to Spend reuse the same bills without reserving settled bills twice
+PASS  actual checkout validates past dates and preserves the estimate and category
+PASS  cumulative recurring estimates include the leap-month occurrence and peak timing shortfall
+PASS  editing a shopping transfer carries forward its integration metadata
+PASS  exports preserve exact budget bytes and ignore backup copies and unrelated credentials
+PASS  encrypted round trips, wrong passwords and altered ciphertext
+PASS  rejects corrupted, incomplete, oversized, unsupported and suspicious backups
+PASS  rejects duplicate transactions and broken cross-record product links
+PASS  restore replaces multiple keys with exact bytes and detects stale previews
+PASS  quota failures before the journal or during writes preserve originals
+PASS  interrupted restore rolls back on next startup, and freezes writes while the journal exists
+PASS  selective groups exclude linked modules and destructive changes retain bounded copies
+PASS  all tracked modules round trip with linked card refunds, planner receipts and shopping rows
+PASS  budget-only replacement protects debt, refund, planner and category references
+PASS  oversized records require an exact downloadable recovery copy before destructive edits
+PASS  synchronous storage gate rejects another writer without relying on Web Locks
+PASS  shopping transfer cannot persist only one of its two module records
+PASS  card refund journal restores budget, card and receipt bytes if the receipt write fails
+PASS  restore blocks broken active relationships while allowing historical warnings and independent recovery
+PASS  return and warranty deadlines use calendar dates and explicit overrides
+PASS  eligibility requires recorded evidence and never infers confirmation from a link
+PASS  estimated partial return fees, unsettled receipts and cancellation remain separate
+PASS  recording received cash uses a stable identifier, blocks reference duplicates and preserves input bytes
+PASS  Financial Insights handles linked and unlinked refunds outside employment income
+PASS  full sample records validate together and preserve deterministic identifiers
+PASS  unit pricing converts compatible sizes and distinguishes mass from volume
+PASS  baskets keep missing prices unknown and account for fees per retailer
+PASS  personal inflation requires the same variant, size, retailer, location and actual prices
+PASS  fuel calculations include round-trip cost and withhold net when economy is unknown
+PASS  recorded data providers and safe links do not infer retailer metadata
+PASS  compiled shopping runtime parses as JavaScript
+PASS  retailer-specific checkout costs can favor a different basket than cheapest individual items
+PASS  price freshness is explicit at the day boundary and missing totals remain unknown
+PASS  imports signed and separate-column bank CSV, handles quoted data and rejects invalid dates
+PASS  generic deposits are not payroll and transfer and purchase suggestions can be corrected
+PASS  statement imports feed both reports without fabricating tax data or including internal transfers
+PASS  guest output retains original app and excludes all remote financial integrations
+PASS  guest persistence ignores production records and never writes production keys
+PASS  guest adapter preserves existing balances, backups and newer tab writes
+PASS  invalid saved budget is never replaced by sample data
+PASS  manual transaction corrections apply only the difference and persist before updating state
+PASS  reconciled and legacy transactions do not change confirmed balance
+PASS  monthly recurring bills retain original due day across short months and leap years
+PASS  guest spending cutoff ignores potential and overdue income and reserves same-day bills
+PASS  guest paycheck persistence rolls back on storage failure
+PASS  guest calendar excludes speculative and already received income from projected balances
+PASS  guest received paycheck lifecycle adjusts balance exactly once and reverses edits and deletion
+PASS  guest paycheck cutoff excludes potential and overdue income
+PASS  paycheck persistence rolls back on storage failure
+PASS  generated paycheck handlers reconcile deposits and prevent double receipt
+PASS  safe to spend reserves bills due on the next confirmed payday
+PASS  calendar displays past entries without replaying historical or potential income
+PASS  tax totals exclude projected income, future dates and other years; missing details stay unknown
+PASS  2026 regular tax estimator matches federal bracket boundaries and NC rate
+PASS  historical tax records contribute to tax totals without modifying budget paychecks
+PASS  bulk historical entry validates dates, cents and duplicate rows before saving
+PASS  freelance totals isolate tax years, preserve cents and allow business losses
+PASS  business expense totals allocate business use in cents and isolate years
+PASS  Schedule SE applies the $400 net-earnings threshold before display rounding
+PASS  business losses do not offset wages for Additional Medicare or create a deduction
+PASS  combined Social Security wages use the 2026 cap but regular Medicare is uncapped
+PASS  Additional Medicare uses filing status and separate Medicare wages and is not deductible
+PASS  Schedule SE rejects invalid amounts or filing statuses
+PASS  guest projections annualize partial 2026 earnings and stop extrapolating after year end
+PASS  federal brackets are progressive and state estimates reconcile independently
+PASS  quarterly payments preserve cents and malformed saved values require recovery
+PASS  tax projection scenarios and estimate input signatures preserve the enabled-year boundary
+PASS  recurring bill preview uses an inclusive end date and the existing payment keys
+PASS  subscription must point to the Android push provider with an exact HTTPS path
+PASS  only staging origins can relay a fixed sample and duplicate requests are rejected
+PASS  OAuth return resumes Plaid Link with original tab-scoped token
+PASS  OAuth resume is scoped to authenticated user and expires
+PASS  OAuth callback is resumed without waiting for account listing
+PASS  OAuth callback state is cleared from browser URL after Link completes
+PASS  stale Plaid success callback cannot clear another user session
+PASS  Sandbox webhook trigger requires authenticated owned connection and consent
+PASS  Staging test button reports acknowledgement separately from delivery
+PASS  bank connections has authenticated per-connection read-only webhook check
+PASS  private UI is explicitly staging-only and compiled separately from the guest document
+PASS  Docker context keeps private settings out and includes the locked asset build inputs
+PASS  only unique same-account posted purchases with matching direction, amount and description reconcile automatically
+PASS  manual expenses and delayed deposits or balance updates never replay cash without confirmation
+PASS  pending replacement and observed balances remain separate until a posted record is confirmed
+PASS  existing calculation reserves remaining bills, excludes matched received income, and recalculates immediately
+PASS  available funds prefer the selected cached bank balance without replaying recent activity
+PASS  serializes later edits, shares one pending promise and compares persisted snapshots
+PASS  preserves failed changes, retries without duplication and accepts an exact lost acknowledgement
+PASS  revision conflict with different remote data keeps local edits without overwriting them
+PASS  remote payload retains financial features and excludes recovery internals
+PASS  oversized saves retain edits and never start a rejected write
+PASS  PWA manifest identifies an installable standalone application
+PASS  PWA icon declarations point to real PNG files
+PASS  frontend server allowlists manifest and blocks retired API
+PASS  Docker image includes required PWA installation assets
+PASS  staging shows named connections and failed attempts with retry timing
+PASS  retry invokes the owned staging connection and refreshes status without loading financial matches
+PASS  running jobs and withdrawn consent disable the retry action
+PASS  status lookup failure does not hide accounts or prevent later refresh
+PASS  a failed manual retry reports failure and reloads durable retry state
+PASS  a delayed status response cannot populate another signed-in user or environment
+PASS  account changes while obtaining a token stop the old staging retry before network dispatch
+PASS  existing Sandbox connections retain their existing manual sync action
+PASS  an environment change discards a delayed staging status response
+PASS  login-required status offers reconnection and disables ordinary sync
+PASS  reconnection opens Link update mode and success verifies the existing connection without exchanging tokens
+PASS  failed reconnection verification keeps the recovery action available
+PASS  OAuth recovery restores the staging environment and original connection
+PASS  legacy OAuth sessions still create new connections through the token exchange
+PASS  ambiguous, expired and foreign-user OAuth contexts cannot reopen Link
+PASS  a stale reconnection callback cannot verify or change a newly signed-in user
+PASS  staging Plaid sync validates every page before any database mutation
+PASS  staging bank upserts cannot overwrite records owned by another account
+PASS  staging sync commits transactions, cursor and audit together
+PASS  staging sync rejects oversized batches before database mutation
+PASS  staging sync rejects malformed transaction identifiers and amounts before writes
+PASS  staging validates transaction objects before reading account ownership
+PASS  staging sync bounds pagination accumulation before pushing records
+PASS  staging sync restarts mutation-affected pagination from committed cursor
+PASS  frontend server smoke and security checks
+PASS  private Web Service serves only the banking entry, OAuth return, allowlisted assets and health

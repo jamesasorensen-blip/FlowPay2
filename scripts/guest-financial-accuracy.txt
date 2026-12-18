@@ -176,8 +176,9 @@ function safeBreakdown(today=day(),balance=effectiveBalance(),settled=false){
  const pending=selectedBankBalance()===null?guestCents(state.pendingTransactions):0;
  const travelTotal=state.travelPlans?.length?guestCommute.outlays(state)
   .filter(item=>item.date<=pay&&(!settled||item.date>today)).reduce((sum,item)=>sum+item.cents,0):0;
- const safe=guestCents(balance)-billTotal-nextTotal-travelTotal-pending-guestCents(state.essentialSpending)-guestCents(state.emergencyBuffer);
- return {billTotal:billTotal/100,nextTotal:nextTotal/100,travelTotal:travelTotal/100,safe:safe/100};
+ const reserveTotal=state.moneyPlanning?guestMoneyPlanning.reserve(state,today):0;
+ const safe=guestCents(balance)-billTotal-nextTotal-travelTotal-reserveTotal-pending-guestCents(state.essentialSpending)-guestCents(state.emergencyBuffer);
+ return {billTotal:billTotal/100,nextTotal:nextTotal/100,travelTotal:travelTotal/100,...(reserveTotal?{reserveTotal:reserveTotal/100}:{}),safe:safe/100};
 }
 function guestSameIncome(row,name,amount,date){
  const normalized=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();

@@ -127,6 +127,149 @@ def manual_rows():
     return json.loads(records["flowpay_guest_v2:budget"])["manualTransactions"]
 
 
+def planning_roundtrip(page, width, legacy):
+    def show(key):
+        page.evaluate("key => switchPage(key)", key)
+        return page.locator("#view-" + key)
+
+    def saved():
+        assert page.evaluate("privateConfirmSave()")
+
+    def reload():
+        saved()
+        page.reload(wait_until="domcontentloaded")
+        wait_ready(page)
+        return page.evaluate("state.moneyPlanning")
+
+    def click(host, label):
+        host.get_by_role("button", name=label, exact=True).click()
+
+    def confirm():
+        page.locator(".flowpay-confirmation[open] button[value=confirm]").click()
+        saved()
+
+    def capture(view, key):
+        folder = os.environ.get("FLOWPAY_PLANNING_SHOTS")
+        if folder and not legacy:
+            page.evaluate("document.fonts.ready.then(() => true)")
+            # Keep the fixed dock out of full-section captures. Retain it in viewport shots.
+            page.evaluate("window.scrollTo(0,0)")
+            page.screenshot(path=os.path.join(folder, f"{key}-{width}-viewport.png"), animations="disabled")
+            view.screenshot(path=os.path.join(folder, f"{key}-{width}.png"), animations="disabled",
+                            style="#fp-dock {visibility:hidden}")
+
+    def form(view, title, fields):
+        summary = view.locator("summary").and_(view.get_by_text(title, exact=True))
+        summary.click()
+        editor = summary.locator("..").locator("form")
+        for label, value in fields.items():
+            field = editor.get_by_label(label, exact=True)
+            if label == "Asset":
+                editor.locator("select").first.select_option(label=value)
+            else:
+                field.fill(value)
+        if title == "Add or edit asset":
+            editor.locator('input[type=file]').set_input_files("icon-192.png")
+            expect(editor.get_by_text("Photo ready to save.", exact=True)).to_be_visible()
+        click(editor, "Save")
+        saved()
+        summary.click()
+
+    money = show("money-map")
+    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$1,800.00")
+    # Change the in-memory manual amount only. The fixture has $1,800 cached.
+    page.evaluate("state.balance = 2050")
+    show("money-map")
+    assert page.evaluate("[state.balance, effectiveBalance()]") == [2050, 1800]
+    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$1,800.00")
+    page.evaluate("state.bankBalanceMode = 'manual'")
+    show("money-map")
+    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$2,050.00")
+    page.reload(wait_until="domcontentloaded")
+    wait_ready(page)
+    show("money-map")
+    capture(money, "money-map")
+    money.get_by_text("Saved scenarios", exact=True).click()
+    money.get_by_label("Scenario name").fill("Baseline")
+    click(money, "Save scenario")
+    if legacy and os.environ.get("FLOWPAY_BROWSER_SCALE") == "4500":
+        # The full legacy payload exceeds 500 KiB. Verify rejection before resetting the fixture.
+        assert not page.evaluate("privateConfirmSave()")
+        expect(page.locator("#guest-save-status")).to_contain_text("Workspace storage limit reached")
+        expect(money.locator("p[role=status]").first).to_contain_text("Unable to confirm")
+        assert page.evaluate("state.moneyPlanning.scenarios[0].name") == "Baseline"
+        page.reload(wait_until="domcontentloaded")
+        wait_ready(page)
+        assert page.evaluate("state.moneyPlanning.scenarios") == []
+        print("Oversized legacy save rejected", width, flush=True)
+        return
+    saved()
+    form(money, "Add or edit goal", {"Goal name":"Bike", "Target ($)":"600", "Monthly contribution ($)":"100"})
+    goal = money.locator("article").filter(has_text="Bike")
+    goal.first.get_by_text("Goal actions").click()
+    click(goal, "Propose reserve")
+    saved()
+    assert page.evaluate("safeBreakdown().safe") == 1525
+    money.get_by_text("Safe to Spend reserves", exact=True).click()
+    click(money, "Approve")
+    confirm()
+    data = reload()
+    assert data["scenarios"][0]["name"] == "Baseline" and data["reserves"][0]["approved"]
+    assert data["goals"][-1]["target"] == 60000
+    assert page.evaluate("safeBreakdown().safe") == 1425
+    show("money-map")
+    goal.first.get_by_text("Goal actions").click()
+    click(goal.first, "Edit")
+    money.get_by_label("Target ($)", exact=True).fill("700")
+    click(money.locator("form").filter(has=page.get_by_label("Goal name")), "Save")
+    data = reload()
+    assert data["goals"][-1]["target"] == 70000 and not data["reserves"][0]["approved"]
+    assert page.evaluate("safeBreakdown().safe") == 1525
+    show("money-map")
+    goal.first.get_by_text("Goal actions").click()
+    click(goal.first, "Remove")
+    confirm()
+    data = reload()
+    assert len(data["goals"]) == 1 and not data["reserves"]
+
+    upkeep = show("upkeep")
+    expect(upkeep).to_contain_text("12/31/2026")
+    form(upkeep, "Add or edit asset", {"Asset name":"Car", "Purchase price ($)":"1000", "Purchase date":"2026-03-08"})
+    asset = reload()["assets"][-1]
+    assert asset["price"] == 100000 and asset["photo"].startswith("data:image/jpeg;base64,")
+    show("upkeep")
+    capture(upkeep, "upkeep")
+    car = upkeep.locator(".guest-plan-asset-card").filter(has_text="Car")
+    car.click()
+    expect(upkeep).to_contain_text("03/08/2026")
+    detail = upkeep.locator(".guest-plan-asset-detail article").first
+    click(detail, "Edit")
+    upkeep.get_by_label("Purchase price ($)", exact=True).fill("1200")
+    click(upkeep.locator("form").filter(has=page.get_by_label("Asset name")), "Save")
+    assert reload()["assets"][-1]["price"] == 120000
+    show("upkeep")
+    car.click()
+    form(upkeep, "Schedule maintenance", {"Asset":"Car", "Service or replacement":"Oil", "Due date or season start":"2026-12-30"})
+    upkeep.get_by_text("Service and provider history", exact=True).click()
+    form(upkeep, "Record service", {"Asset":"Car", "Comparable service name":"Oil", "Business or mechanic":"Garage",
+                                    "Service date":"2026-11-01", "Parts ($)":"19.95"})
+    upkeep.get_by_text("Quotes and comparable prices", exact=True).click()
+    form(upkeep, "Add manual quote", {"Asset":"Car", "Same service name as the historical record":"Oil",
+                                      "Provider":"Garage", "Quote date":"2026-12-15", "Total ($)":"25"})
+    data = reload()
+    assert data["tasks"][-1]["due"] == "2026-12-30"
+    assert data["services"][0]["parts"] == 1995 and data["quotes"][0]["cost"] == 2500
+    assert page.evaluate("safeBreakdown().safe") == 1525
+    show("upkeep")
+    car.click()
+    click(detail, "Remove")
+    confirm()
+    data = reload()
+    assert len(data["assets"]) == len(data["tasks"]) == 1 and not data["services"] and not data["quotes"]
+    print("Planning round trip passed", width, "legacy" if legacy else "records", flush=True)
+
+
+
 def run():
     requests = []
     errors = []
@@ -154,6 +297,11 @@ def run():
             expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,525.00")
             page.evaluate("switchPage('calendar')")
             expect(page.locator(".fc-hero")).to_contain_text("$2,240.00")
+            planning_roundtrip(page, width, True)
+            reset_fixture()
+            page.reload(wait_until="domcontentloaded")
+            wait_ready(page)
+            planning_roundtrip(page, width, False)
             fixture = reset_fixture()
             started = perf_counter()
             page.goto("https://" + BROWSER_HOST + "/private-banking", wait_until="domcontentloaded")
@@ -203,7 +351,9 @@ def run():
             page.evaluate("switchPage('financial-insights')")
             insights = page.locator("#view-financial-insights")
             expect(insights.locator("[data-stats]")).to_contain_text("Personal expenses")
-            expect(insights.locator("[data-stats]")).to_contain_text("$17.00")
+            # The scale fixture adds 15 posted December expenses of $5.00 through $5.14.
+            extra_cents = sum(range(500, 515)) if os.environ.get("FLOWPAY_BROWSER_SCALE") == "4500" else 0
+            expect(insights.locator("[data-stats]")).to_contain_text(f"${(1700 + extra_cents) / 100:.2f}")
             insights.locator('[data-destination="transactions"]').click()
             editor = insights.locator("[data-editor]")
             insights.locator("[data-search]").fill("Coffee")
@@ -274,31 +424,30 @@ def run():
             expect(page.locator("#return-editor-name")).not_to_be_visible()
             saved_returns = json.loads(fixture_state()["records"]["flowpay_guest_v2:returns-v1"])
             assert [(purchase["name"],purchase["price"]) for purchase in saved_returns["purchases"]] == [("Synthetic backpack",5321)]
-            if page.locator("#view-money-map").count():
-                page.evaluate("switchPage('money-map')")
-                planning = page.locator("#view-money-map")
-                planning.get_by_text("Add or edit goal",exact=True).click()
-                goal = planning.locator("form").filter(has=page.get_by_label("Goal name",exact=True))
-                goal.get_by_label("Goal name").fill("Synthetic appliance reserve")
-                goal.get_by_label("Target ($)",exact=True).fill("300.00")
-                goal.get_by_label("Already saved ($)").fill("25.00")
-                goal.get_by_label("Monthly contribution ($)").fill("50.00")
-                faults["fail"] = True
-                goal.get_by_role("button",name="Save",exact=True).click()
-                expect(planning.locator("p[role=status]").first).to_contain_text("Unable to confirm")
-                get_budget = lambda: json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])
-                assert len(get_budget()["moneyPlanning"]["goals"]) == 1
-                assert page.evaluate("privateConfirmSave()")
-                assert get_budget()["moneyPlanning"]["goals"][-1]["target"] == 30000
-                page.evaluate("switchPage('upkeep')")
-                upkeep = page.locator("#view-upkeep")
-                upkeep.get_by_text("Add or edit asset",exact=True).click()
-                asset = upkeep.locator("form").filter(has=page.get_by_label("Asset name",exact=True))
-                asset.get_by_label("Asset name",exact=True).fill("Synthetic air filter")
-                asset.get_by_label("Purchase price ($)",exact=True).fill("39.95")
-                asset.get_by_role("button",name="Save",exact=True).click()
-                expect(upkeep.locator("p[role=status]").first).to_have_text("Asset saved.")
-                assert get_budget()["moneyPlanning"]["assets"][-1]["price"] == 3995
+            page.evaluate("switchPage('money-map')")
+            planning = page.locator("#view-money-map")
+            planning.get_by_text("Add or edit goal",exact=True).click()
+            goal = planning.locator("form").filter(has=page.get_by_label("Goal name",exact=True))
+            goal.get_by_label("Goal name").fill("Synthetic appliance reserve")
+            goal.get_by_label("Target ($)",exact=True).fill("300.00")
+            goal.get_by_label("Already saved ($)").fill("25.00")
+            goal.get_by_label("Monthly contribution ($)").fill("50.00")
+            faults["fail"] = True
+            goal.get_by_role("button",name="Save",exact=True).click()
+            expect(planning.locator("p[role=status]").first).to_contain_text("Unable to confirm")
+            get_budget = lambda: json.loads(fixture_state()["records"]["flowpay_guest_v2:budget"])
+            assert len(get_budget()["moneyPlanning"]["goals"]) == 1
+            assert page.evaluate("privateConfirmSave()")
+            assert get_budget()["moneyPlanning"]["goals"][-1]["target"] == 30000
+            page.evaluate("switchPage('upkeep')")
+            upkeep = page.locator("#view-upkeep")
+            upkeep.get_by_text("Add or edit asset",exact=True).click()
+            asset = upkeep.locator("form").filter(has=page.get_by_label("Asset name",exact=True))
+            asset.get_by_label("Asset name",exact=True).fill("Synthetic air filter")
+            asset.get_by_label("Purchase price ($)",exact=True).fill("39.95")
+            asset.get_by_role("button",name="Save",exact=True).click()
+            expect(upkeep.locator("p[role=status]").first).to_have_text("Asset saved.")
+            assert get_budget()["moneyPlanning"]["assets"][-1]["price"] == 3995
             page.evaluate("switchPage('credit-debt')")
             page.locator("#view-credit-debt").get_by_role("button",name="Record payment",exact=True).click()
             debt_editor = page.get_by_role("dialog",name="Record debt payment")
@@ -434,6 +583,7 @@ def run():
     print(json.dumps(observations))
     assert not errors, errors
     endpoints = [entry["path"].split("?")[0] for entry in requests]
+    assert "/workspace-attachment" not in endpoints
     for endpoint in ["/banking-session", "/me", "/user-data"]:
         assert endpoint in endpoints, endpoints
     print(json.dumps({"viewportCount": 2, "apiRequests": len(requests),

@@ -307,7 +307,8 @@ html=replaceOnce(html,"if(!b.name||b.amount<=0||!b.dueDate)","if(!b.name||!Numbe
 html=replaceOnce(html,"{state.bills=state.bills.filter(x=>String(x.id)!==id);","{if(guestBillHasLinkedDebt(id)){toast('Unlink the debt account before deleting this bill.',true);return;}state.includedNextMonthBillIds=state.includedNextMonthBillIds.filter(value=>String(value)!==id);state.bills=state.bills.filter(x=>String(x.id)!==id);");
 html=replaceOnce(html,'<head>',()=>'<head><style>button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid #6366f1;outline-offset:2px}.dark :focus-visible{outline-color:#a5b4fc}#app-sidebar .nav-link{min-height:24px;white-space:normal;overflow-wrap:anywhere}@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}</style>');
 // Guest cash-flow uses the same expected-income and obligation rules on every page.
-const auditRuntime=readFileSync(new URL('./guest-financial-accuracy.txt',import.meta.url),'utf8');
+const planningModel=readFileSync(new URL('./guest-money-planning.txt',import.meta.url),'utf8');
+const auditRuntime=planningModel+'\n'+readFileSync(new URL('./guest-financial-accuracy.txt',import.meta.url),'utf8');
 const auditStart=html.indexOf('function projected(start,end)');
 const auditEnd=html.indexOf('function render(){',auditStart);
 if(auditStart<0||auditEnd<0)throw Error('Guest cash-flow boundaries changed');
@@ -348,6 +349,8 @@ html=replaceOnce(html,"$('safe-to-spend-amount').textContent=money(s.safe);",`$(
 html=replaceOnce(html,'<strong>Guest workspace</strong>','<strong>Guest workspace</strong><button type="button" id="guest-banner-dismiss" aria-label="Close Guest Workspace" class="ml-auto text-lg font-bold px-2">×</button>');
 html=html.replace('</body>',`<script>document.addEventListener('DOMContentLoaded',()=>{const banner=document.getElementById('guest-banner'),button=document.getElementById('guest-banner-dismiss');if(!banner||!button)return;try{if(sessionStorage.getItem('flowpay_guest_banner_dismissed')==='1')banner.hidden=true;}catch{}button.addEventListener('click',()=>{banner.hidden=true;try{sessionStorage.setItem('flowpay_guest_banner_dismissed','1')}catch{}});});</script></body>`);
 
+const planningUI=readFileSync(new URL('./guest-planning-ui.txt',import.meta.url),'utf8');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-planning-script">\n'+planningUI+'\n</script></body>');
 const statementRuntime=['guest-statement-model','guest-statement-ui'].map(name=>readFileSync(new URL('./'+name+'.txt',import.meta.url),'utf8')).join('\n');
 
 html=html.replace('</body>',()=>'<script>\n'+readFileSync(new URL('./guest-tax-center.txt',import.meta.url),'utf8')+'\n</script></body>');
@@ -366,7 +369,7 @@ html=html.slice(0,payPreviewStart)+'function calcPreview(){return typeof guestPr
 html=replaceOnce(html,"const p=calcPreview();if(p.net<=0){toast('Calculated net pay must be positive.',true);return}state.paychecks.push({id:uid(),name:$('calc-source-name').value.trim(),date:$('calc-pay-date').value,amount:p.net,status:calcType});log('Paycheck saved');change();toast('Paycheck saved');switchPage('dashboard')",
   "const p=calcPreview(),name=$('calc-source-name').value.trim(),date=$('calc-pay-date').value;if(!name||!date||!Number.isFinite(p.net)||p.net<=0){toast('Enter valid paycheck details and positive estimated net pay.',true);return}const sameName=value=>String(value).trim().replace(/\\s+/g,' ').toLowerCase()===name.replace(/\\s+/g,' ').toLowerCase();if(state.paychecks.some(row=>!row.taxOnly&&row.date===date&&sameName(row.name))||guestMatchingDeposit(state,name,p.net,date)){toast('This paycheck or deposit is already recorded. Review Upcoming Paychecks or Transactions.',true);return}const before=structuredClone(state);state.paychecks.push({id:uid(),name,date,amount:p.net,status:calcType,taxBreakdown:p.taxBreakdown,withholding:p.withholding});log('Paycheck saved');if(!guestPersistPayChange(before))return;render();toast('Paycheck saved');switchPage('dashboard')");
 html=replaceOnce(html,'</body>',()=>'<script id="guest-payroll-script">\n'+financialDefinitions+'\n'+payrollPreferences+'\n'+payrollUI+'\n</script>\n</body>');
-html=replaceOnce(html,"equation.append(document.createTextNode(') ='));",`if(safeParts.travelTotal)equation.append(document.createTextNode(' − '),term(safeParts.travelTotal,'Planned travel','inherit'));equation.append(document.createTextNode(') ='));`);
+html=replaceOnce(html,"equation.append(document.createTextNode(') ='));",`if(safeParts.reserveTotal)equation.append(document.createTextNode(' − '),term(safeParts.reserveTotal,'Approved reserves','inherit'));if(safeParts.travelTotal)equation.append(document.createTextNode(' − '),term(safeParts.travelTotal,'Planned travel','inherit'));equation.append(document.createTextNode(') ='));`);
 for(const [oldValue,newValue] of [
   ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data,false,annotationsRaw)'],
   ['localStorage.setItem(key, data)','guestRecovery.write(localStorage,key,data,false,saved)'],
