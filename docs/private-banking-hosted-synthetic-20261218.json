@@ -1,0 +1,405 @@
+{
+  "lifecycleAndInitialCleanup": [
+    {
+      "step": "inventory",
+      "counts": [
+        3,
+        6,
+        0,
+        0
+      ],
+      "digest": "f8bdade60e93c94b7e707efe230388aa0a89429a8f620f6add068ee3a804844e",
+      "bytes": 1204224
+    },
+    {
+      "step": "daily",
+      "day": "2026-12-18",
+      "rowsRead": 31509,
+      "rowsWritten": 87
+    },
+    {
+      "step": "created",
+      "name": "fp-sim-f7c033f8a2ec931e-source",
+      "uuid": "dd382a3f-727b-4c5e-b208-054cd79adb80"
+    },
+    {
+      "step": "created",
+      "name": "fp-sim-f7c033f8a2ec931e-restore",
+      "uuid": "24bd4e3f-6f58-4f2e-b3fa-724f2e045db6"
+    },
+    {
+      "step": "fixture",
+      "index": 1,
+      "bytes": 5273,
+      "events": 3
+    },
+    {
+      "status": "ready",
+      "phase": "preflight",
+      "workspace": "private-banking",
+      "sourceDigest": "84fbbf9b13ba6b5cc173a0a66850906a2998ecc9cbe9590f3eb47d72a2fa274a",
+      "schema": 13,
+      "currentRevision": 41,
+      "maxStatementBytes": 5420,
+      "maxRequestBytes": 7018,
+      "chunks": 1,
+      "sourceRevision": 41
+    },
+    {
+      "step": "source-race-rejected"
+    },
+    {
+      "step": "publication-interruption"
+    },
+    {
+      "status": "complete",
+      "phase": "cutover",
+      "workspace": "private-banking",
+      "sourceDigest": "84fbbf9b13ba6b5cc173a0a66850906a2998ecc9cbe9590f3eb47d72a2fa274a",
+      "schema": 13,
+      "currentRevision": 41,
+      "maxStatementBytes": 5420,
+      "maxRequestBytes": 7018,
+      "chunks": 1,
+      "recordCount": 20,
+      "overrideCount": 1,
+      "ruleCount": 1,
+      "historyCount": 3,
+      "revision": 41,
+      "sourceRevision": 41
+    },
+    {
+      "status": "complete",
+      "phase": "verify",
+      "workspace": "private-banking",
+      "sourceDigest": "84fbbf9b13ba6b5cc173a0a66850906a2998ecc9cbe9590f3eb47d72a2fa274a",
+      "schema": 13,
+      "currentRevision": 41,
+      "maxStatementBytes": 5420,
+      "maxRequestBytes": 7018,
+      "chunks": 1,
+      "recordCount": 20,
+      "overrideCount": 1,
+      "ruleCount": 1,
+      "historyCount": 3,
+      "revision": 41
+    },
+    {
+      "step": "equivalence",
+      "index": 1,
+      "n": 3,
+      "pages": 1,
+      "signedTotal": -5400,
+      "reserve": 10000
+    },
+    {
+      "step": "dedup-and-postwrite-rollback-refusal",
+      "index": 1
+    },
+    {
+      "status": "complete",
+      "phase": "recover",
+      "workspace": "private-banking",
+      "sourceDigest": "84fbbf9b13ba6b5cc173a0a66850906a2998ecc9cbe9590f3eb47d72a2fa274a",
+      "recoverySha256": "632a72e6e6f503f06b430a9ef8a341cb7a840f4aea2baf1fd6dd6fc47893a2a1",
+      "recoveryBytes": 5513
+    },
+    {
+      "step": "forward-export-and-restore",
+      "tables": 12
+    },
+    {
+      "step": "fixture",
+      "index": 2,
+      "bytes": 511923,
+      "events": 58
+    },
+    {
+      "status": "ready",
+      "phase": "preflight",
+      "workspace": "private-banking",
+      "sourceDigest": "0877098f2ce78a9215a3be8471f5bd3e5d9ea68082d576e96790c6dbd378f0e8",
+      "schema": 13,
+      "currentRevision": 42,
+      "maxStatementBytes": 86941,
+      "maxRequestBytes": 87756,
+      "chunks": 6,
+      "sourceRevision": 42
+    },
+    {
+      "status": "interrupted",
+      "phase": "cutover",
+      "workspace": "private-banking",
+      "sourceDigest": "0877098f2ce78a9215a3be8471f5bd3e5d9ea68082d576e96790c6dbd378f0e8"
+    },
+    {
+      "status": "interrupted",
+      "phase": "cutover",
+      "workspace": "private-banking",
+      "sourceDigest": "0877098f2ce78a9215a3be8471f5bd3e5d9ea68082d576e96790c6dbd378f0e8"
+    },
+    {
+      "step": "partial-core-and-history-rejected"
+    },
+    {
+      "step": "lost-publication-committed"
+    },
+    {
+      "status": "complete",
+      "phase": "cutover",
+      "workspace": "private-banking",
+      "sourceDigest": "0877098f2ce78a9215a3be8471f5bd3e5d9ea68082d576e96790c6dbd378f0e8",
+      "schema": 13,
+      "currentRevision": 42,
+      "maxStatementBytes": 86941,
+      "maxRequestBytes": 87756,
+      "chunks": 6,
+      "recordCount": 27,
+      "overrideCount": 1,
+      "ruleCount": 1,
+      "historyCount": 58,
+      "revision": 42,
+      "sourceRevision": 42
+    },
+    {
+      "status": "complete",
+      "phase": "rollback",
+      "workspace": "private-banking",
+      "sourceDigest": "0877098f2ce78a9215a3be8471f5bd3e5d9ea68082d576e96790c6dbd378f0e8",
+      "sourceRevision": 42
+    },
+    {
+      "status": "complete",
+      "phase": "cutover",
+      "workspace": "private-banking",
+      "sourceDigest": "0877098f2ce78a9215a3be8471f5bd3e5d9ea68082d576e96790c6dbd378f0e8",
+      "schema": 13,
+      "currentRevision": 42,
+      "maxStatementBytes": 86941,
+      "maxRequestBytes": 87756,
+      "chunks": 6,
+      "recordCount": 27,
+      "overrideCount": 1,
+      "ruleCount": 1,
+      "historyCount": 58,
+      "revision": 42,
+      "sourceRevision": 42
+    },
+    {
+      "step": "rollback-and-retry"
+    },
+    {
+      "status": "complete",
+      "phase": "verify",
+      "workspace": "private-banking",
+      "sourceDigest": "0877098f2ce78a9215a3be8471f5bd3e5d9ea68082d576e96790c6dbd378f0e8",
+      "schema": 13,
+      "currentRevision": 42,
+      "maxStatementBytes": 86941,
+      "maxRequestBytes": 87756,
+      "chunks": 6,
+      "recordCount": 27,
+      "overrideCount": 1,
+      "ruleCount": 1,
+      "historyCount": 58,
+      "revision": 42
+    },
+    {
+      "step": "equivalence",
+      "index": 2,
+      "n": 58,
+      "pages": 2,
+      "signedTotal": -5395,
+      "reserve": 10000
+    },
+    {
+      "step": "fixture",
+      "index": 4,
+      "bytes": 226228,
+      "events": 0
+    },
+    {
+      "step": "oversize-rejected"
+    },
+    {
+      "step": "fixture",
+      "index": 3,
+      "bytes": 850000,
+      "events": 2001
+    },
+    {
+      "status": "ready",
+      "phase": "preflight",
+      "workspace": "private-banking",
+      "sourceDigest": "a134c8dac36cad85dd9c791a89ab2f0b1f2fadbcdacc89caae66fc0662af731e",
+      "schema": 13,
+      "currentRevision": 43,
+      "maxStatementBytes": 86941,
+      "maxRequestBytes": 87756,
+      "chunks": 5,
+      "sourceRevision": 43
+    },
+    {
+      "status": "complete",
+      "phase": "cutover",
+      "workspace": "private-banking",
+      "sourceDigest": "a134c8dac36cad85dd9c791a89ab2f0b1f2fadbcdacc89caae66fc0662af731e",
+      "schema": 13,
+      "currentRevision": 43,
+      "maxStatementBytes": 86941,
+      "maxRequestBytes": 87756,
+      "chunks": 5,
+      "recordCount": 26,
+      "overrideCount": 1,
+      "ruleCount": 1,
+      "historyCount": 2001,
+      "revision": 43,
+      "sourceRevision": 43
+    },
+    {
+      "status": "complete",
+      "phase": "verify",
+      "workspace": "private-banking",
+      "sourceDigest": "a134c8dac36cad85dd9c791a89ab2f0b1f2fadbcdacc89caae66fc0662af731e",
+      "schema": 13,
+      "currentRevision": 43,
+      "maxStatementBytes": 86941,
+      "maxRequestBytes": 87756,
+      "chunks": 5,
+      "recordCount": 26,
+      "overrideCount": 1,
+      "ruleCount": 1,
+      "historyCount": 2001,
+      "revision": 43
+    },
+    {
+      "step": "equivalence",
+      "index": 3,
+      "n": 2001,
+      "pages": 41,
+      "signedTotal": -5403,
+      "reserve": 10000
+    },
+    {
+      "step": "dedup-and-postwrite-rollback-refusal",
+      "index": 3
+    },
+    {
+      "step": "lifecycle-pass",
+      "api": 5695,
+      "queries": 3124,
+      "reads": 49377,
+      "writes": 5259,
+      "maxSQL": 86941,
+      "maxRequest": 87756,
+      "peakBytes": 5029888
+    },
+    {
+      "step": "cleanup-required",
+      "name": "fp-sim-f7c033f8a2ec931e-source"
+    },
+    {
+      "step": "cleanup-required",
+      "name": "fp-sim-f7c033f8a2ec931e-restore"
+    }
+  ],
+  "cleanupRegression": [
+    {
+      "step": "inventory",
+      "counts": [
+        3,
+        6,
+        0,
+        0
+      ],
+      "digest": "f8bdade60e93c94b7e707efe230388aa0a89429a8f620f6add068ee3a804844e",
+      "bytes": 1204224
+    },
+    {
+      "step": "daily",
+      "day": "2026-12-18",
+      "rowsRead": 40120,
+      "rowsWritten": 5339
+    },
+    {
+      "step": "created",
+      "name": "fp-sim-ae972effa814e3c0-source",
+      "uuid": "e5a7070e-030b-4bf0-bcf9-14e48edda328"
+    },
+    {
+      "step": "created",
+      "name": "fp-sim-ae972effa814e3c0-restore",
+      "uuid": "a5439650-9abd-4162-8f50-3c8a6406680d"
+    },
+    {
+      "step": "empty-pair-verified",
+      "api": 13,
+      "queries": 0,
+      "reads": 0,
+      "writes": 0,
+      "maxSQL": 0,
+      "maxRequest": 0,
+      "peakBytes": 24576
+    },
+    {
+      "step": "delete-response",
+      "status": 200,
+      "bytes": 56
+    },
+    {
+      "step": "removed",
+      "name": "fp-sim-ae972effa814e3c0-source",
+      "status": 404,
+      "attempt": 1
+    },
+    {
+      "step": "delete-response",
+      "status": 200,
+      "bytes": 56
+    },
+    {
+      "step": "removed",
+      "name": "fp-sim-ae972effa814e3c0-restore",
+      "status": 404,
+      "attempt": 1
+    },
+    {
+      "step": "inventory",
+      "counts": [
+        3,
+        6,
+        0,
+        0
+      ],
+      "digest": "f8bdade60e93c94b7e707efe230388aa0a89429a8f620f6add068ee3a804844e",
+      "bytes": 1204224
+    },
+    {
+      "step": "daily",
+      "day": "2026-12-18",
+      "rowsRead": 40120,
+      "rowsWritten": 5339
+    },
+    {
+      "step": "cleanup-verified",
+      "api": 26,
+      "queries": 0,
+      "reads": 0,
+      "writes": 0,
+      "maxSQL": 0,
+      "maxRequest": 0,
+      "peakBytes": 24576
+    }
+  ],
+  "independentFinalCheck": {
+    "deletedUUIDsReturning404": 4,
+    "inventoryDigest": "f8bdade60e93c94b7e707efe230388aa0a89429a8f620f6add068ee3a804844e",
+    "productionFlagsUnchanged": true
+  },
+  "parameterProbe": {
+    "count": 100,
+    "status": 200,
+    "rowsRead": 0,
+    "rowsWritten": 0
+  }
+}

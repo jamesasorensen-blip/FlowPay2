@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync,readFileSync} from 'node:fs';
@@ -126,8 +127,11 @@ function report(options,phase,status,details={}) {
   process.stdout.write(JSON.stringify(output)+'\n');
 }
 
-async function main() {
-  const options=args(process.argv.slice(2));
+export async function runCutover(argv,fixture){
+  const options=args(argv);
+  if(fixture&&(!options.local||!options['allow-synthetic']||!options['backup-sql']||options.backup||
+    options.database!==fixture.name||!/^fp-sim-[a-f0-9]{16}-(source|restore)$/.test(fixture.name)))
+    throw error('Synthetic runner target mismatch');
   if(options.execute&&options['dry-run'])throw error('Invalid execution mode');
   const phase=options.phase||'preflight';
   if(!['preflight','cutover','rollback','recover','verify'].includes(phase))throw error('Invalid phase');
@@ -151,7 +155,7 @@ async function main() {
   const backup=readBackup(options);
   options.backupHash=backup.backupSha;
   options.sourceDigest=backup.sourceDigest;
-  const db=!options.local?remoteTransport(readFileSync(options.config,'utf8'),options):
+  const db=fixture?fixture.db:!options.local?remoteTransport(readFileSync(options.config,'utf8'),options):
     options.sqlite?sqliteTransport(new DatabaseSync(options.sqlite)):
     wranglerD1({database:options.database,config:options.config,local:true,persistTo:options['persist-to'],cwd:process.cwd()});
   const identity={workspace:options.workspace,owner:options.owner};
@@ -229,6 +233,6 @@ async function main() {
   }
 }
 
-try{await main();}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{await runCutover(process.argv.slice(2));}
 catch(failure){process.stdout.write(JSON.stringify({status:'error',error:safeError(failure.message),
   ...(process.env.FLOWPAY_RUNNER_DEBUG==='true'&&process.argv.includes('--local')?{stack:failure.stack}:{})})+'\n');process.exitCode=failure.status||1;}

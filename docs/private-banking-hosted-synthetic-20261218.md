@@ -1,0 +1,52 @@
+# Private Banking hosted synthetic D1 rehearsal
+
+**PASS for hosted synthetic migration and recovery. Production remains on hold.**
+
+Run date 12/18/2026. Baseline commit `1bf63692b959ef16b08b02f60b103c944e22473c`. The hosted test used the administrative runner with synthetic input and an isolated target supplied by the rehearsal driver. It used the same SQL compiler, D1 HTTP handler, migration, publication, equivalence verifier, rollback and recovery code as the production CLI. The production database pin remains unchanged. No production SQL, owner material, private keys, live bank connections or hosted application deployments were used.
+
+## Scope and safeguards
+
+The owner confirmed Workers Free and the included D1 Free plan after the billing API returned 403. The initial inventory contained three D1 databases totaling 1,204,224 bytes, six Worker scripts, zero KV namespaces and zero queues. R2 inventory was inaccessible and the driver has no object storage operations. The production Worker version and four flags were read through deployment metadata only. The local browser harness used synthetic sessions and loopback responses.
+
+The two random temporary names shared a fresh run prefix. Each create required an unchanged expected count and a unique name. Newly assigned UUIDs were checked against all existing databases. The driver pinned new name/UUID pairs in memory, rejected the production UUID, rechecked identities against the Cloudflare control plane before mutations and deletion, and never created Worker bindings, credentials or other resources. A guard stopped work on inventory or identity mismatches.
+
+The local estimate was 3,124 SQL requests and roughly 5,700 API requests including identity checks. In-memory SQLite returned 12,447 result rows and roughly 2,462 changed rows before D1 index and query costs. The guard budgets were 900,000 reads, 30,000 writes, 32 MB per temporary database and 8,000 API requests. Starting daily D1 analytics showed 31,509 reads and 87 writes. The rehearsal paced requests at least 290 ms apart across both databases and retained the runner's 350 ms per-query spacing.
+
+[Cloudflare D1 Free limits](https://developers.cloudflare.com/d1/platform/limits/) include ten databases, 500 MB per database, 5 GB total, 100 parameters per query, 100,000 bytes per statement and 2 MB per row or string. [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/) includes five million reads and 100,000 writes per day. [Cloudflare API limits](https://developers.cloudflare.com/fundamentals/api/reference/limits/) include 1,200 requests per five minutes per user. The rehearsal used five database slots at peak.
+
+## Evidence and scope of verification
+
+| Serialized bytes | Test |
+| ---: | --- |
+| 5,273 | Three historical events. Injected source revision race, interruption immediately before publication, deduplication after a lost committed correction response, forward recovery and full isolated restore. |
+| 511,923 | 77 bytes of legacy headroom. Interrupted staging and core persistence, damaged staged record, missing final history event, lost publication response, pre-write rollback and migration retry. Verified 58 events in two pages. |
+| 226,228 | Intentionally unsupported single record with complex escaping and multibyte text. Refused before any migration manifest or owner fence. |
+| 850,000 | Above both the legacy limit and previous 718,819-byte benchmark. 2,001 events require 41 pages of up to 50. A targeted correction and retry exercise post-migration persistence. |
+
+The validator compares the archived source, digest, revision, core IDs and positions, values, classifications, rules, manual balance observations, signed statement totals and ordered finance event payloads. Events include before/after values, null deletions, revision associations, corrections and undo targets. The initial source includes Unicode, apostrophes, question marks, quotes and backslashes. Manual cash remained 321.45 with an independent cached bank balance of 987.65. The planning model preserved a goal, four assets, three maintenance tasks, a service, a quote, a scenario and two reserves. Only the open approved reserve of 10,000 cents counted. A 5,400-cent linked expense was excluded from the reserve total. All amounts in this report are fictional.
+
+Faults were injected at the database adapter boundary. A lost response means a successful hosted commit followed by an intentional exception before receipt by the caller. No Cloudflare outage was induced. The synthetic data store became authoritative only with an active manifest and matching owner fence. Legacy rejection was checked directly against D1 triggers. No external Worker feature flag was switched. The local authenticated browser checks separately cover the protocol and stale clients.
+
+The first fixture's post-write logical export retained its new classification and history. Its 12 synthetic tables were copied into an independently created database with triggers installed after loading. Every row was compared, then active state, reconstructed records, latest audit event and legacy rejection were checked again. This covers the rehearsal schema and synthetic cached balance. It does not prove recovery of real bank credentials, an encrypted owner backup or an entire production installation.
+
+## Measured results
+
+The migration lifecycle passed. The hosted driver counted 3,124 D1 query attempts and 5,695 API calls through the final lifecycle check, including metadata checks. The maximum statement including terminator was 86,941 UTF-8 bytes. The maximum JSON request body was 87,756 bytes, excluding HTTP headers. The candidate compiler measures escaped SQL and sends zero bound parameters. A separate read-only hosted SELECT returned all 100 bound values correctly (896 statement bytes, 1,409 request bytes, zero rows read or written). Local tests rejected 101 inputs, a 90,001-byte statement and a batch of 41. No limit was raised.
+
+Successful query responses reported a combined **49,377 rows read and 5,259 rows written**. Combined peak temporary storage observed was 5,029,888 bytes. Independent account-wide daily analytics moved from 31,509 to 40,120 reads and 87 to 5,339 writes. The account deltas do not reconcile exactly with the query metadata. Account analytics may lag, be sampled or include other activity. Use the larger per-request totals for planning. The test remained within the confirmed Free allowances and incurred an expected incremental infrastructure charge of $0. Billing access was unavailable for invoice verification.
+
+The three successful sources matched the in-memory rehearsal, including signed statement totals of -5,400, -5,395 and -5,403 synthetic cents respectively. Targeted changes after migration of the smallest and largest workspaces survived lost acknowledgements. Repeating each request produced one event, and reusing its ID with another payload failed. Rollback was refused after each confirmed correction. The near-limit workspace supported rollback before the first write and a successful repeat migration. No authenticity claim is made for synthetic data outside these checks.
+
+## Cleanup and production safeguards
+
+The first run completed the financial checks but exited with an error in cleanup reporting. The original handler assumed a list-shaped result on DELETE and immediate consistency of the inventory count. Both temporary UUIDs independently returned 404 and the inventory matched. The driver now handles successful DELETE responses without dereferencing a null result, checks each UUID for 404 and waits for a consistent list without retrying DELETE. A local regression covered null and empty replies plus delayed list convergence. A separate hosted cleanup-only run with a new empty pair passed with two HTTP 200 DELETE responses, two confirmed 404s and no SQL. All four UUIDs were independently rechecked and returned 404. There were never more than two temporary databases at once.
+
+The final inventory returned to 3 D1 databases (1,204,224 bytes), 6 Worker scripts, 0 KV namespaces and 0 queues. Its SHA-256 over sorted identities and Worker metadata matched the original `f8bdade60e93c94b7e707efe230388aa0a89429a8f620f6add068ee3a804844e`. No Worker, API credential, bucket, paid service or other persistent resource was created. The pre-existing Worker remained 100% on version `ee077092-be83-4d2e-9ceb-badc0f903e97`. ENABLE_PRODUCTION_BANKING remained true. ENABLE_LIVE_BALANCE, ENABLE_FINANCE_RECORD_STORAGE and ENABLE_PRIVATE_ATTACHMENTS remained false.
+
+The local Node suite passed 324 tests before the cleanup reporting fix. All three relevant harness tests passed after the fix, including the new cleanup regression. The local authenticated browser matrix used a 4,500-row fixture on desktop and mobile (1,440 and 390 pixels). It confirmed the private controls were absent and direct fictional generation was denied. Real-bank Worker tests rejected incoming synthetic-marker payloads on legacy and record writes. Existing hosted releases were not changed.
+
+The sanitized [diagnostic record](private-banking-hosted-synthetic-20261218.json) includes separate results for the lifecycle, initial cleanup warning and follow-up cleanup check. The live driver in cloudflare/scripts/hosted-synthetic.mjs requires fresh Free-plan confirmation, D1 access and separate authorization for any future rerun. The local test cloudflare/tests/hosted-synthetic.test.mjs never needs live access.
+
+## Release boundary
+
+Follow [the gated release and recovery procedure](private-banking-phase-2-remediation.md). Review and separately approve deployment of the fixes with record storage, private attachments and live balance disabled and production banking unchanged. Confirm the release identities, authenticated owner isolation and old-format saves. Establish a maintenance window and quiesce writers. Inspect the **then-current** revision, size, digest, flags and target state. Obtain separate authorization for a fresh encrypted backup, restore it in isolation and require independent owner PFX verification. Rehearse against that verified source, run the read-only production preflight and stop on drift. Require new explicit Phase 2 approval before fencing. Verify all records before separately approved activation. Test owner-authorized live persistence and monitor. Roll back only with verified zero new writes. Preserve the fence and recover forward after any new or uncertain commit.
