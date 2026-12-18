@@ -8,7 +8,7 @@ This checkpoint is local. Private Banking uses the authenticated Worker and its 
 - Worker tests exercise expired and invalid authentication, another user's denial, revision conflicts, idempotent retries, paginated reads, undo validation and rejection of legacy writes while the opt-in is active. They use synthetic identities and make zero Plaid calls.
 - Chrome at 1440 and 390 pixels exercised a classification correction with a simulated failed request, a delayed retry, the unload warning, cross-page navigation and a reload that read the saved classification from the API. Both payloads were 637 bytes at each size. The flow sent zero PUT requests to /user-data.
 - Synthetic recovery tests verify that export preserves original balances and the legacy backup, incorporates post-migration corrections and rules, preserves a newer bill and does not resurrect residual deletions.
-- Full suites passed with 298 Private Banking and 306 Private Beta tests. The Private Banking Worker bundle passed Wrangler dry run.
+- Full suites passed with 301 Private Banking and 306 Private Beta tests. The Private Banking Worker bundle passed Wrangler dry run.
 
 ## Phase 1 deployment status
 
@@ -29,6 +29,27 @@ checkpoint. Recheck the authoritative revision before Phase 2.
 The verified encrypted backup remains accessible and decrypts to the same
 checksum. The isolated restore passed integrity and restored revision 155.
 No additional production export was performed for this preparation.
+
+## Production cutover runner
+
+The owner-controlled administrative CLI is
+`cloudflare/scripts/production-cutover-runner.mjs`. It uses the existing
+`stageMigration`, `freezeLegacy`, `rollbackBeforeWrites`,
+`buildRecoverySnapshot`, `readCoreWorkspace`, and finance verification
+functions through a Wrangler D1 adapter. It is not a public endpoint.
+
+The runner requires exact database, owner, environment, workspace, schema,
+backup checksum and source revision confirmation. Preflight and dry-run are
+non-mutating. Cutover, rollback and recovery require explicit execution
+confirmation. The runner does not activate record storage or private
+attachments.
+
+Synthetic tests use the same Wrangler D1 execution path intended for
+production. They cover incorrect database or owner, changed source revision,
+backup mismatch, unexpected schema, interrupted migration, duplicate
+execution, lost response after commit, concurrent source changes, legacy
+fence failure, rollback before targeted writes and forward recovery. The
+actual runner test suite passed 3/3 cases.
 
 ## Remaining verification
 

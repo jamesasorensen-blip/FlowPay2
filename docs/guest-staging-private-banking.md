@@ -195,6 +195,73 @@ remain below the published Workers Free limits for database count, storage,
 daily reads and daily writes. The Phase 2 cutover must still be measured
 against the exact source size and record count before activation.
 
+### Owner-controlled production cutover runner
+
+The checked-in runner is `cloudflare/scripts/production-cutover-runner.mjs`.
+It is an explicitly invoked local administrative CLI. It is not a public
+endpoint and does not contain a permanent authentication bypass. It invokes
+the existing `stageMigration`, `freezeLegacy`, `rollbackBeforeWrites`,
+`buildRecoverySnapshot`, `readCoreWorkspace`, and finance verification
+functions through a Wrangler D1 adapter.
+
+The runner requires exact database, owner, environment, workspace and schema
+confirmation. It requires the encrypted backup path, plain-export SHA-256,
+and expected source revision. It uses the owner-controlled current Windows
+certificate store for CMS backup decryption and recovery encryption.
+
+Run preflight only first:
+
+```powershell
+node cloudflare/scripts/production-cutover-runner.mjs `
+  --phase preflight --dry-run `
+  --config cloudflare/wrangler.private-banking.local.toml `
+  --database flowpay-full-guest-staging-banking `
+  --confirm-database flowpay-full-guest-staging-banking `
+  --owner <OWNER_UUID> --confirm-owner <OWNER_UUID> `
+  --workspace private-banking `
+  --environment production-banking --schema 0005 `
+  --backup <ENCRYPTED_BACKUP_PATH> `
+  --backup-sha256 <PLAIN_EXPORT_SHA256> `
+  --source-revision <CURRENT_AUTHORITATIVE_REVISION>
+```
+
+Only after every preflight gate passes and the owner separately approves
+cutover, run the exact same command with `--phase cutover --execute`. The
+runner stages the migration, verifies exact source bytes and the source
+digest, installs the legacy fence and residual workspace, and verifies
+workspace, finance, rule and history equivalence. It does not activate
+`ENABLE_FINANCE_RECORD_STORAGE`.
+
+Rollback before the first targeted write:
+
+```powershell
+node cloudflare/scripts/production-cutover-runner.mjs `
+  --phase rollback --execute <THE SAME EXACT CONFIG, DATABASE, OWNER, BACKUP AND REVISION ARGUMENTS>
+```
+
+Forward recovery after targeted writes:
+
+```powershell
+node cloudflare/scripts/production-cutover-runner.mjs `
+  --phase recover `
+  --config cloudflare/wrangler.private-banking.local.toml `
+  --database flowpay-full-guest-staging-banking `
+  --confirm-database flowpay-full-guest-staging-banking `
+  --owner <OWNER_UUID> --confirm-owner <OWNER_UUID> `
+  --workspace private-banking `
+  --environment production-banking --schema 0005 `
+  --backup <ENCRYPTED_BACKUP_PATH> `
+  --backup-sha256 <PLAIN_EXPORT_SHA256> `
+  --source-revision <CURRENT_AUTHORITATIVE_REVISION> `
+  --recovery-output <ENCRYPTED_RECOVERY_PATH> `
+  --certificate-thumbprint <OWNER_CERTIFICATE_THUMBPRINT>
+```
+
+The runner reports only sanitized fingerprints, counts, revisions and status.
+It never prints source JSON, financial record contents or credentials.
+Synthetic tests use `--local --allow-synthetic` and a local Wrangler config;
+those options are rejected for production execution.
+
 ## 3. Configure Plaid
 
 1. In the Plaid Dashboard's Production configuration, confirm Transactions
