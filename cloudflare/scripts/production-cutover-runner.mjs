@@ -104,7 +104,7 @@ function verifyPreflight(db,options,backup) {
   if(workspace&&(workspace.source_revision!==backup.revision||workspace.source_digest!==backup.sourceDigest)){
     throw error('Existing migration source differs');
   }
-  return {schema,workspace,sourceDigest:backup.sourceDigest,currentRevision:current.revision};
+  return {schema,migrationWorkspace:workspace,sourceDigest:backup.sourceDigest,currentRevision:current.revision};
 }
 
 function sourceWithoutFinance(source) {
@@ -143,7 +143,7 @@ async function verifyEquivalence(db,identity,backup) {
 
 function report(options,phase,status,details={}) {
   const output={status,phase,database:fingerprint(options.confirmDatabase||options.database),
-    owner:fingerprint(options.owner),workspace:options.workspace,backupSha256:options.backupHash,
+    owner:fingerprint(options.owner),workspace:options.workspace||'private-banking',backupSha256:options.backupHash,
     sourceDigest:options.sourceDigest,...details};
   process.stdout.write(JSON.stringify(output)+'\n');
 }
@@ -226,4 +226,5 @@ async function main() {
 }
 
 try{await main();}
-catch(failure){process.stdout.write(JSON.stringify({status:'error',error:safeError(failure.message)})+'\n');process.exitCode=failure.status||1;}
+catch(failure){process.stdout.write(JSON.stringify({status:'error',error:safeError(failure.message),
+  ...(process.env.FLOWPAY_RUNNER_DEBUG==='true'?{stack:failure.stack}:{})})+'\n');process.exitCode=failure.status||1;}

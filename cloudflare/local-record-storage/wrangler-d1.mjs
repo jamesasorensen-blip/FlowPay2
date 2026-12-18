@@ -25,17 +25,21 @@ function parse(output) {
 }
 
 export function wranglerD1({database,config,local=false,persistTo,cwd=process.cwd()}) {
-  const command=process.platform==='win32'?'cmd.exe':'npx';
+  const command=process.platform==='win32'?'npx.cmd':'npx';
   function execute(args) {
     const npxArgs=['wrangler','d1','execute',database,'--config',config,
       ...(local?['--local','--persist-to',persistTo]:['--remote']),
       '--json','--yes',...args];
-    const result=spawnSync(command,process.platform==='win32'?['/d','/s','/c','npx.cmd',...npxArgs]:npxArgs,
-      {cwd,encoding:'utf8',maxBuffer:32*1024*1024});
+    const result=spawnSync(command,npxArgs,{cwd,encoding:'utf8',maxBuffer:32*1024*1024,
+      shell:process.platform==='win32'});
     if(result.status!==0)throw Error((result.stderr||result.stdout||'Wrangler D1 execution failed').trim());
     return parse(result.stdout);
   }
   function executeCommand(text) {
+    const normalized=text.replace(/\s+/g,' ').trim();
+    return execute(['--command',`"${normalized.replaceAll('"','\\"')}"`]);
+  }
+  function executeFile(text) {
     const directory=mkdtempSync(join(tmpdir(),'flowpay-d1-command-'));
     const file=join(directory,'command.sql');
     try{
@@ -52,7 +56,7 @@ export function wranglerD1({database,config,local=false,persistTo,cwd=process.cw
       let values=[];
       const item={
         bind(...args){values=args;return item;},
-        run(){const output=executeCommand(sql(query,values));const result=Array.isArray(output)?output[0]:output;
+        run(){const output=executeFile(sql(query,values));const result=Array.isArray(output)?output[0]:output;
           return {meta:result?.meta??{changes:0}};},
         first(){const output=executeCommand(sql(query,values));const result=Array.isArray(output)?output[0]:output;
           return result?.results?.[0]??null;},
