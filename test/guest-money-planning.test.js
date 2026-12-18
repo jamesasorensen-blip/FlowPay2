@@ -80,3 +80,13 @@ test('asset photos are optional, stay within browser backup limits, and accept o
  data.assets[0].photo='data:image/jpeg;base64,'+'a'.repeat(96000);
  assert.equal(model.validate(data),false);
 });
+
+test('only synthetic planning sessions can invoke sample generators',()=>{
+  assert.equal(model.samplesAllowed(),true);
+  assert.equal(sample().assets.length,4);
+  const real=runInNewContext(source('guest-money-planning')+'\nguestMoneyPlanning',{window:{privateConfirmSave(){}}});
+  assert.equal(real.samplesAllowed(),false);
+  assert.throws(()=>real.sampleAssets(today,addDays),/unavailable/);
+  assert.throws(()=>real.sample(today,addDays),/unavailable/);
+  assert.deepEqual(json(real.read(budget(sample()))),json(sample()));
+});

@@ -1242,6 +1242,19 @@ export default {
           updated_at: null
         });
       }
+      // Synthetic generators use reserved IDs. Existing records can remain or
+      // be deleted, but real sessions cannot introduce new sample rows.
+      const fictional=row=>row && (row.fictional===true||/^(?:sample-|sample23-|guest-(?:rent|electric|insurance|paycheck)$)/.test(row.id));
+      function samples(data){
+        const raw=data?.records?.['flowpay_guest_v2:budget'];
+        if(typeof raw!=='string')return [];
+        const budget=JSON.parse(raw);
+        const found=[];
+        for(const [key,rows] of Object.entries({...budget,...budget?.moneyPlanning})){
+          if(Array.isArray(rows))for(const row of rows)if(fictional(row))found.push(JSON.stringify([key,row]));
+        }
+        return found;
+      }
       // CLOUD STORAGE: WRITE
       if (url.pathname === "/user-data" && request.method === "PUT") {
         if (!allowed) return send({ error: "Origin not allowed" }, 403);
@@ -1250,6 +1263,13 @@ export default {
           if(body?.financeProtocol!==2)return send({error:'Refresh FlowPay to save these records'},409);
           try{
             if(!body.statementImport&&Array.isArray(body.changes)){
+              for(const change of body.changes){
+                if(!fictional(change?.value))continue;
+                const prior=await env.DB.prepare('SELECT value FROM fp_core_record WHERE workspace=? AND owner=? AND kind=? AND id=?')
+                  .bind(financeIdentity.workspace,user.id,change.kind,change.id).first();
+                if(!prior||JSON.stringify(JSON.parse(prior.value))!==JSON.stringify(change.value))
+                  return send({error:'Sample records are disabled'},400);
+              }
               const refs=new Map();
               for(const {kind,value} of body.changes.filter(Boolean)){
                 const purpose=kind==='debtAccounts'?'debt-logo':kind==='planning:assets'?'upkeep-photo':null;
@@ -1294,6 +1314,20 @@ export default {
               return send({error:'Finance uses record storage'},409);
             }
           }
+        }
+        if(env.REAL_BANKING){
+          try{
+            const proposed=samples(body.data);
+            if(proposed.length){
+              const prior=await env.DB.prepare('SELECT data_json FROM user_data WHERE user_id=?').bind(user.id).first();
+              const allowedSamples=samples(JSON.parse(prior?.data_json??'{}'));
+              for(const row of proposed){
+                const index=allowedSamples.indexOf(row);
+                if(index<0)return send({error:'Sample records are disabled'},400);
+                allowedSamples.splice(index,1);
+              }
+            }
+          }catch{return send({error:'Invalid private budget'},400);}
         }
         const serialized = JSON.stringify(body.data);
         if (encoder.encode(serialized).byteLength > 500 * 1024) {

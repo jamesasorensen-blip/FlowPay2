@@ -2,11 +2,12 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync,readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import model from '../../scripts/private-banking-model.js';
+import {remoteTransport,sqliteTransport} from './cutover-db.mjs';
+import {corePlan,stageCore,verifyEquivalence,publish} from './cutover-stages.mjs';
 import {wranglerD1} from '../local-record-storage/wrangler-d1.mjs';
-import {stageMigration,freezeLegacy,rollbackBeforeWrites,buildRecoverySnapshot,recoverSource} from '../local-record-storage/migration.mjs';
+import {stageMigration,rollbackBeforeWrites,buildRecoverySnapshot} from '../local-record-storage/migration.mjs';
 import {readCoreWorkspace} from '../local-record-storage/core-workspace.mjs';
-import {readFinancePage,readHistory,financeActive,digest} from '../local-record-storage/finance.mjs';
+import {financeActive} from '../local-record-storage/finance.mjs';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const sha=value=>createHash('sha256').update(value).digest('hex');
@@ -20,11 +21,12 @@ const safeError=message=>{
 };
 
 function args(argv) {
-  const values={};
+  const values=Object.create(null);
   for(let index=0;index<argv.length;index++){
     const token=argv[index];
     if(!token.startsWith('--'))throw error('Invalid argument');
     const key=token.slice(2);
+    if(Object.hasOwn(values,key))throw error('Invalid duplicate option');
     if(['dry-run','execute','local','allow-synthetic','resume','simulate-lost-response','simulate-concurrent-write'].includes(key)){
       values[key]=true;continue;
     }
@@ -36,7 +38,7 @@ function args(argv) {
 }
 
 function decryptCms(path) {
-  const script=`$content=Unprotect-CmsMessage -LiteralPath '${path.replaceAll("'","''")}'; [Console]::Out.Write($content)`;
+  const script=`$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $content=Unprotect-CmsMessage -LiteralPath '${path.replaceAll("'","''")}'; [Console]::Out.Write($content)`;
   const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
     {encoding:'utf8',maxBuffer:32*1024*1024});
   if(result.status!==0||!result.stdout)throw error('Encrypted backup could not be decrypted');
@@ -64,6 +66,7 @@ function readBackup(options) {
     const source=rows[0].data_json,revision=rows[0].revision;
     if(!Number.isSafeInteger(revision)||revision<0)throw error('Backup revision is invalid');
     if(options['source-revision']&&revision!==Number(options['source-revision']))throw error('Backup revision mismatch');
+    if(Buffer.byteLength(source)>1900000)throw error('D1 source too large for safe legacy comparison');
     JSON.parse(source);
     return {sql,backupSha,source,revision,sourceDigest:sha(source),integrity};
   }finally{db.close();}
@@ -76,69 +79,44 @@ function configDatabase(config) {
   return match[1];
 }
 
-function schemaCheck(db) {
+async function schemaCheck(db) {
   const required=['fp_record_workspace','fp_legacy_fence','fp_residual_workspace','fp_core_record',
-    'fp_finance_record','fp_finance_event','fp_finance_request','fp_statement_import'];
-  const {results}=db.prepare(`
-    SELECT name FROM sqlite_schema WHERE name IN (?,?,?,?,?,?,?,?)
+    'fp_finance_record','fp_finance_event','fp_finance_request','fp_statement_import','fp_statement_import_chunk','fp_legacy_chunk','fp_fence_legacy_insert','fp_fence_legacy_update','fp_fence_legacy_delete'];
+  const {results}=await db.prepare(`
+    SELECT name FROM sqlite_schema WHERE name IN (?,?,?,?,?,?,?,?,?,?,?,?,?)
   `).bind(...required).all();
   const found=new Set(results.map(row=>row.name));
   if(required.some(name=>!found.has(name)))throw error('Unexpected record-storage schema');
   return required.length;
 }
 
-function currentSource(db,owner) {
-  const row=db.prepare('SELECT data_json,revision FROM user_data WHERE user_id=?').bind(owner).first();
+async function currentSource(db,owner) {
+  const row=await db.prepare('SELECT data_json,revision FROM user_data WHERE user_id=?').bind(owner).first();
   if(!row)throw error('Owner workspace was not found');
   return {source:row.data_json,revision:row.revision};
 }
 
-function verifyPreflight(db,options,backup) {
-  const current=currentSource(db,options.owner);
+async function verifyPreflight(db,options,backup) {
+  const current=await currentSource(db,options.owner);
   if(current.source!==backup.source)throw error('Current source bytes differ from backup');
   if(current.revision!==backup.revision)throw error('Current source revision differs from backup');
-  const schema=schemaCheck(db);
-  const workspace=db.prepare(`
-    SELECT source_revision,source_digest,active FROM fp_record_workspace WHERE workspace=? AND owner=?
+  const schema=await schemaCheck(db);
+  const scope=[options.workspace,options.owner];
+  if(options.phase!=='recover'){
+    const pending=await db.prepare(`SELECT
+      (SELECT COUNT(*) FROM fp_finance_request WHERE workspace=? AND owner=?)+
+      (SELECT COUNT(*) FROM fp_statement_import WHERE workspace=? AND owner=?)+
+      (SELECT COUNT(*) FROM fp_statement_import_chunk WHERE workspace=? AND owner=?) AS total`)
+      .bind(...scope,...scope,...scope).first();
+    if(pending.total)throw error('Recovery review required for existing requests or imports');
+  }
+  const workspace=await db.prepare(`
+    SELECT source_revision,source_digest,active,fence_required FROM fp_record_workspace WHERE workspace=? AND owner=?
   `).bind(options.workspace,options.owner).first();
-  if(workspace&&(workspace.source_revision!==backup.revision||workspace.source_digest!==backup.sourceDigest)){
+  if(workspace&&(workspace.fence_required!==1||workspace.source_revision!==backup.revision||workspace.source_digest!==backup.sourceDigest)){
     throw error('Existing migration source differs');
   }
   return {schema,migrationWorkspace:workspace,sourceDigest:backup.sourceDigest,currentRevision:current.revision};
-}
-
-function sourceWithoutFinance(source) {
-  const parsed=JSON.parse(source);
-  const records={...parsed.records};
-  const budget=JSON.parse(records[model.budgetKey]??'{}');
-  delete budget.finance;
-  records[model.budgetKey]=JSON.stringify(budget);
-  return {records};
-}
-
-async function verifyEquivalence(db,identity,backup) {
-  const current=await readCoreWorkspace(db,identity);
-  if(!current)throw error('Residual workspace was not created');
-  const expected=sourceWithoutFinance(backup.source);
-  if(!model.sameCoreWorkspace(expected.records,current.data.records))throw error('Financial workspace equivalence failed');
-  const original=JSON.parse(backup.source).records[model.budgetKey]??'{}';
-  const finance=JSON.parse(original).finance??{};
-  const overrides=await readFinancePage(db,identity,'override');
-  const rules=await readFinancePage(db,identity,'rule');
-  const actualEntries=new Map(overrides.rows.map(row=>[row.id,row.value]));
-  const expectedEntries=new Map(finance.entries??[]);
-  if(actualEntries.size!==expectedEntries.size||[...expectedEntries].some(([id,value])=>JSON.stringify(actualEntries.get(id))!==JSON.stringify(value))){
-    throw error('Financial override equivalence failed');
-  }
-  const actualRules=new Map(rules.rows.map(row=>[row.id,row.value]));
-  const expectedRules=new Map((finance.rules??[]).map(row=>[row.id,row]));
-  if(actualRules.size!==expectedRules.size||[...expectedRules].some(([id,value])=>JSON.stringify(actualRules.get(id))!==JSON.stringify(value))){
-    throw error('Smart rule equivalence failed');
-  }
-  const history=await readHistory(db,identity);
-  if(history.events.length!==((finance.history??[]).length))throw error('Audit history count changed');
-  return {recordCount:Object.keys(current.data.records).length,overrideCount:actualEntries.size,ruleCount:actualRules.size,
-    historyCount:history.events.length,revision:current.revision};
 }
 
 function report(options,phase,status,details={}) {
@@ -150,6 +128,7 @@ function report(options,phase,status,details={}) {
 
 async function main() {
   const options=args(process.argv.slice(2));
+  if(options.execute&&options['dry-run'])throw error('Invalid execution mode');
   const phase=options.phase||'preflight';
   if(!['preflight','cutover','rollback','recover','verify'].includes(phase))throw error('Invalid phase');
   if(!options.database||!options.owner||!options.config||!options['confirm-database']||!options['confirm-owner']){
@@ -167,36 +146,59 @@ async function main() {
   if(options.local&&!options['allow-synthetic'])throw error('Synthetic local execution requires explicit authorization');
   if(options['stop-after']&&!options.local)throw error('Interrupted execution simulation requires local synthetic execution');
   if(options.execute&&!options['dry-run']&&phase==='cutover'&&(!options['confirm-database']||!options['confirm-owner']))throw error('Cutover confirmation is incomplete');
+  if(!options.local&&['allow-synthetic','backup-sql','sqlite','stop-core','simulate-lost-response','simulate-concurrent-write','recovery-output-json'].some(k=>Object.hasOwn(options,k)))throw error('Synthetic options forbidden in production');
+  if(!options.local&&phase==='recover'&&!options.execute)throw error('Recovery requires explicit execution');
   const backup=readBackup(options);
   options.backupHash=backup.backupSha;
   options.sourceDigest=backup.sourceDigest;
-  const db=wranglerD1({database:options.database,config:options.config,local:Boolean(options.local),
-    persistTo:options['persist-to'],cwd:process.cwd()});
+  const db=!options.local?remoteTransport(readFileSync(options.config,'utf8'),options):
+    options.sqlite?sqliteTransport(new DatabaseSync(options.sqlite)):
+    wranglerD1({database:options.database,config:options.config,local:true,persistTo:options['persist-to'],cwd:process.cwd()});
   const identity={workspace:options.workspace,owner:options.owner};
-  const preflight=verifyPreflight(db,options,backup);
-  if(options['dry-run']||phase==='preflight'||phase==='verify'){
+  const preflight=await verifyPreflight(db,{...options,phase},backup);
+  if(['preflight','cutover','verify'].includes(phase)){
+    // Run the identical serialized SQL against an isolated database before touching D1.
+    const trial=new DatabaseSync(':memory:');
+    try{
+      trial.exec('CREATE TABLE user_data(user_id TEXT PRIMARY KEY,data_json TEXT,revision INTEGER)');
+      trial.exec(readFileSync(new URL('../migrations/0005_private_record_storage.sql',import.meta.url),'utf8'));
+      trial.prepare('INSERT INTO user_data VALUES (?,?,?)').run(options.owner,backup.source,backup.revision);
+      const local=sqliteTransport(trial);
+      const plan=corePlan(identity,backup.source);
+      await stageMigration(local,identity,backup,{requireFence:true});
+      await stageCore(local,identity,backup,plan);
+      await verifyEquivalence(local,identity,backup);
+      await publish(local,identity,backup);
+      Object.assign(preflight,local.metrics,{chunks:plan.chunks.length});
+    }finally{trial.close();}
+  }
+  if(phase==='verify'){
+    if(!await financeActive(db,identity))throw error('Cutover is not fenced');
+    report(options,phase,'complete',{...preflight,...await verifyEquivalence(db,identity,backup)});
+    return;
+  }
+  if(options['dry-run']||phase==='preflight'){
     report(options,phase,'ready',{...preflight,sourceRevision:backup.revision});
     return;
   }
   if(phase==='cutover'){
     if(!options.execute)throw error('Cutover requires explicit execution');
-    const result=await stageMigration(db,identity,{source:backup.source,revision:backup.revision},
-      {stopAfter:options['stop-after']?Number(options['stop-after']):Infinity,requireFence:true});
-    if(options['simulate-concurrent-write']){
-      if(!options.local)throw error('Concurrent-write simulation requires local synthetic execution');
-      db.prepare('UPDATE user_data SET revision=revision+1 WHERE user_id=?').bind(options.owner).run();
+    const fence=await db.prepare('SELECT workspace FROM fp_legacy_fence WHERE owner=?').bind(identity.owner).first();
+    if(fence){
+      if(!await financeActive(db,identity))throw error('Cutover requires reviewed recovery');
+    }else{
+      const result=await stageMigration(db,identity,backup,
+        {stopAfter:options['stop-after']?Number(options['stop-after']):Infinity,requireFence:true});
+      if(options['simulate-concurrent-write'])await db.prepare('UPDATE user_data SET revision=revision+1 WHERE user_id=?').bind(options.owner).run();
+      if(options['simulate-lost-response'])throw error('Simulated lost response after committed migration');
+      if(!result.active||!await stageCore(db,identity,backup,corePlan(identity,backup.source),Number(options['stop-core']))){
+        report(options,phase,'interrupted');process.exitCode=2;return;
+      }
+      await verifyEquivalence(db,identity,backup);
+      await publish(db,identity,backup);
     }
-    if(options['simulate-lost-response']){
-      if(!options.local)throw error('Lost-response simulation requires local synthetic execution');
-      throw error('Simulated lost response after committed migration');
-    }
-    if(!result.active){report(options,phase,'interrupted',{records:result.records,events:result.events});process.exitCode=2;return;}
-    const recovered=await recoverSource(db,identity);
-    if(recovered.source!==backup.source||recovered.revision!==backup.revision)throw error('Migration source verification failed');
-    await freezeLegacy(db,identity,backup.revision);
-    if(!await financeActive(db,identity))throw error('Finance storage did not activate');
-    const equivalence=await verifyEquivalence(db,identity,backup);
-    report(options,phase,'complete',{...preflight,...equivalence,sourceRevision:backup.revision});
+    if(!await financeActive(db,identity))throw error('Cutover fence unavailable');
+    report(options,phase,'complete',{...preflight,...await verifyEquivalence(db,identity,backup),sourceRevision:backup.revision});
     return;
   }
   if(phase==='rollback'){
@@ -206,6 +208,7 @@ async function main() {
     return;
   }
   if(phase==='recover'){
+    if(!await financeActive(db,identity))throw error('Recovery requires active fenced records');
     const current=await readCoreWorkspace(db,identity);
     if(!current)throw error('Residual workspace was not found');
     const snapshot=await buildRecoverySnapshot(db,identity,current.data);
@@ -216,8 +219,9 @@ async function main() {
       report(options,phase,'complete',{recoverySha256:sha(json),recoveryBytes:Buffer.byteLength(json)});
       return;
     }
-    if(!options['recovery-output']||!options['certificate-thumbprint'])throw error('Encrypted recovery output requires a certificate');
-    const script=`$cert=Get-Item 'Cert:\\CurrentUser\\My\\${options['certificate-thumbprint']}'; $content=[Console]::In.ReadToEnd(); Protect-CmsMessage -To $cert -Content $content -OutFile '${options['recovery-output'].replaceAll("'","''")}'`;
+    if(!options['recovery-output']||!/^[a-f0-9]{40}$/i.test(options['certificate-thumbprint']||''))throw error('Encrypted recovery output requires a certificate');
+    if(existsSync(options['recovery-output']))throw error('Recovery output already exists');
+    const script=`$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.UTF8Encoding]::new($false); $cert=Get-Item 'Cert:\\CurrentUser\\My\\${options['certificate-thumbprint']}'; $content=[Console]::In.ReadToEnd(); Protect-CmsMessage -To $cert -Content $content -OutFile '${options['recovery-output'].replaceAll("'","''")}'`;
     const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
       {input:json,encoding:'utf8',maxBuffer:32*1024*1024});
     if(result.status!==0)throw error('Recovery output could not be encrypted');
@@ -227,4 +231,4 @@ async function main() {
 
 try{await main();}
 catch(failure){process.stdout.write(JSON.stringify({status:'error',error:safeError(failure.message),
-  ...(process.env.FLOWPAY_RUNNER_DEBUG==='true'?{stack:failure.stack}:{})})+'\n');process.exitCode=failure.status||1;}
+  ...(process.env.FLOWPAY_RUNNER_DEBUG==='true'&&process.argv.includes('--local')?{stack:failure.stack}:{})})+'\n');process.exitCode=failure.status||1;}

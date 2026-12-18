@@ -176,6 +176,34 @@ def planning_roundtrip(page, width, legacy):
         summary.click()
 
     money = show("money-map")
+    expect(page.get_by_text("Load fictional assets", exact=True)).to_have_count(0)
+    expect(page.get_by_text("Try fictional scenario", exact=True)).to_have_count(0)
+    assert page.evaluate("""() => {
+        try { guestMoneyPlanning.sampleAssets(day(),plusDays); return false; }
+        catch { return !guestMoneyPlanning.samplesAllowed(); }
+    }""")
+    period = page.evaluate("guestFormatDate(day()) + ' to ' + guestFormatDate(plusDays(plusMonths(day().slice(0,7)+'-01',1),-1))")
+    label = money.locator("[data-personal-spending]")
+    expect(label).to_contain_text(period)
+    assert money.get_by_label("Planning period").locator("option:checked").text_content() == "Today to month-end"
+    page.evaluate("""() => {
+        const root=document.getElementById('view-money-map');
+        const choice=[...root.querySelectorAll('select')].find(s=>s.querySelector('option[value="custom"]'));
+        choice.value='custom';choice.dispatchEvent(new Event('change'));
+    }""")
+    def set_date(field, value):
+        money.get_by_label(field, exact=True).evaluate("""(node,raw)=>{
+            node.value=raw;
+            node.dispatchEvent(new Event('input',{bubbles:true}));
+            node.dispatchEvent(new Event('change'));
+        }""", value)
+    set_date("From", "2026-03-08")
+    set_date("Through", "2026-11-01")
+    expect(label).to_contain_text("03/08/2026 to 11/01/2026")
+    set_date("Through", "")
+    expect(label).to_have_count(0)
+    money.get_by_label("Planning period").evaluate("(s)=>{s.value='month';s.dispatchEvent(new Event('change'))}")
+    expect(label).to_contain_text(period)
     expect(money.locator(".guest-plan-stats strong").first).to_have_text("$1,800.00")
     # Change the in-memory manual amount only. The fixture has $1,800 cached.
     page.evaluate("state.balance = 2050")

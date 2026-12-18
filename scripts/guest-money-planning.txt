@@ -90,7 +90,11 @@ const guestMoneyPlanning = (() => {
     for(const line of lines){line.funded=Math.min(line.planned,funds);funds-=line.funded;}
     return {current,projected,hypothetical,total,spent,flexible:total-spent,lines};
   }
+  // The private renderer disables this capability before any app code runs.
+  const syntheticPlanning = true;
+  const samplesAllowed=()=>syntheticPlanning && !(typeof window!=='undefined'&&window.privateConfirmSave);
   function sampleAssets(today,addDays) {
+    if(!samplesAllowed())throw Error('Sample data is unavailable in this workspace.');
     const asset=(id,name,category,fields={})=>({id,name,category,make:'',model:'',condition:'Good',warranty:'',receipt:'',
       notes:'Fictional sample record',purchased:'',warrantyEnds:'',supportEnds:'',price:0,replacement:0,usage:0,life:0,annualUses:0,annualCosts:0,...fields});
     const assets=[
@@ -111,5 +115,5 @@ const guestMoneyPlanning = (() => {
       reserves:[{id:'sample-upkeep-draft',name:'Vehicle maintenance reserve',kind:'upkeep',sourceId:'sample-repair',
         amount:10000,date:today,expenseId:'',approved:false}]};
   }
-  return {validPhoto,sample,sampleAssets,categories,cents,date,validScenario,read,validate,monthlyReserve,goalMonths,taskStatus,reserve,upsertReserve,removeAsset,allocate};
+  return {validPhoto,samplesAllowed,sample,sampleAssets,categories,cents,date,validScenario,read,validate,monthlyReserve,goalMonths,taskStatus,reserve,upsertReserve,removeAsset,allocate};
 })();

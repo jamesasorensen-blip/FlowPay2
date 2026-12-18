@@ -88,7 +88,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  map.view.insertBefore(perspective,metrics);map.view.insertBefore(focusEditor,tooltip);
  const breakdown=section(map.view,'All allocations'), controls=section(map.view,'Scenarios and purchase comparisons');
  const scenarioFields=make('div','','guest-plan-fields');controls.append(scenarioFields);
- const period=field(scenarioFields,'Planning period','select',[['month','This month'],['custom','Custom dates']]);
+ const period=field(scenarioFields,'Planning period','select',[['month','Today to month-end'],['custom','Custom dates']]);
  const from=field(scenarioFields,'From','date'), to=field(scenarioFields,'Through','date');
  const other=field(scenarioFields,'Other anticipated income ($)','number'), hypothetical=field(scenarioFields,'Hypothetical income ($)','number');
  const lost=field(scenarioFields,'Income interruption ($)','number'), surprise=field(scenarioFields,'Unexpected expense ($)','number');
@@ -143,6 +143,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   drawMap();
  }
  saved.append(button('Save scenario',()=>{
+  if(fictional&&!model.samplesAllowed())return;
   const row={...scenario(),id:id()};
   if(!model.validScenario(row)){map.status.textContent='Enter a name and a valid period and amounts.';return;}
   save({...db(),scenarios:[...db().scenarios.filter(s=>s.name.toLowerCase()!==row.name.toLowerCase()),row]},map.status,'Scenario saved.');
@@ -151,10 +152,14 @@ document.addEventListener('DOMContentLoaded',()=>{
   basis='projected';override=false;fictional=false;period.value='month';setPeriod();
   for(const input of [other,hypothetical,lost,surprise,hourly,purchase,...Object.values(allocations)])input.value='';
   drawMap();
- }),button('Try fictional scenario',()=>loadScenario({
+ }));
+ if(model.samplesAllowed())controls.append(button('Try fictional scenario',()=>{
+  if(!model.samplesAllowed())return;
+  loadScenario({
   name:'Fictional monthly plan',from:day(),to:plusDays(plusMonths(day(),1),-1),fictional:true,hourly:2300,purchase:12000,
   allocations:{bills:145000,necessities:65000,emergency:40000,goals:35000,upkeep:20000}
- })));
+  });
+ }));
  section(map.view,'How this plan works').append(make('p','The map funds obligations and necessities first. Expected and hypothetical income help you compare plans. Only an explicitly approved reserve changes Safe to Spend.'));
 
  function fundedFlows(result){
@@ -227,11 +232,14 @@ document.addEventListener('DOMContentLoaded',()=>{
  function drawMap(){
   const start=from.value,end=to.value,data=db();
   from.disabled=to.disabled=period.value==='month';
-  if(!model.date(start)||!model.date(end)||start>end){map.status.textContent='Choose a valid planning period.';return;}
+  if(!model.date(start)||!model.date(end)||start>end){
+   map.view.querySelector('[data-personal-spending]')?.remove();
+   map.status.textContent='Choose a valid planning period.';return;
+  }
   if(window.financeSummary){
    const actual=window.financeSummary(start,end);
    const note=map.view.querySelector("[data-personal-spending]")||document.createElement("p");
-   note.dataset.personalSpending="";note.textContent="Personal spending recorded · "+money(actual.expense/100)+" · Cash coverage uses full bills.";
+   note.dataset.personalSpending="";note.textContent="Personal spending ("+guestFormatDate(start)+" to "+guestFormatDate(end)+") · "+money(actual.expense/100)+" · Cash coverage uses full bills.";
    map.status.after(note);
   }
   const expectedChecks=state.paychecks.filter(p=>guestIncomeProjection(p)&&p.date>=day()&&p.date>=start&&p.date<=end);
@@ -485,7 +493,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
  }
  for(const control of [years,assetChoice,comparison])control.oninput=costs;
- upkeep.view.append(button('Load fictional assets',()=>{
+ if(model.samplesAllowed())upkeep.view.append(button('Load fictional assets',()=>{
+  if(!model.samplesAllowed())return;
   const data=db();
   if(data.assets.length){upkeep.status.textContent='This workspace already has assets.';return;}
   save({...data,...model.sampleAssets(day(),plusDays)},upkeep.status,'Fictional assets loaded.');

@@ -83,25 +83,52 @@ export async function stageMigration(db, identity, {source,revision}, {stopAfter
   if(pending.length)await db.batch(pending);
   const recovered=await recoverSource(db,identity);
   if(recovered.source!==source)throw Error('Backup bytes changed');
-  const {results:stored}=await db.prepare('SELECT kind,id,value FROM fp_finance_record WHERE workspace=? AND owner=?')
+  const {results:stored}=await db.prepare('SELECT kind,id,revision,value FROM fp_finance_record WHERE workspace=? AND owner=?')
     .bind(...scope).all();
   const byId=new Map(stored.map(row=>[row.kind+':'+row.id,row.value]));
-  if(stored.length!==rows.length || rows.some(([kind,id,value])=>byId.get(kind+':'+id)!==JSON.stringify(value))) {
+  if(stored.some(row=>row.revision!==1)||stored.length!==rows.length || rows.some(([kind,id,value])=>byId.get(kind+':'+id)!==JSON.stringify(value))) {
     throw Error('Record migration verification failed');
   }
-  const {results:audit}=await db.prepare('SELECT id,payload FROM fp_finance_event WHERE workspace=? AND owner=? ORDER BY sequence')
-    .bind(...scope).all();
-  if(audit.length!==events.length)throw Error('History migration count changed');
-  for(const [i,row] of audit.entries()){
-    const archived=JSON.parse(row.payload);
-    const restored=archived.archived?(await readChunk(db,scope,archived.stream)).results.map(x=>x.value).join(''):row.payload;
-    if(row.id!==events[i].id||restored!==JSON.stringify(events[i].event))throw Error('History migration verification failed');
-  }
+  await verifyHistory(db,identity,events.map(row=>row.event));
   // Local fixture activation only. Production needs a transactional legacy
   // write fence and a placement check against the frozen source revision.
   await db.prepare('UPDATE fp_record_workspace SET active=1 WHERE workspace=? AND owner=? AND source_digest=? AND source_revision=?')
     .bind(...scope,hash,revision).run();
   return {active:true,records:rows.length,events:events.length};
+}
+
+// Sequence is the authoritative order, including ties and backdated corrections.
+// Compare stored payloads, before readHistory decorates them with derived undo state.
+export async function verifyHistory(db,identity,history){
+  const scope=[identity.workspace,identity.owner];
+  const count=await db.prepare('SELECT count(*) AS total FROM fp_finance_event WHERE workspace=? AND owner=?').bind(...scope).first();
+  if(count.total!==history.length)throw Error('History migration count changed');
+  const seen=new Set();
+  let cursor=0;
+  for(;;){
+    const {results}=await db.prepare(`
+      SELECT sequence,id,payload FROM fp_finance_event
+      WHERE workspace=? AND owner=? AND sequence>? ORDER BY sequence LIMIT 50
+    `).bind(...scope,cursor).all();
+    for(const row of results){
+      const event=history[cursor];
+      if(!event||row.sequence!==cursor+1||row.id!==(event.id??'legacy-'+cursor)||seen.has(row.id))
+        throw Error('History identity or sequence changed');
+      const stored=JSON.parse(row.payload);
+      let payload=row.payload;
+      if(stored.archived){
+        if(stored.stream!=='event:'+cursor||stored.id!==row.id||stored.time!==event.time)throw Error('History archive mismatch');
+        const page=await readChunk(db,scope,stored.stream);
+        payload=page.results.map(chunk=>chunk.value).join('');
+      }
+      if(payload!==JSON.stringify(event))throw Error('History migration verification failed');
+      seen.add(row.id);
+      cursor++;
+    }
+    if(results.length<50)break;
+  }
+  if(cursor!==history.length)throw Error('History pagination ended early');
+  return cursor;
 }
 
 export async function readMigratedEvent(db, identity, sequence) {

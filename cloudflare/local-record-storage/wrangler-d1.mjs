@@ -13,9 +13,12 @@ function literal(value) {
   throw Error('Unsupported D1 parameter');
 }
 
-function sql(query,args) {
+export function sql(query,args) {
   let index=0;
-  return query.replace(/\?/g,()=>literal(args[index++]));
+  if(args.length>100)throw Error('D1 parameter limit');
+  const text=query.replace(/\?/g,()=>literal(args[index++]));
+  if(index!==args.length||text.includes('\0')||Buffer.byteLength(text+';\n')>90000)throw Error('D1 statement exceeds safe limits');
+  return text;
 }
 
 function parse(output) {
@@ -25,6 +28,7 @@ function parse(output) {
 }
 
 export function wranglerD1({database,config,local=false,persistTo,cwd=process.cwd()}) {
+  if(!local)throw Error('Wrangler adapter is restricted to synthetic local fixtures');
   const command=process.platform==='win32'?'npx.cmd':'npx';
   function execute(args) {
     const npxArgs=['wrangler','d1','execute',database,'--config',config,

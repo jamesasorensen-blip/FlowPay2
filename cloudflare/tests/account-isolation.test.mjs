@@ -1372,6 +1372,10 @@ test('private workspace persists a correction through D1 and rejects another tab
  try {
   const first=await f.real('/user-data');
   assert.equal(first.status,200);
+  for(const row of [{id:'sample-vehicle'},{id:'custom',fictional:true}]){
+    const data={records:{'flowpay_guest_v2:budget':JSON.stringify({moneyPlanning:{assets:[row]}})}};
+    assert.equal((await f.real('/user-data','PUT',{revision:first.body.revision,data})).status,400);
+  }
   const records={'flowpay_guest_v2:budget':JSON.stringify({finance:{entries:[['fictional:deposit',{type:'taxRefund'}]]}})};
   const saved=await f.real('/user-data','PUT',{revision:first.body.revision,data:{records}});
   assert.equal(saved.status,200);
@@ -1440,6 +1444,9 @@ test('targeted finance API authenticates, writes one correction and rejects stal
   assert.equal((await f.real('/user-data','PUT',{revision:1,data:{records:{}}},aal2Token,config)).status,409);
   const read=()=>f.real('/user-data','GET',undefined,aal2Token,config);
   const save=(revision,changes,data=null)=>f.real('/user-data','PUT',{revision,changes,data,financeProtocol:2},aal2Token,config);
+  for(const value of [{id:'sample-vehicle'},{id:'random',fictional:true}]){
+    assert.equal((await save(1,[{kind:'planning:assets',id:value.id,value,position:0}])).status,400);
+  }
   const bill={id:'fixture',amount:12};
   const originalBudget={manualTransactions:[],statementTransactions:[],bills:[{id:'fixture'}],paychecks:[]};
   const readBudget=async()=>JSON.parse((await read()).body.data.records[key]);

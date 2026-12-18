@@ -82,7 +82,7 @@ def check(page):
                 assert info.locator("section").count() == 7
             else:
                 headings = info.locator("h3").all_text_contents()
-                assert [int(s.split()[2]) for s in headings] == [15,16,17,22,29]
+                assert [s.split()[0] for s in headings] == [f"12/{day}/2026" for day in (15,16,17,22,29)]
                 assert "Received" in info.inner_text()
             page.screenshot(path=OUTPUT / f"{width}-{mode}.png")
             page.evaluate("document.querySelector('#fp3-calendar-info').lastElementChild.scrollIntoView({block:'end'})")
@@ -119,9 +119,9 @@ def check(page):
     page.locator("#fc-summary button").click()
     page.locator('[data-calendar-date="2026-12-31"]').click()
     page.locator('[data-mode="Week"]').click()
-    assert "Jan 2" in info.inner_text()
+    assert "01/02/2027" in info.inner_text()
     swipe(page, -100, 0)
-    assert "Jan 3" in info.inner_text()
+    assert "01/03/2027" in info.inner_text()
     page.locator("#fc-today").click()
     assert "Today" in info.inner_text()
     page.evaluate("state.balance=-2000;document.documentElement.classList.add('dark');renderCalendar()")
