@@ -1,3 +1,4 @@
+import {workspacePage} from './local-record-storage/workspace-page.mjs';
 import {attachmentStorage} from './local-record-storage/attachments.mjs';
 import {writeStatementImport} from './local-record-storage/statement-import.mjs';
 import {readCoreWorkspace,writeCoreWorkspace} from './local-record-storage/core-workspace.mjs';
@@ -24,7 +25,14 @@ function json(data, status = 200, cors = {}) {
 function b64decode(value) {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
-  return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+  const decoded=atob(padded);
+  const bytes=new Uint8Array(decoded.length);
+  for(let i=0;i<bytes.length;i++)bytes[i]=decoded.charCodeAt(i);
+  return bytes;
+}
+function hexBytes(bytes) {
+  if (bytes.toHex) return bytes.toHex();
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 }
 function b64encode(bytes) {
   let result = "";
@@ -34,6 +42,9 @@ function b64encode(bytes) {
 function parseJwtPart(value) {
   return JSON.parse(decoder.decode(b64decode(value)));
 }
+// A refreshed JWKS creates new objects, so imported keys never outlive
+// the issuer and expiry checks on the active key set.
+const importedKeys = new WeakMap();
 let jwksCache = null;
 let jwksExpiry = 0;
 let jwksIssuer;
@@ -95,9 +106,11 @@ async function authenticate(request, env, enrolling = false) {
   const algorithm = header.alg === "ES256"
     ? { name: "ECDSA", namedCurve: "P-256" }
     : { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
-  const key = await crypto.subtle.importKey(
-    "jwk", jwk, algorithm, false, ["verify"]
-  );
+  let key = importedKeys.get(jwk);
+  if (!key) {
+    key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"]);
+    importedKeys.set(jwk,key);
+  }
   const valid = await crypto.subtle.verify(
     header.alg === "ES256"
       ? { name: "ECDSA", hash: "SHA-256" }
@@ -258,7 +271,7 @@ async function verifyPlaidWebhook(request, env) {
     b64decode(parts[2]), encoder.encode(parts[0] + "." + parts[1]));
   if (!verified) return null;
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
-  const hex = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+  const hex = hexBytes(digest);
   // Fixed-length comparison to avoid short-circuiting on the first mismatch.
   const expected = claims.request_body_sha256.toLowerCase();
   let diff = 0;
@@ -286,7 +299,7 @@ export async function recordWebhookReceipt(env, event, verificationToken) {
   const digest = new Uint8Array(await crypto.subtle.digest(
     "SHA-256", encoder.encode(verificationToken)
   ));
-  const receiptId = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  const receiptId = hexBytes(digest);
   if (env.maintenanceReceipt)
     return env.maintenanceReceipt(env,connection,event,receiptId);
   return applyVerifiedReceipt(env,connection,event,receiptId);
@@ -854,7 +867,11 @@ export default {
         endpoints: ["/", ...endpoints]
       });
     }
-    const productionEnabled = env.REAL_BANKING && await bankingEnabled(env);
+    // Local workspace operations never call Plaid. They still pass all
+    // owner, primary-session, database and post-response access checks.
+    const workspaceOnly = !env.maintenanceReceipt && (url.pathname==='/user-data' ||
+      url.pathname==='/finance-records' || url.pathname==='/finance-history');
+    const productionEnabled = env.REAL_BANKING && !workspaceOnly && await bankingEnabled(env);
     if (env.REAL_BANKING && env.maintenanceReceipt && !productionEnabled)
       return send({error:"Maintenance intake unavailable"},503);
     const localOnly = ["/workspace-attachment", "/finance-records", "/finance-history", "/me", "/user-data", "/bank-accounts", "/bank-transactions",
@@ -1243,6 +1260,16 @@ export default {
       }
       // CLOUD STORAGE: READ
       if (url.pathname === "/user-data" && request.method === "GET") {
+        const accept=request.headers.get('Accept')||'';
+        if(env.REAL_BANKING&&accept.startsWith('application/vnd.flowpay.workspace-v1+json')){
+          const result=await workspacePage(env.DB,financeIdentity,residualWorkspace,accept);
+          if(!result)return send({error:'Invalid workspace cursor'},400);
+          if(result.conflict)return send({error:'Workspace changed during loading'},409);
+          const active=residualWorkspace||(recordsEnabled&&await financeActive(env.DB,financeIdentity));
+          return send({success:true,...result,...(active?{financeRecords:true}:{}),
+            ...(residualWorkspace?{coreRecords:true}:{}),
+            ...(residualWorkspace&&attachmentsEnabled?{privateAttachments:true}:{})});
+        }
         const row = residualWorkspace ? await readCoreWorkspace(env.DB,financeIdentity) : await env.DB.prepare(
           `SELECT data_json, revision, updated_at
            FROM user_data WHERE user_id = ?`

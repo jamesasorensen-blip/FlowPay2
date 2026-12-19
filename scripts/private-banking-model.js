@@ -188,6 +188,39 @@
     }
     return {records:remaining,rows};
   }
+  // Assemble privately before hydration or lost-response comparison. Older
+  // servers return a complete workspace on the first request.
+  async function readWorkspacePages(request){
+    const accept='application/vnd.flowpay.workspace-v1+json';
+    const first=await request(accept);
+    if(!first.page)return first;
+    const {revision,coreRecords,financeRecords,privateAttachments}=first;
+    const storage=coreRecords?'core':'legacy';
+    const chunks=[],budget=new Map(),entries=new Map(),rows=[];
+    let current=first,offset=0;
+    for(;;){
+      const page=current.page;
+      if(!page||page.offset!==offset||page.storage!==storage||current.revision!==revision||
+          current.coreRecords!==coreRecords||current.financeRecords!==financeRecords||
+          current.privateAttachments!==privateAttachments)throw Error('Workspace changed during loading');
+      if(coreRecords){
+        for(const {kind,id,value} of page.part){
+          const parsed=JSON.parse(value);
+          if(kind==='budgetField')budget.set(id,parsed.value);
+          else if(kind==='workspaceField')entries.set(id,parsed.value);
+          else rows.push({kind,id,value:parsed});
+        }
+      }else chunks.push(page.part);
+      if(page.next===null)break;
+      if(!Number.isSafeInteger(page.next)||page.next<=offset)throw Error('Invalid workspace cursor');
+      offset=page.next;
+      current=await request(accept+';offset='+offset+';revision='+revision+';storage='+storage);
+    }
+    entries.set(budgetKey,JSON.stringify(Object.fromEntries(budget)));
+    const data=coreRecords?{records:restoreCoreWorkspace(Object.fromEntries(entries),rows)}:JSON.parse(chunks.join(''));
+    const {page,...metadata}=first;
+    return {...metadata,data};
+  }
   function restoreCoreWorkspace(records,rows){
     const budget=JSON.parse(records[budgetKey]??'{}');
     const debt=JSON.parse(records[debtKey]??'{}');
@@ -347,7 +380,7 @@
     return {flush,status,report,fits,close(){closed=true;}};
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
-    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
+    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, readWorkspacePages, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;
 })(globalThis);

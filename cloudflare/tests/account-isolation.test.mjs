@@ -130,6 +130,27 @@ function fixture(production = false) {
   };
 }
 
+test('every private workspace page rechecks owner, revision and session',async()=>{
+  const f=fixture(true);
+  try{
+    const accept='application/vnd.flowpay.workspace-v1+json';
+    const read=(Accept,bearer)=>f.real('/user-data?user_id='+B,'GET',undefined,bearer,{}, {Accept});
+    const data=JSON.stringify({records:{memo:'a'.repeat(100000)}});
+    f.sql.prepare('UPDATE user_data SET data_json=? WHERE user_id=?').run(data,A);
+    const first=await read(accept);
+    assert.equal(first.status,200);
+    const tail=accept+';offset='+first.body.page.next+';revision=1;storage=legacy';
+    assert.equal(first.body.page.part+(await read(tail)).body.page.part,data);
+    assert.equal((await read(tail,await token(B,'aal2'))).status,403);
+    assert.equal((await read(tail,await token(A,'aal1'))).status,401);
+    f.sql.prepare('UPDATE user_data SET revision=2 WHERE user_id=?').run(A);
+    assert.equal((await read(tail)).status,409);
+    f.sql.exec('UPDATE private_banking_sessions SET revoked_at=unixepoch()');
+    assert.equal((await read(tail)).body.code,'BANKING_SESSION_REVOKED');
+    assert.equal(f.externalCalls(),0);
+  }finally{f.close();}
+});
+
 test('a valid second user is rejected by the actual staging allowlist before data access', async()=>{
   const f=fixture(); try {
     for (const path of ['/me','/user-data','/bank-accounts','/bank-transactions','/consent']) {

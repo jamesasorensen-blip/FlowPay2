@@ -4,7 +4,9 @@ const kinds = new Set(['override','rule']);
 
 export async function digest(value) {
   const bytes = await crypto.subtle.digest('SHA-256', typeof value==='string'?encoder.encode(value):value);
-  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2,'0')).join('');
+  const view=new Uint8Array(bytes);
+  if(view.toHex)return view.toHex();
+  return Array.from(view, byte => byte.toString(16).padStart(2,'0')).join('');
 }
 
 const size = value => encoder.encode(value).byteLength;
@@ -40,7 +42,7 @@ export async function applyCorrection(db, identity, request) {
   }
   const serialized = JSON.stringify(changes), audit = JSON.stringify(event);
   if (size(serialized)+size(audit)>64*1024) throw error(413,'Correction is too large');
-  const hash = await digest(JSON.stringify([changes,event]));
+  const hash = await digest('['+serialized+','+audit+']');
   try {
     await db.prepare('INSERT INTO fp_finance_request(workspace,owner,id,digest,changes,event) VALUES (?,?,?,?,?,?) ON CONFLICT(workspace,owner,id) DO NOTHING')
       .bind(...owner,id,hash,serialized,audit).run();

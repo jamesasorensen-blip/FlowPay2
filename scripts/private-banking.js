@@ -77,12 +77,20 @@
   let consent = false;
   let sessionGeneration = 0;
 
-  async function api(path, method = 'GET', data) {
+  async function api(path, method = 'GET', data, accept) {
+    if(path==='/user-data'&&method==='GET'&&!accept){
+      const generation=sessionGeneration;
+      return model.readWorkspacePages(async format=>{
+        const result=await api(path,method,undefined,format);
+        if(generation!==sessionGeneration)throw Error('Banking session changed');
+        return result;
+      });
+    }
     const {data: {session}} = await auth.getSession();
     if (!session) throw Error('Sign in to continue.');
     const response = await fetch(config.api + path, {
       method, cache: 'no-store', redirect: 'error',
-      headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json'},
+      headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json',...(accept?{Accept:accept}:{})},
       ...(data === undefined ? {} : {body: JSON.stringify(data)})
     });
     let body;
