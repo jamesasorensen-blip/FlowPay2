@@ -4,6 +4,10 @@ compatibility_date = "2026-11-08"
 workers_dev = true
 preview_urls = false
 
+# Workers Paid. Verify the active limit after any authorized deployment.
+[limits]
+cpu_ms = 100
+
 [vars]
 PRIVATE_BANKING_MAINTENANCE = "false"
 PLAID_ENV = "production"

@@ -42,7 +42,7 @@ export async function retain(env, connection, event, fingerprint) {
 // authorizes replay. A crash between DBs repeats the same production receipt.
 // Bound CPU per scheduled invocation. A fresh head read on each iteration
 // preserves ordering even with overlapping invocations. Never preclaim rows.
-const REPLAY_LIMIT = 1;
+const REPLAY_LIMIT = 6;
 export async function maintenanceTick(env) {
   const db = inbox(env);
   for (let i=0; i<REPLAY_LIMIT; i++) {
