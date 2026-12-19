@@ -1631,7 +1631,7 @@ if(process.env.FLOWPAY_STORAGE_BENCHMARK==='true')test('authenticated record sto
     assert.equal(f.externalCalls(),0);
   }finally{f.close();}
 });
-import {guards,tables,verifyGuards} from '../scripts/maintenance-guards.mjs';
+import {guards,tables,verifyGuards,migrationTargets,retained} from '../scripts/maintenance-guards.mjs';
 
 function windowFixture(t) {
   const f=fixture(true), box=new DatabaseSync(':memory:');
@@ -1806,11 +1806,17 @@ test('maintenance preserves authority through pre-write rollback and post-write 
   const held={...f.config,ENABLE_FINANCE_RECORD_STORAGE:'true'};
   const stale=()=>f.real('/user-data','PUT',{revision:1,data:{records:{}}},aal2Token,held);
   assert.equal((await f.deliver(syncEvent)).status,200);
+  for(const g of guards)f.sql.exec(g.install);
+  for(const g of migrationTargets)f.sql.exec(g.release);
+  assert.equal(retained.length,63);
+  verifyGuards(f.sql.prepare("SELECT * FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all(),true);
+  assert.throws(()=>f.sql.exec('UPDATE user_data SET revision=revision+1'),/maintenance/);
   await migrate();
   assert.equal((await stale()).status,503);
   await rollbackBeforeWrites(f.db,identity);
   assert.equal(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json,source);
   await migrate();
+  for(const g of retained)f.sql.exec(g.release);
   f.replay();
   await f.tick();
   const request={id:'first-write',changes:[{kind:'override',id:'bank:fictional',revision:0,value:{type:'taxRefund'}}],

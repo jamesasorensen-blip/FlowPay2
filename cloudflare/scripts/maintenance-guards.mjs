@@ -18,11 +18,20 @@ export const guards = tables.flatMap(table => ['INSERT','UPDATE','DELETE'].map(o
     release:`DROP TRIGGER ${name}`};
 }));
 
-export function verifyGuards(schema) {
+// Only migration destinations are writable during a legacy-to-record cutover.
+// This profile requires an attested legacy-only predecessor and exclusive admin
+// custody. Never use it for a previously record-enabled deployment.
+const targets = new Set(['fp_core_record','fp_finance_event','fp_finance_record',
+  'fp_legacy_chunk','fp_legacy_fence','fp_record_workspace','fp_residual_workspace']);
+export const migrationTargets = guards.filter(g=>targets.has(g.table));
+export const retained = guards.filter(g=>!targets.has(g.table));
+
+export function verifyGuards(schema, migration=false) {
+  const expected=migration ? retained : guards;
   const known = schema.filter(r=>r.type==='table').map(r=>r.name).sort();
   const active = schema.filter(r=>r.type==='trigger' && r.name.startsWith('maintenance_stop_'));
-  if (known.join() !== [...tables].sort().join() || active.length!==guards.length ||
-      !guards.every(g=>active.some(r=>r.name===g.name && r.sql===g.install)))
+  if (known.join() !== [...tables].sort().join() || active.length!==expected.length ||
+      !expected.every(g=>active.some(r=>r.name===g.name && r.sql===g.install)))
     throw Error('Incomplete maintenance barrier or schema drift');
 }
 
@@ -33,17 +42,19 @@ export const inspection = `SELECT type,name,sql,
   FROM sqlite_schema WHERE type IN ('table','trigger')
   AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'`;
 
-export function verifyDrain(rows) {
-  verifyGuards(rows);
+export function verifyDrain(rows, migration=false) {
+  verifyGuards(rows,migration);
   if (rows.some(row=>row.live_leases!==0)) throw Error('Lease drain incomplete');
 }
 
 if (import.meta.main) {
   const action = process.argv[2];
   if (action==='inspect') console.log(inspection+';');
-  else if (action==='verify') {
-    verifyDrain(JSON.parse(readFileSync(0,'utf8').replace(/^\uFEFF/,'')));
-    console.log('All write guards verified and no live leases');
+  else if (['verify','verify-migration'].includes(action)) {
+    verifyDrain(JSON.parse(readFileSync(0,'utf8').replace(/^\uFEFF/,'')), action==='verify-migration');
+    console.log('Requested guard profile verified and no live leases');
+  } else if (['open-targets','close-targets'].includes(action)) {
+    console.log(migrationTargets.map(g=>(action==='open-targets'?g.release:g.install)+';').join('\n'));
   } else {
     if (!['install','release'].includes(action)) throw Error('Expected install, inspect, verify or release');
     console.log(guards.map(g=>g[action]+';').join('\n'));
