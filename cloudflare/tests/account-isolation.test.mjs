@@ -1725,6 +1725,7 @@ test('maintenance orders item changes, holds ambiguous repairs, serializes ingre
   for(const event of [loginErrorEvent,repaired,{...loginErrorEvent,webhook_code:'PENDING_EXPIRATION'}])
     assert.equal((await f.deliver(event)).status,200);
   f.replay();
+  await f.tick();
   await assert.rejects(f.tick(),/reconciliation/);
   const job=()=>f.sql.prepare('SELECT * FROM plaid_sync_jobs').get();
   assert.equal(job().generation,1);
@@ -1742,6 +1743,8 @@ test('maintenance orders item changes, holds ambiguous repairs, serializes ingre
   }};
   await f.tick();
   assert.equal(f.box.prepare('SELECT mode FROM maintenance_control').get().mode,'replay');
+  await f.tick();
+  assert.equal(injected,true);
   await f.tick();
   assert.equal(job().generation,4);
   assert.equal(job().last_error_code,'ITEM_LOGIN_REQUIRED');

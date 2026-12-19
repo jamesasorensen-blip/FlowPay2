@@ -40,20 +40,20 @@ export async function retain(env, connection, event, fingerprint) {
 
 // No public replay endpoint. A separate operator action on the isolated DB
 // authorizes replay. A crash between DBs repeats the same production receipt.
+// Bound CPU per scheduled invocation. A fresh head read on each iteration
+// preserves ordering even with overlapping invocations. Never preclaim rows.
+const REPLAY_LIMIT = 1;
 export async function maintenanceTick(env) {
   const db = inbox(env);
-  for (let i=0; i<6; i++) {
-    const row = await db.prepare(`SELECT mode,d.* FROM maintenance_control
+  for (let i=0; i<REPLAY_LIMIT; i++) {
+    const row = await db.prepare(`SELECT mode,d.seq,d.kind,d.code,d.reviewed,d.login_error,
+      d.connection_id,d.fingerprint,EXISTS(SELECT 1 FROM deliveries
+        WHERE applied IS NULL AND seq>d.seq) AS more FROM maintenance_control
       LEFT JOIN deliveries d ON d.seq=(SELECT min(seq) FROM deliveries WHERE applied IS NULL)
       WHERE maintenance_control.id=1`).first();
     if (!row) throw Error('Missing maintenance state');
     if (row.mode !== 'replay') return;
-    if (row.seq == null) {
-      await db.prepare(`UPDATE maintenance_control SET mode='direct'
-        WHERE id=1 AND mode='replay' AND NOT EXISTS
-          (SELECT 1 FROM deliveries WHERE applied IS NULL)`).run();
-      return;
-    }
+    if (row.seq == null) break;
     // Delivery order is not evidence that a provider-side login issue was
     // resolved. Never automatically clear a lock or reset a retry on replay.
     if (row.kind==='ITEM' && row.code==='LOGIN_REPAIRED' && !row.reviewed)
@@ -63,5 +63,11 @@ export async function maintenanceTick(env) {
     await applyVerifiedReceipt(env,{id:row.connection_id},event,row.fingerprint,true);
     await db.prepare('UPDATE deliveries SET applied=unixepoch() WHERE seq=? AND applied IS NULL')
       .bind(row.seq).run();
+    // This hint can only defer exit. Recheck for arrivals in the atomic flip.
+    if (!row.more) break;
+    if (i+1===REPLAY_LIMIT) return;
   }
+  await db.prepare(`UPDATE maintenance_control SET mode='direct'
+    WHERE id=1 AND mode='replay' AND NOT EXISTS
+      (SELECT 1 FROM deliveries WHERE applied IS NULL)`).run();
 }

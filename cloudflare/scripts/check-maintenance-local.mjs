@@ -42,7 +42,7 @@ try {
   await box.prepare("UPDATE maintenance_control SET mode='replay'").run();
   await Promise.all([maintenanceTick(env),maintenanceTick(env)]);
   assert.equal((await box.prepare('SELECT mode FROM maintenance_control').first()).mode,'replay');
-  for(let i=0;i<4;i++)await maintenanceTick(env);
+  for(let i=0;i<21;i++)await maintenanceTick(env);
   await send();
   assert.equal((await db.prepare('SELECT generation FROM plaid_sync_jobs').first()).generation,21);
   assert.equal((await db.prepare('SELECT count(*) n FROM plaid_webhook_receipts').first()).n,21);
