@@ -318,7 +318,12 @@ def run():
             page = context.new_page()
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.clock.set_fixed_time(datetime(2026, 12, 16, 16, tzinfo=timezone.utc))
+            assert request_local(FIXTURE, "/__maintenance?enabled=1", "POST", b"{}")[0] == 204
             page.goto("https://" + BROWSER_HOST + "/private-banking", wait_until="domcontentloaded")
+            expect(page.locator("#private-status")).to_contain_text("under maintenance")
+            expect(page.locator('html[data-banking-authorized="true"]')).to_have_count(0)
+            assert request_local(FIXTURE, "/__maintenance?enabled=0", "POST", b"{}")[0] == 204
+            page.reload(wait_until="domcontentloaded")
             wait_ready(page)
             page.evaluate("switchPage('dashboard')")
             expect(page.locator("#display-balance")).to_have_text("$1,800.00")
@@ -326,6 +331,12 @@ def run():
             page.evaluate("switchPage('calendar')")
             expect(page.locator(".fc-hero")).to_contain_text("$2,240.00")
             planning_roundtrip(page, width, True)
+            if os.environ.get("FLOWPAY_BROWSER_SCALE") != "4500":
+                assert request_local(FIXTURE, "/__maintenance?enabled=1", "POST", b"{}")[0] == 204
+                add_manual(page, "Maintenance retry")
+                expect(page.locator("#guest-save-status")).to_contain_text("under maintenance")
+                assert request_local(FIXTURE, "/__maintenance?enabled=0", "POST", b"{}")[0] == 204
+                assert page.evaluate("window.privateConfirmSave()")
             reset_fixture()
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)

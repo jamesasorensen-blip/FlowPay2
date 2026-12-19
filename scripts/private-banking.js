@@ -256,6 +256,7 @@
       state.finance=next;
     }catch(error){
       if(generation===sessionGeneration)financeError=true;
+      if(error.code==='BANKING_MAINTENANCE')throw Error('Private Banking is under maintenance. Keep this tab open and retry after maintenance.');
       if(error.httpStatus===409)throw Error('These records changed in another tab. Your edits are still open.');
       throw Error('Unable to confirm this save. Retry before refreshing.');
     }finally{
@@ -280,7 +281,9 @@
     if(!badge)return;
     const tone=state?.error||financeError?'error':state?.pending||financeSaving?'saving':needed?'dirty':'saved';
     badge.dataset.saveTone=tone;
-    badge.textContent={error:state?.error?.httpStatus===409?'Unable to save. A newer revision exists. Keep this tab open and compare your edits with the saved workspace.':state?.error?.httpStatus===413?'Unable to save. Workspace storage limit reached. Keep this tab open to preserve your edits.':'Unable to save changes',
+    badge.textContent={error:state?.error?.code==='BANKING_MAINTENANCE'?
+      'Private Banking is under maintenance. Keep this tab open and retry saving after maintenance.':
+      state?.error?.httpStatus===409?'Unable to save. A newer revision exists. Keep this tab open and compare your edits with the saved workspace.':state?.error?.httpStatus===413?'Unable to save. Workspace storage limit reached. Keep this tab open to preserve your edits.':'Unable to save changes',
       saving:'Saving changes…',dirty:'Unsaved changes',saved:ready?(config.preview?'Saved in temporary preview':'All changes saved'):'Private workspace'}[tone];
     if(retries)retries.hidden=!state?.error||[409,413].includes(state.error.httpStatus);
     if(ready&&state&&!state.dirty&&!state.pending&&!state.error){

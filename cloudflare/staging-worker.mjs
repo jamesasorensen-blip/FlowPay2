@@ -274,23 +274,40 @@ export async function recordWebhookReceipt(env, event, verificationToken) {
     "SELECT id, user_id FROM bank_connections WHERE item_id = ?"
   ).bind(event.item_id).all();
   const owners = connections.results || [];
-  if (owners.length !== 1 || owners[0].user_id !== env.STAGING_TEST_USER_ID) return;
+  if (owners.length !== 1 || owners[0].user_id !== env.STAGING_TEST_USER_ID) {
+    if (env.maintenanceReceipt) throw Error("Unowned event");
+    return;
+  }
   const connection = owners[0];
-  if (!(await hasBankConsent(env, connection.user_id, connection.id))) return;
+  if (!(await hasBankConsent(env, connection.user_id, connection.id))) {
+    if (env.maintenanceReceipt) throw Error("Missing consent");
+    return;
+  }
   const digest = new Uint8Array(await crypto.subtle.digest(
     "SHA-256", encoder.encode(verificationToken)
   ));
   const receiptId = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-  // D1 serializes this batch, so concurrent redeliveries share one receipt.
-  // Store no payload, Item ID, user ID, transaction data or verification token.
-  const statements = [
-    env.DB.prepare(
-      "DELETE FROM plaid_webhook_receipts WHERE received_at < datetime('now', '-7 days')"
-    ),
-    env.DB.prepare(
-      `INSERT INTO plaid_webhook_receipts (id, webhook_type, webhook_code)
-       VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`
-    ).bind(receiptId, event.webhook_type, event.webhook_code)
+  if (env.maintenanceReceipt)
+    return env.maintenanceReceipt(env,connection,event,receiptId);
+  return applyVerifiedReceipt(env,connection,event,receiptId);
+}
+
+export async function applyVerifiedReceipt(env,connection,event,receiptId,maintenance=false) {
+  // Keep receipts through reconciliation. Recheck eligibility inside the same
+  // transaction as the insert so a stale replay cannot enqueue a foreign job.
+  const eligible = `EXISTS(SELECT 1 FROM bank_connections b JOIN user_consents c
+    ON c.user_id=b.user_id WHERE b.id=? AND b.user_id=? AND c.consent_type='bank_connection'
+    AND c.withdrawn_at IS NULL AND (c.connection_id IS NULL OR c.connection_id=b.id))`;
+  const owner = [connection.id,env.STAGING_TEST_USER_ID];
+  const statements = maintenance ? [
+    env.DB.prepare(`SELECT ${eligible} AS ok`).bind(...owner),
+    env.DB.prepare(`INSERT INTO plaid_webhook_receipts (id,webhook_type,webhook_code)
+      SELECT ?,?,? WHERE ${eligible} ON CONFLICT(id) DO NOTHING`)
+      .bind(receiptId,event.webhook_type,event.webhook_code,...owner)
+  ] : [
+    env.DB.prepare("DELETE FROM plaid_webhook_receipts WHERE received_at < datetime('now', '-7 days')"),
+    env.DB.prepare(`INSERT INTO plaid_webhook_receipts (id, webhook_type, webhook_code)
+       VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`).bind(receiptId,event.webhook_type,event.webhook_code)
   ];
   if (event.webhook_type === "TRANSACTIONS" && event.webhook_code === "SYNC_UPDATES_AVAILABLE") {
     // changes() refers to the preceding receipt insert in the same D1 transaction.
@@ -320,7 +337,9 @@ export async function recordWebhookReceipt(env, event, verificationToken) {
          lease_token = '', lease_until = 0`
     ).bind(connection.id));
   }
-  await env.DB.batch(statements);
+  const result = await env.DB.batch(statements);
+  if (maintenance && (!result[0].results?.[0]?.ok || result.some(r=>r.success===false)))
+    throw Error("Receipt reconciliation failed");
 }
 async function ensureUser(env, userId) {
   await env.DB.prepare(
@@ -797,6 +816,9 @@ export default {
         ? new Response(null, { status: 204, headers: cors })
         : send({ error: "Origin not allowed" }, 403);
     }
+    if (env.REAL_BANKING && env.maintenanceReceipt && url.pathname !== "/plaid-webhook") {
+      return send({code:"BANKING_MAINTENANCE", error:"Private Banking is under maintenance. Please try again later."},503);
+    }
     const endpoints = [
       "/me",
       "/test-plaid",
@@ -833,6 +855,8 @@ export default {
       });
     }
     const productionEnabled = env.REAL_BANKING && await bankingEnabled(env);
+    if (env.REAL_BANKING && env.maintenanceReceipt && !productionEnabled)
+      return send({error:"Maintenance intake unavailable"},503);
     const localOnly = ["/workspace-attachment", "/finance-records", "/finance-history", "/me", "/user-data", "/bank-accounts", "/bank-transactions",
       "/banking-usage", "/paid-requests", "/consent", "/diagnostics/sync-status",
       "/banking-session", "/banking-enrollment", "/banking-session/approve"].includes(url.pathname);
@@ -848,7 +872,7 @@ export default {
           return send({ error: "Invalid webhook" }, 401);
         }
         await recordWebhookReceipt(env, event, request.headers.get("Plaid-Verification"));
-        if (ctx) ctx.waitUntil(processSyncJobs(env).catch(() => {
+        if (ctx && !env.maintenanceReceipt) ctx.waitUntil(processSyncJobs(env).catch(() => {
           console.error("FlowPay background sync unavailable");
         }));
         return send({ success: true });

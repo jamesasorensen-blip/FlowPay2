@@ -162,6 +162,12 @@ async function handleApi(request, response) {
 const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://127.0.0.1');
+    if (url.pathname === '/__maintenance' && request.method === 'POST') {
+      state.env.PRIVATE_BANKING_MAINTENANCE = url.searchParams.get('enabled')==='1' ? 'true' : 'false';
+      response.writeHead(204);
+      response.end();
+      return;
+    }
     if (url.pathname === '/__reset' && request.method === 'POST') {
       const fixture = await reset(url.searchParams.get("size")==="4500"?4500:0,url.searchParams.get("legacy")==="1");
       response.writeHead(200, {'content-type': 'application/json'});

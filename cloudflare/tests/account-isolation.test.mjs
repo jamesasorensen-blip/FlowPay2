@@ -26,6 +26,32 @@ async function token(id, aal, claims = {}) {
 }
 const tokens = { [A]: await token(A), [B]: await token(B) };
 const aal2Token = await token(A, 'aal2');
+function databaseAdapter(sql) {
+  const db = { withSession(mode) { assert.equal(mode,'first-primary'); return this; }, prepare(query) { let values=[]; return {
+    bind(...args) { values=args; return this; },
+    async first() { return sql.prepare(query).get(...values) ?? null; },
+    async all() { return {results:sql.prepare(query).all(...values)}; },
+    async run() { return {meta:sql.prepare(query).run(...values)}; },
+    async batchResult() {
+      const stmt = sql.prepare(query);
+      return stmt.columns().length ? {results:stmt.all(...values)} : {meta:stmt.run(...values)};
+    }
+  }; }, async batch(items) {
+    // Model D1's transactional batch behavior, including rollback on failure.
+    sql.exec('BEGIN');
+    try {
+      const results = [];
+      for (const statement of items) results.push(await statement.batchResult());
+      sql.exec('COMMIT');
+      return results;
+    } catch (error) {
+      sql.exec('ROLLBACK');
+      throw error;
+    }
+  } };
+  return db;
+}
+
 function fixture(production = false) {
   const sql = new DatabaseSync(':memory:');
   if (production) sql.exec(readFileSync(new URL('../production-banking-schema.sql', import.meta.url), 'utf8'));
@@ -55,28 +81,7 @@ function fixture(production = false) {
     sql.prepare("INSERT INTO bank_transactions (id,account_id,amount,transaction_date,merchant_name,pending) VALUES (?,?,1,'2026-01-01',?,0)").run('tx-'+label,'account-'+label,'Merchant '+label);
     sql.prepare("INSERT INTO user_consents VALUES (?,?,'bank_connection','test','2026-01-01',NULL,NULL)").run('consent-'+label,uid);
   }
-  const db = { withSession(mode) { assert.equal(mode,'first-primary'); return this; }, prepare(query) { let values=[]; return {
-    bind(...args) { values=args; return this; },
-    async first() { return sql.prepare(query).get(...values) ?? null; },
-    async all() { return {results:sql.prepare(query).all(...values)}; },
-    async run() { return {meta:sql.prepare(query).run(...values)}; },
-    async batchResult() {
-      const stmt = sql.prepare(query);
-      return stmt.columns().length ? {results:stmt.all(...values)} : {meta:stmt.run(...values)};
-    }
-  }; }, async batch(items) {
-    // Model D1's transactional batch behavior, including rollback on failure.
-    sql.exec('BEGIN');
-    try {
-      const results = [];
-      for (const statement of items) results.push(await statement.batchResult());
-      sql.exec('COMMIT');
-      return results;
-    } catch (error) {
-      sql.exec('ROLLBACK');
-      throw error;
-    }
-  } };
+  const db = databaseAdapter(sql);
   let externalCalls=0;
   let plaidResponder = null;
   let sessionResponder = () => Response.json(true);
@@ -106,7 +111,7 @@ function fixture(production = false) {
     BANKING_FRONTEND_ORIGIN:'https://guest-staging.test', ENABLE_PRODUCTION_BANKING:'true',
     PLAID_WEBHOOK_URL:'https://worker.test/plaid-webhook', PLAID_REDIRECT_URI:'https://guest-staging.test/private-banking'
   };
-  return { sql, db, setPlaidResponder(fn) { plaidResponder = fn; },
+  return { sql, db, realEnv, setPlaidResponder(fn) { plaidResponder = fn; },
     setSessionResponder(fn) { sessionResponder = fn; }, externalCalls:()=>externalCalls,
     close() { globalThis.fetch=originalFetch; sql.close(); },
     async real(path, method='GET', body, bearer=aal2Token, extra={}, headers={}) {
@@ -1625,4 +1630,206 @@ if(process.env.FLOWPAY_STORAGE_BENCHMARK==='true')test('authenticated record sto
     }
     assert.equal(f.externalCalls(),0);
   }finally{f.close();}
+});
+import {guards,tables,verifyGuards} from '../scripts/maintenance-guards.mjs';
+
+function windowFixture(t) {
+  const f=fixture(true), box=new DatabaseSync(':memory:');
+  t.after(()=>{box.close();f.close();});
+  box.exec(readFileSync(new URL('../maintenance-inbox.sql',import.meta.url),'utf8'));
+  const db=databaseAdapter(box);
+  const config={PRIVATE_BANKING_MAINTENANCE:'true',MAINTENANCE_WEBHOOK_DB:db};
+  f.setPlaidResponder((_,path)=>{
+    assert.equal(path,'/webhook_verification_key/get');
+    return Response.json({key:jwk});
+  });
+  async function sign(event) {
+    const request_body_sha256=Buffer.from(await crypto.subtle.digest('SHA-256',
+      Buffer.from(JSON.stringify(event)))).toString('hex');
+    const text=enc({alg:'ES256',kid:jwk.kid})+'.'+enc({iat:Math.floor(Date.now()/1000),request_body_sha256});
+    const signature=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,Buffer.from(text));
+    return {'Plaid-Verification':text+'.'+Buffer.from(signature).toString('base64url')};
+  }
+  const deliver=async(event,headers,extra={})=>f.real('/plaid-webhook','POST',event,'',
+    {...config,...extra},headers??await sign(event));
+  const tick=()=>realWorker.scheduled({}, {...f.realEnv,...config},{waitUntil:p=>p});
+  const replay=()=>box.exec("UPDATE maintenance_control SET mode='replay'");
+  return {...f,box,config,sign,deliver,tick,replay};
+}
+
+test('maintenance holds sessions, saves, leases, jobs and every application route until exit',async t=>{
+  const f=windowFixture(t);
+  f.sql.prepare('INSERT INTO private_banking_sessions VALUES (?,?,unixepoch()+600,NULL)').run(A,OTHER_SESSION);
+  f.sql.prepare('INSERT INTO plaid_sync_jobs(connection_id,generation,attempts,next_attempt_at) VALUES (?,12,12,123)').run(CA);
+  const before=f.sql.prepare('SELECT total_changes() n').get();
+  for(const path of ['/user-data','/finance-records','/my-data','/me','/consent','/banking-session/approve',
+    '/sync-transactions','/link-token','/exchange-token','/reconnect-complete','/bank-accounts','/paid-requests']){
+    const result=await f.real(path,path==='/user-data'?'PUT':path==='/my-data'?'DELETE':'POST',{},aal2Token,f.config);
+    assert.equal(result.status,503);
+    assert.equal(result.body.code,'BANKING_MAINTENANCE');
+  }
+  await f.tick();
+  const interrupted={...f.config,PRIVATE_BANKING_MAINTENANCE:'false'};
+  assert.equal((await f.real('/me','GET',undefined,aal2Token,interrupted)).status,503);
+  f.replay();
+  await f.tick();
+  assert.equal((await f.real('/me','GET',undefined,aal2Token,interrupted)).status,200);
+  assert.deepEqual(f.sql.prepare('SELECT total_changes() n').get(),before);
+  assert.equal((await f.real('/me','GET',undefined,aal2Token,{PRIVATE_BANKING_MAINTENANCE:'false'})).status,200);
+});
+
+test('maintenance verifies original body, rejects foreign/withdrawn events and survives ambiguous commits',async t=>{
+  const f=windowFixture(t), h=await f.sign(syncEvent);
+  assert.equal((await f.deliver(loginErrorEvent,h)).status,401);
+  assert.equal((await f.deliver({...syncEvent,item_id:'item-B'})).status,503);
+  f.sql.exec('UPDATE user_consents SET withdrawn_at=CURRENT_TIMESTAMP');
+  assert.equal((await f.deliver(syncEvent,h)).status,503);
+  f.sql.exec('UPDATE user_consents SET withdrawn_at=NULL');
+  assert.equal((await f.deliver(syncEvent,h,{MAINTENANCE_WEBHOOK_DB:null})).status,503);
+  f.box.exec("CREATE TRIGGER fail BEFORE INSERT ON deliveries BEGIN SELECT RAISE(ABORT,'full'); END");
+  assert.equal((await f.deliver(syncEvent,h)).status,503);
+  f.box.exec('DROP TRIGGER fail');
+  const db=f.config.MAINTENANCE_WEBHOOK_DB;
+  const lost={...db,async batch(items){await db.batch(items);throw Error('lost response');}};
+  assert.equal((await f.deliver(syncEvent,h,{MAINTENANCE_WEBHOOK_DB:lost})).status,503);
+  assert.equal((await f.deliver(syncEvent,h)).status,200);
+  const rows=f.box.prepare('SELECT * FROM deliveries').all();
+  assert.equal(rows.length,1);
+  assert.doesNotMatch(JSON.stringify(rows),/item-A|placeholder|Plaid-Verification|access_token/);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM plaid_webhook_receipts').get().n,0);
+  assert.throws(()=>f.box.exec("UPDATE maintenance_control SET mode='direct'"));
+  assert.throws(()=>f.box.exec('DELETE FROM deliveries'));
+  f.replay();
+  f.sql.exec('UPDATE user_consents SET withdrawn_at=CURRENT_TIMESTAMP');
+  await assert.rejects(f.tick());
+  f.sql.exec('UPDATE user_consents SET withdrawn_at=NULL');
+  f.sql.exec("CREATE TRIGGER fail BEFORE INSERT ON plaid_sync_jobs BEGIN SELECT RAISE(ABORT,'fault'); END");
+  await assert.rejects(f.tick());
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM plaid_webhook_receipts').get().n,0);
+  f.sql.exec('DROP TRIGGER fail');
+  f.box.exec("CREATE TRIGGER fault BEFORE UPDATE ON deliveries BEGIN SELECT RAISE(ABORT,'interrupt'); END");
+  await assert.rejects(f.tick());
+  f.box.exec('DROP TRIGGER fault');
+  await f.tick();
+  assert.equal((await f.deliver(syncEvent,h)).status,200);
+  assert.equal(f.sql.prepare('SELECT generation FROM plaid_sync_jobs').get().generation,1);
+  assert.equal(f.box.prepare('SELECT mode FROM maintenance_control').get().mode,'direct');
+  f.box.exec('DELETE FROM deliveries');
+  assert.equal((await f.deliver(syncEvent,h)).status,200);
+  assert.equal(f.sql.prepare('SELECT generation FROM plaid_sync_jobs').get().generation,1);
+});
+
+test('maintenance orders item changes, holds ambiguous repairs, serializes ingress at handoff',async t=>{
+  const f=windowFixture(t);
+  const repaired={webhook_type:'ITEM',webhook_code:'LOGIN_REPAIRED',item_id:'item-A'};
+  for(const event of [loginErrorEvent,repaired,{...loginErrorEvent,webhook_code:'PENDING_EXPIRATION'}])
+    assert.equal((await f.deliver(event)).status,200);
+  f.replay();
+  await assert.rejects(f.tick(),/reconciliation/);
+  const job=()=>f.sql.prepare('SELECT * FROM plaid_sync_jobs').get();
+  assert.equal(job().generation,1);
+  assert.equal(job().last_error_code,'ITEM_LOGIN_REQUIRED');
+  f.box.exec('UPDATE deliveries SET reviewed=1 WHERE seq=2');
+  const db=f.config.MAINTENANCE_WEBHOOK_DB;
+  let injected=false;
+  f.config.MAINTENANCE_WEBHOOK_DB={...db,prepare(query){
+    if(!injected && query.startsWith('UPDATE maintenance_control'))return {async run(){
+      injected=true;
+      assert.equal((await f.deliver(syncEvent)).status,200);
+      return db.prepare(query).run();
+    }};
+    return db.prepare(query);
+  }};
+  await f.tick();
+  assert.equal(f.box.prepare('SELECT mode FROM maintenance_control').get().mode,'replay');
+  await f.tick();
+  assert.equal(job().generation,4);
+  assert.equal(job().last_error_code,'ITEM_LOGIN_REQUIRED');
+  assert.equal((await f.deliver({...syncEvent,nonce:2})).status,200);
+  assert.equal(job().generation,5);
+  assert.equal(f.box.prepare('SELECT count(*) n FROM deliveries WHERE applied IS NULL').get().n,0);
+});
+
+test('maintenance barrier rejects old prepared statements, late commits and partial installation',async t=>{
+  const f=windowFixture(t);
+  f.sql.exec(readFileSync(new URL('../local-record-storage/schema.sql',import.meta.url),'utf8'));
+  const schema=()=>f.sql.prepare("SELECT * FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all();
+  const late=f.sql.prepare('UPDATE user_data SET revision=revision+1');
+  const active=guards.filter(g=>schema().some(r=>r.name===g.table));
+  assert.deepEqual(tables.filter(name=>!active.some(g=>g.table===name)),[]);
+  for(const g of active.slice(0,-1))f.sql.exec(g.install);
+  assert.throws(()=>verifyGuards(schema()));
+  f.sql.exec(active.at(-1).install);
+  verifyGuards(schema());
+  assert.throws(()=>late.run(),/maintenance/);
+  assert.throws(()=>f.sql.exec("UPDATE bank_connections SET sync_cursor='late'"),/maintenance/);
+  assert.throws(()=>f.sql.exec('DELETE FROM private_banking_sessions'),/maintenance/);
+  await assert.rejects(recordWebhookReceipt(syncEnv(f),syncEvent,'late'));
+  assert.equal((await f.deliver(syncEvent)).status,200);
+  for(const g of active)f.sql.exec(g.release);
+  late.run();
+});
+test('maintenance rejects a pre-existing leased sync commit and leaves retry work recoverable', async t=>{
+  const f=windowFixture(t);
+  await enableSyntheticPlaid(f);
+  const env=syncEnv(f);
+  await recordWebhookReceipt(env,syncEvent,'queued-before-hold');
+  let leased;
+  f.setPlaidResponder(()=>{
+    leased=f.sql.prepare("SELECT * FROM plaid_sync_jobs").get();
+    for(const g of guards.filter(g=>!g.table.startsWith('fp_')))f.sql.exec(g.install);
+    return Response.json({added:[{transaction_id:'late',account_id:'account-A',amount:1,date:'2026-11-11'}],
+      modified:[],removed:[],next_cursor:'late-cursor',has_more:false});
+  });
+  await assert.rejects(processSyncJobs(env),/maintenance/);
+  assert.ok(leased.lease_token);
+  assert.deepEqual(f.sql.prepare("SELECT * FROM plaid_sync_jobs").get(),leased);
+  assert.equal(f.sql.prepare("SELECT sync_cursor FROM bank_connections WHERE id=?").get(CA).sync_cursor,null);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM bank_transactions WHERE id='late'").get().n,0);
+  assert.ok(leased.generation>leased.processed_generation);
+});
+
+test('maintenance preserves authority through pre-write rollback and post-write forward recovery',async t=>{
+  const f=windowFixture(t);
+  f.sql.exec(readFileSync(new URL('../migrations/0005_private_record_storage.sql',import.meta.url),'utf8'));
+  const {stageMigration,freezeLegacy,rollbackBeforeWrites,buildRecoverySnapshot}=
+    await import('../local-record-storage/migration.mjs');
+  const {readCoreWorkspace}=await import('../local-record-storage/core-workspace.mjs');
+  const identity={workspace:'private-banking',owner:A};
+  const key='flowpay_guest_v2:budget';
+  const source=JSON.stringify({records:{[key]:JSON.stringify({bills:[{id:'fixture'}],finance:{entries:[]}})}});
+  f.sql.prepare('UPDATE user_data SET data_json=? WHERE user_id=?').run(source,A);
+  const migrate=async()=>{
+    await stageMigration(f.db,identity,{source,revision:1},{requireFence:true});
+    await freezeLegacy(f.db,identity,1);
+  };
+  const held={...f.config,ENABLE_FINANCE_RECORD_STORAGE:'true'};
+  const stale=()=>f.real('/user-data','PUT',{revision:1,data:{records:{}}},aal2Token,held);
+  assert.equal((await f.deliver(syncEvent)).status,200);
+  await migrate();
+  assert.equal((await stale()).status,503);
+  await rollbackBeforeWrites(f.db,identity);
+  assert.equal(f.sql.prepare('SELECT data_json FROM user_data WHERE user_id=?').get(A).data_json,source);
+  await migrate();
+  f.replay();
+  await f.tick();
+  const request={id:'first-write',changes:[{kind:'override',id:'bank:fictional',revision:0,value:{type:'taxRefund'}}],
+    event:{v:1,id:'first-write',op:'change',time:'2026-12-16T14:00:00Z'}};
+  const active={...held,PRIVATE_BANKING_MAINTENANCE:'false'};
+  assert.equal((await f.real('/finance-records','POST',request,aal2Token,active)).status,200);
+  // A subsequent maintenance window must have a new isolated inbox.
+  const next=new DatabaseSync(':memory:');
+  t.after(()=>next.close());
+  next.exec(readFileSync(new URL('../maintenance-inbox.sql',import.meta.url),'utf8'));
+  held.MAINTENANCE_WEBHOOK_DB=databaseAdapter(next);
+  assert.equal((await stale()).status,503);
+  await assert.rejects(rollbackBeforeWrites(f.db,identity),/require reviewed/);
+  for(const g of guards)f.sql.exec(g.install);
+  const current=await readCoreWorkspace(f.db,identity);
+  const recovered=await buildRecoverySnapshot(f.db,identity,current.data);
+  const finance=JSON.parse(recovered.records[key]).finance;
+  assert.equal(finance.entries[0][1].type,'taxRefund');
+  assert.equal(finance.history[0].id,request.id);
+  for(const g of guards)f.sql.exec(g.release);
+  assert.throws(()=>f.sql.exec("UPDATE user_data SET revision=1"),/FP_LEGACY_FROZEN/);
 });

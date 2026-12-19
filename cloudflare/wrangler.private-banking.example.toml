@@ -5,6 +5,7 @@ workers_dev = true
 preview_urls = false
 
 [vars]
+PRIVATE_BANKING_MAINTENANCE = "false"
 PLAID_ENV = "production"
 ENABLE_PRODUCTION_BANKING = "false"
 ENABLE_LIVE_BALANCE = "false"

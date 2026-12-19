@@ -1,16 +1,17 @@
+import { paused, retain, maintenanceTick } from './banking-maintenance.mjs';
 import staging from "./staging-worker.mjs";
 import * as bankingPolicy from "./real-banking.mjs";
 import * as bankingAccess from "./banking-access.mjs";
 
 // This entry point is deployed as a separate Worker with a fresh D1 binding.
-function bindings(env) {
-  return {...env, REAL_BANKING: true, BANKING_POLICY: bankingPolicy, BANKING_ACCESS: bankingAccess, DB: env.BANKING_DB,
+function bindings(env, held) {
+  return {...env, maintenanceReceipt:held ? retain : null, REAL_BANKING: true, BANKING_POLICY: bankingPolicy, BANKING_ACCESS: bankingAccess, DB: env.BANKING_DB,
     STAGING_TEST_USER_ID: env.BANKING_OWNER_ID};
 }
 
 export default {
   async fetch(request, env, ctx) {
-    const runtime = bindings(env);
+    const runtime = bindings(env, await paused(env));
     const response = await staging.fetch(request, runtime, ctx);
     if (!runtime.bankingSession) return response;
     const state = await bankingAccess.bankingAccessState(runtime, runtime.bankingSession);
@@ -22,7 +23,8 @@ export default {
       headers: response.headers
     });
   },
-  scheduled(controller, env, ctx) {
+  async scheduled(controller, env, ctx) {
+    if (await paused(env)) return ctx.waitUntil(maintenanceTick(bindings(env,true)));
     return staging.scheduled(controller, bindings(env), ctx);
   }
 };
