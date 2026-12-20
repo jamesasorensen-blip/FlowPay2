@@ -819,7 +819,8 @@ export default {
       ? {
           "Access-Control-Allow-Origin": frontend,
           "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Allow-Headers": env.requireRecordClient
+            ? "Content-Type, Authorization, X-FlowPay-Client" : "Content-Type, Authorization",
           "Vary": "Origin"
         }
       : { "Vary": "Origin" };
@@ -831,6 +832,11 @@ export default {
     }
     if (env.REAL_BANKING && env.maintenanceReceipt && url.pathname !== "/plaid-webhook") {
       return send({code:"BANKING_MAINTENANCE", error:"Private Banking is under maintenance. Please try again later."},503);
+    }
+    // Compatibility only. All authentication and owner checks still apply.
+    if (env.REAL_BANKING && env.requireRecordClient && url.pathname !== "/plaid-webhook" &&
+        request.headers.get("X-FlowPay-Client") !== "records-2") {
+      return send({code:"CLIENT_UPDATE_REQUIRED", error:"Reload FlowPay to continue."},409);
     }
     const endpoints = [
       "/me",

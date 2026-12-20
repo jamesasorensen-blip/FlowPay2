@@ -90,7 +90,7 @@
     if (!session) throw Error('Sign in to continue.');
     const response = await fetch(config.api + path, {
       method, cache: 'no-store', redirect: 'error',
-      headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json',...(accept?{Accept:accept}:{})},
+      headers: {'X-FlowPay-Client':'records-2', Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json',...(accept?{Accept:accept}:{})},
       ...(data === undefined ? {} : {body: JSON.stringify(data)})
     });
     let body;
