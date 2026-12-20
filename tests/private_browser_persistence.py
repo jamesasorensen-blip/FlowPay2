@@ -22,6 +22,7 @@ FRONTEND = os.environ.get("FLOWPAY_BROWSER_FRONTEND", "http://127.0.0.1:8800")
 FIXTURE = os.environ.get("FLOWPAY_BROWSER_FIXTURE", "http://127.0.0.1:8799")
 BROWSER_HOST = "guest-staging.test"
 API_HOST = "worker.example"
+FINANCIAL = os.environ.get("TEST_FINANCIAL_ONLY") == "1"
 
 
 for base in (FRONTEND, FIXTURE):
@@ -208,8 +209,8 @@ def planning_roundtrip(page, width, legacy):
     # Change the in-memory manual amount only. The fixture has $1,800 cached.
     page.evaluate("state.balance = 2050")
     show("money-map")
-    assert page.evaluate("[state.balance, effectiveBalance()]") == [2050, 1800]
-    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$1,800.00")
+    assert page.evaluate("[state.balance, effectiveBalance()]") == [2050, 2050 if FINANCIAL and not legacy else 1800]
+    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$2,050.00" if FINANCIAL and not legacy else "$1,800.00")
     page.evaluate("state.bankBalanceMode = 'manual'")
     show("money-map")
     expect(money.locator(".guest-plan-stats strong").first).to_have_text("$2,050.00")
@@ -330,7 +331,8 @@ def run():
             expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,525.00")
             page.evaluate("switchPage('calendar')")
             expect(page.locator(".fc-hero")).to_contain_text("$2,240.00")
-            planning_roundtrip(page, width, True)
+            if not FINANCIAL:
+                planning_roundtrip(page, width, True)
             if os.environ.get("FLOWPAY_BROWSER_SCALE") != "4500":
                 assert request_local(FIXTURE, "/__maintenance?enabled=1", "POST", b"{}")[0] == 204
                 add_manual(page, "Maintenance retry")
@@ -340,6 +342,12 @@ def run():
             reset_fixture()
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)
+            if FINANCIAL:
+                expect(page.locator("html")).to_have_attribute("data-financial-only", "")
+                expect(page.locator("#flowpay-balance-source")).to_contain_text("Bank updates paused")
+                expect(page.locator("#private-accounts")).to_contain_text("03/08/2026, 6:30 AM")
+                expect(page.locator("#private-accounts")).to_contain_text("$9,999.00")
+                expect(page.locator("#private-connect")).to_be_hidden()
             planning_roundtrip(page, width, False)
             fixture = reset_fixture()
             started = perf_counter()
@@ -501,7 +509,7 @@ def run():
             assert [(row["principal"],row["interest"]) for row in debt["events"]] == [(123,17)]
             legacy_status = page.evaluate("""async token => {
               const response=await fetch('https://worker.example/user-data',{
-                method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+                method:'PUT',headers:{'X-FlowPay-Client':'records-3',Authorization:'Bearer '+token,'Content-Type':'application/json'},
                 body:JSON.stringify({revision:3,data:{records:{}},financeProtocol:1})
               });
               return response.status;
@@ -516,7 +524,8 @@ def run():
             expect(page.locator("#guest-save-status")).to_have_text("All changes saved")
             assert sum(row["name"] == "Synthetic lunch" for row in manual_rows()) == 1
             page.evaluate("switchPage('calendar')")
-            expect(page.locator(".fc-hero")).to_contain_text("$2,333.12")
+            # Manual funds reflect the $1.40 debt payment and $12.34 lunch once.
+            expect(page.locator(".fc-hero")).to_contain_text("$2,319.38" if FINANCIAL else "$2,333.12")
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)
             assert page.evaluate("state.manualTransactions.some(row => row.name === 'Synthetic lunch')")
@@ -532,8 +541,8 @@ def run():
             page.reload(wait_until="domcontentloaded")
             wait_ready(page)
             page.evaluate("switchPage('dashboard')")
-            expect(page.locator("#display-balance")).to_have_text("$1,800.00")
-            expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,474.75")
+            expect(page.locator("#display-balance")).to_have_text("$1,786.26" if FINANCIAL else "$1,800.00")
+            expect(page.locator("#safe-to-spend-amount")).to_have_text("$1,461.01" if FINANCIAL else "$1,474.75")
             assert page.evaluate("""state.finance.entries.some(([id,row]) =>
                 id==='m:manual-repayment' && row.links.some(link=>link.amount===125 && link.key==='m:manual-seed'))""")
             assert not page.evaluate("state.finance.entries.some(([id]) => id === 's:statement-seed')")
@@ -550,7 +559,7 @@ def run():
             competing.locator("#buffer-input").fill("126.25")
             competing.locator("#form-buffer button[type=submit]").click()
             expect(competing.locator("#guest-save-status")).to_have_text("All changes saved")
-            expect(competing.locator("#safe-to-spend-amount")).to_have_text("$1,473.75")
+            expect(competing.locator("#safe-to-spend-amount")).to_have_text("$1,460.01" if FINANCIAL else "$1,473.75")
             competing.close()
             expect(draft).to_have_value("Independent return draft")
             page.keyboard.press("Escape")
@@ -613,8 +622,31 @@ def run():
             assert page.evaluate("state.balance") == 1827.13, page.evaluate("state.balance")
             assert page.evaluate("""guestMatchingDeposit(state,'Refund for Synthetic backpack',53.21,'2026-12-16') === undefined""")
             page.evaluate("switchPage('dashboard')")
-            expect(page.locator("#display-balance")).to_have_text("$1,800.00")
-            expect(page.locator("#flowpay-balance-source")).to_contain_text("available balance")
+            expect(page.locator("#display-balance")).to_have_text("$1,827.13" if FINANCIAL else "$1,800.00")
+            expect(page.locator("#flowpay-balance-source")).to_contain_text("Bank updates paused" if FINANCIAL else "available balance")
+            if FINANCIAL:
+                page.locator("#open-balance-btn").click()
+                page.locator("#balance-input").fill("2010.25")
+                page.locator("#form-balance button[type=submit]").click()
+                expect(page.locator("#guest-save-status")).to_have_text("All changes saved")
+                page.reload(wait_until="domcontentloaded")
+                wait_ready(page)
+                page.evaluate("switchPage('dashboard')")
+                expect(page.locator("#display-balance")).to_have_text("$2,010.25")
+                expect(page.locator("#flowpay-balance-source")).to_contain_text("Manual estimate")
+                assert page.evaluate("state.manualBalanceObservations.at(-1).amount") == 2010.25
+                for action in ["state.bills.push({...state.bills[0],id:'fixture-edit',name:'Trial',amount:11})",
+                               "state.bills.find(b=>b.id==='fixture-edit').amount=13",
+                               "state.bills=state.bills.filter(b=>b.id!=='fixture-edit')"]:
+                    page.evaluate("()=>{" + action + ";change()}")
+                    expect(page.locator("#guest-save-status")).to_have_text("All changes saved")
+                    page.reload(wait_until="domcontentloaded")
+                    wait_ready(page)
+                    expected = [] if "filter" in action else [13 if "find" in action else 11]
+                    assert page.evaluate("state.bills.filter(b=>b.id==='fixture-edit').map(b=>b.amount)") == expected
+                isolation = json.loads(request_local(FIXTURE, "/__isolation")[2])
+                assert isolation == {"external":0,"mode":"hold","job":{"generation":1,"attempts":30,
+                                    "processed_generation":0,"lease_until":0}}, isolation
             observations.append({"expiredTokenRejected": True, "signOutCancelled": True, "width": width, "recurringBillSaved": True, "manualSaveBytes": writes[:2], "paycheckSaved": True,
                                  "staleRejected": True, "readyMs": ready_ms, "workspaceBytes": workspace_bytes})
             context.close()
@@ -622,6 +654,9 @@ def run():
     print(json.dumps(observations))
     assert not errors, errors
     endpoints = [entry["path"].split("?")[0] for entry in requests]
+    if FINANCIAL:
+        assert set(endpoints) <= {"/banking-session","/me","/user-data","/bank-accounts",
+                                  "/bank-transactions","/banking-usage","/consent","/finance-records","/finance-history"}
     assert "/workspace-attachment" not in endpoints
     for endpoint in ["/banking-session", "/me", "/user-data"]:
         assert endpoint in endpoints, endpoints

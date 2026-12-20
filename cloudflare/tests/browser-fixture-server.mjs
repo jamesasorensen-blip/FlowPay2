@@ -2,6 +2,9 @@
 // It uses synthetic identities, generated signing keys and in-memory SQLite.
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
+import successor from '../successor-banking-worker.mjs';
+import {guards,verifyDrain,inspection} from '../scripts/maintenance-guards.mjs';
+import {release,verifyFinancialGuards} from '../scripts/financial-guards.mjs';
 import worker from '../production-banking-worker.mjs';
 import model from '../../scripts/private-banking-model.js';
 import {localD1, memoryBucket} from '../local-record-storage/fixtures.mjs';
@@ -32,12 +35,14 @@ async function accessToken(expired=false) {
     {name: 'ECDSA', hash: 'SHA-256'}, keys.privateKey, new TextEncoder().encode(text))).toString('base64url');
 }
 const token = await accessToken();
+let external=0;
 globalThis.fetch = async url => {
   const target = String(url);
   if (target === ISSUER + '/.well-known/jwks.json') return Response.json({keys: [jwk]});
   if (target === 'https://local-test.supabase.co/rest/v1/rpc/flowpay_banking_session_is_active') {
     return Response.json(true);
   }
+  external++;
   throw Error('External requests are disabled in the browser fixture');
 };
 
@@ -128,8 +133,23 @@ async function reset(statementRows=0, legacy=false) {
     PLAID_WEBHOOK_URL: 'https://worker.example/plaid-webhook',
     PLAID_REDIRECT_URI: FRONTEND + '/private-banking'
   };
+  const financial = !legacy && process.env.TEST_FINANCIAL_ONLY==='1';
+  let box;
+  if(financial){
+    box=localD1(':memory:');
+    box.sql.exec(readFileSync(new URL('../maintenance-inbox.sql',import.meta.url),'utf8'));
+    sql.exec("UPDATE bank_accounts SET available_balance=9999,balance_updated_at='2026-03-08 06:30:00'; INSERT INTO plaid_sync_jobs(connection_id,generation,attempts) VALUES('connection-synthetic',1,30)");
+    for(const g of guards)sql.exec(g.install);
+    verifyDrain(sql.prepare(inspection).all());
+    for(const g of release)sql.exec(g.release);
+    verifyFinancialGuards(sql.prepare(inspection).all());
+    delete env.BANKING_DB;
+    Object.assign(env,{BANKING_DB_V2:db,MAINTENANCE_WEBHOOK_DB:box.db,PRIVATE_BANKING_MAINTENANCE:'true',
+      PRIVATE_FINANCIAL_ONLY:'true',ENABLE_LIVE_BALANCE:'false',ENABLE_PRODUCTION_BANKING:'true'});
+  }
+  state?.box?.sql.close();
   state?.sql.close();
-  state = {sql, db, env};
+  state = {sql, db, env,financial,box};
   return {token, expiredToken:await accessToken(true), owner: OWNER, session: SESSION};
 }
 
@@ -149,7 +169,7 @@ async function handleApi(request, response) {
     headers: {...request.headers, host: 'worker.example'},
     ...(body.length ? {body} : {})
   });
-  const result = await worker.fetch(upstream, state.env, {waitUntil() {}});
+  const result = await (state.financial?successor:worker).fetch(upstream, state.env, {waitUntil() {}});
   const payload = Buffer.from(await result.arrayBuffer());
   response.writeHead(result.status, {
     'content-type': result.headers.get('content-type') || 'application/json',
@@ -162,6 +182,13 @@ async function handleApi(request, response) {
 const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://127.0.0.1');
+    if (url.pathname === '/__isolation' && state.financial) {
+      await successor.scheduled({},state.env,{waitUntil(){throw Error('Unexpected task')}});
+      verifyFinancialGuards(state.sql.prepare(inspection).all());
+      response.end(JSON.stringify({external,job:state.sql.prepare('SELECT generation,attempts,processed_generation,lease_until FROM plaid_sync_jobs').get(),
+        mode:state.box.sql.prepare('SELECT mode FROM maintenance_control').get().mode}));
+      return;
+    }
     if (url.pathname === '/__maintenance' && request.method === 'POST') {
       state.env.PRIVATE_BANKING_MAINTENANCE = url.searchParams.get('enabled')==='1' ? 'true' : 'false';
       response.writeHead(204);

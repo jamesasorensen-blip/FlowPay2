@@ -7,7 +7,14 @@ import {attachStoredBalances} from "./bank-balance-snapshots.mjs";
 
 const PLAID_URL = "https://sandbox.plaid.com";
 const FLOWPAY_ORIGIN = "https://flowpay-6aay.onrender.com";
+const financialRoutes = new Set([
+  'GET /banking-session', 'POST /banking-session/approve', 'POST /banking-session',
+  'GET /me', 'GET /bank-accounts', 'GET /bank-transactions', 'GET /banking-usage',
+  'GET /consent', 'GET /user-data', 'PUT /user-data', 'GET /finance-records',
+  'POST /finance-records', 'GET /finance-history', 'POST /plaid-webhook'
+]);
 async function bankingEnabled(env) {
+  if (env.financialOnly && !env.maintenanceReceipt) return false;
   return env.REAL_BANKING ? env.BANKING_POLICY.bankingEnabled(env) : env.PLAID_ENV === "sandbox";
 }
 const encoder = new TextEncoder();
@@ -175,6 +182,8 @@ async function decryptToken(row, env) {
   return decoder.decode(decrypted);
 }
 async function plaid(env, endpoint, body = {}) {
+  if (env.financialOnly && (!env.maintenanceReceipt || endpoint !== '/webhook_verification_key/get'))
+    throw Error('External banking paused');
   if (env.REAL_BANKING && !(await bankingEnabled(env))) throw Error("Production banking disabled");
   if (env.bankingSession &&
       !(await env.BANKING_ACCESS.bankingAccessState(env, env.bankingSession))?.session_approved) {
@@ -564,6 +573,7 @@ async function deferSyncJob(env, connectionId, leaseToken, attempts, code = "SYN
   ).bind(code, delay, code, connectionId, leaseToken).run();
 }
 export async function processSyncJobs(env) {
+  if (env.financialOnly) return;
   if (!(await bankingEnabled(env)) || !env.STAGING_TEST_USER_ID) return;
   const jobs = await env.DB.prepare(
     `SELECT j.connection_id FROM plaid_sync_jobs j
@@ -833,9 +843,12 @@ export default {
     if (env.REAL_BANKING && env.maintenanceReceipt && url.pathname !== "/plaid-webhook") {
       return send({code:"BANKING_MAINTENANCE", error:"Private Banking is under maintenance. Please try again later."},503);
     }
+    if (env.financialOnly && (!financialRoutes.has(request.method+' '+url.pathname) ||
+        url.searchParams.has('refresh') || (url.pathname !== '/plaid-webhook' && !allowed)))
+      return send({code:'BANKING_PAUSED',error:'Bank updates are paused.'},403);
     // Compatibility only. All authentication and owner checks still apply.
     if (env.REAL_BANKING && env.requireRecordClient && url.pathname !== "/plaid-webhook" &&
-        request.headers.get("X-FlowPay-Client") !== "records-2") {
+        !(env.financialOnly ? ['records-3'] : ['records-2','records-3']).includes(request.headers.get("X-FlowPay-Client"))) {
       return send({code:"CLIENT_UPDATE_REQUIRED", error:"Reload FlowPay to continue."},409);
     }
     const endpoints = [
@@ -992,7 +1005,7 @@ export default {
       env.bankingSession = sessionId;
     }
     if (url.pathname === "/me" && request.method === "GET") {
-      return send({ success: true, user, ...(env.REAL_BANKING ? {workspace:"full-guest-staging-private-banking"} : {}) });
+      return send({ success: true, user, ...(env.REAL_BANKING ? {workspace:"full-guest-staging-private-banking",financialOnly:!!env.financialOnly} : {}) });
     }
     if (!env.DB) {
       return send({ error: "Database unavailable" }, 503);
@@ -1260,6 +1273,7 @@ export default {
         const hasFence=await env.DB.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='fp_legacy_fence'").first();
         residualWorkspace=Boolean(hasFence&&await env.DB.prepare('SELECT 1 FROM fp_legacy_fence WHERE workspace=? AND owner=?')
           .bind(financeIdentity.workspace,user.id).first());
+        if(env.financialOnly&&!residualWorkspace)return send({error:'Record storage required'},503);
         if(residualWorkspace&&(!recordsEnabled||!await financeActive(env.DB,financeIdentity))){
           return send({error:'Private workspace storage is temporarily unavailable'},503);
         }
@@ -1317,6 +1331,7 @@ export default {
         if (!allowed) return send({ error: "Origin not allowed" }, 403);
         const body = await readJson(request, 512 * 1024);
         if(residualWorkspace){
+          if(env.financialOnly && body?.statementImport)return send({error:'Statement imports are paused'},403);
           if(body?.financeProtocol!==2)return send({error:'Refresh FlowPay to save these records'},409);
           try{
             if(!body.statementImport&&Array.isArray(body.changes)){

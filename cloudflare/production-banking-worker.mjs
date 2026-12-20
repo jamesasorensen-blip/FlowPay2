@@ -11,7 +11,8 @@ function bindings(env, held) {
 
 export default {
   async fetch(request, env, ctx) {
-    const runtime = bindings(env, await paused(env));
+    const webhook = new URL(request.url).pathname === '/plaid-webhook';
+    const runtime = bindings(env, env.financialOnly ? webhook : await paused(env));
     const response = await staging.fetch(request, runtime, ctx);
     if (!runtime.bankingSession) return response;
     const state = await bankingAccess.bankingAccessState(runtime, runtime.bankingSession);

@@ -77,6 +77,7 @@
   let consent = false;
   let sessionGeneration = 0;
 
+  let financialOnly = false;
   async function api(path, method = 'GET', data, accept) {
     if(path==='/user-data'&&method==='GET'&&!accept){
       const generation=sessionGeneration;
@@ -90,7 +91,7 @@
     if (!session) throw Error('Sign in to continue.');
     const response = await fetch(config.api + path, {
       method, cache: 'no-store', redirect: 'error',
-      headers: {'X-FlowPay-Client':'records-2', Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json',...(accept?{Accept:accept}:{})},
+      headers: {'X-FlowPay-Client':'records-3', Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json',...(accept?{Accept:accept}:{})},
       ...(data === undefined ? {} : {body: JSON.stringify(data)})
     });
     let body;
@@ -367,7 +368,10 @@
     field('check-session').hidden = true;
     const identity = await api('/me');
     if (identity.workspace !== 'full-guest-staging-private-banking') throw Error('Private banking service could not be verified.');
+    financialOnly = identity.financialOnly === true;
+    document.documentElement.toggleAttribute('data-financial-only', financialOnly);
     const saved = await api('/user-data');
+    if(financialOnly && (!saved.financeRecords || !saved.coreRecords)) throw Error('Record storage required.');
     if (generation !== sessionGeneration) return;
     privateStorage.hydrate(saved.data?.records || {});
     loadGuestBudget();
@@ -509,7 +513,7 @@
     consent = permission.consents.some(x => x.consent_type === 'bank_connection' && !x.withdrawn_at);
     field('consent').parentElement.hidden = consent;
     window.dispatchEvent(new Event("private-bank-accounts-updated"));
-    const matches = model.automaticMatches(state, [...all.values()]);
+    const matches = financialOnly ? [] : model.automaticMatches(state, [...all.values()]);
     if (matches.length) {
       appendDecisions(matches);
     } else {
@@ -545,8 +549,13 @@
   window.privateCreditCards = () => ready ? accounts.filter(account =>
     account.type === 'credit' && account.subtype === 'credit card' && account.currency === 'USD'
   ) : [];
-  window.privateEstimatedBalance = () => model.availableFunds(state, transactions, accounts);
+  window.privateEstimatedBalance = () => model.availableFunds(state, transactions, financialOnly ? [] : accounts);
   window.privateBalanceSource = () => {
+    if (financialOnly) {
+      const at = guestFormatTimestamp(state.manualBalanceAt);
+      return 'Bank updates paused ? ' + (state.bankAnchor ? 'Estimate from a saved balance' :
+        at ? 'Manual estimate as of ' + at : 'Budget estimate ? Enter a manual balance to update');
+    }
     const account = model.availableBalanceAccount(state, accounts);
     if (account) {
       const timestamp = guestFormatDatabaseTimestamp(account.balance_source === 'plaid_live' ? account.balance_retrieved_at : account.balance_updated_at);
@@ -605,7 +614,7 @@
   }
 
   async function openLink(connection) {
-    if (!usage?.banking_enabled) throw Error('Bank connections are disabled.');
+    if (financialOnly || !usage?.banking_enabled) throw Error('Bank connections are disabled.');
     await loadPlaidLink();
     if (!consent && !connection) {
       if (!field('consent').checked) throw Error('Review and select the bank data permission.');
@@ -617,7 +626,7 @@
     showLink(link.link_token, connection);
   }
   async function resumeLink() {
-    if (!usage?.banking_enabled) return;
+    if (financialOnly || !usage?.banking_enabled) return;
     const saved = JSON.parse(sessionStorage.getItem(oauthKey) || 'null');
     if (!saved || Date.parse(saved.expires) <= Date.now()) return status('Bank session expired. Start the connection again.');
     await loadPlaidLink();
@@ -667,15 +676,22 @@
     window.privateUpdateEstimate();
     const latest = model.latest(state.bankDecisions);
     const selected = accounts.find(a => a.id === state.bankAccountId);
+    field('connect').hidden = financialOnly;
+    if (financialOnly) field('consent').parentElement.hidden = true;
     field('connect').disabled = !usage.banking_enabled;
     const list = field('items');
     list.replaceChildren();
-    if (!usage.banking_enabled) line(list,'Bank connections are disabled. Manual budgeting is available.');
+    if (financialOnly) line(list,'Bank updates paused ? Saved transactions only');
+    else if (!usage.banking_enabled) line(list,'Bank connections are disabled. Manual budgeting is available.');
     else if (!usage.items.length) line(list,'No connected banks.');
     for (const item of usage.items) {
       const row = document.createElement('article');
       list.append(row);
       line(row, item.institution_name || 'Connected institution');
+      if (financialOnly) {
+        line(row,'Last successful sync ' + (guestFormatDatabaseTimestamp(item.last_synced_at) || 'unavailable'));
+        continue;
+      }
       line(row, !item.verified_institution ? 'Institution needs verification. Disconnect this connection before linking again.' :
         item.last_error_code === 'ITEM_LOGIN_REQUIRED' ? 'Bank sign-in required' :
         item.sync_pending ? 'Waiting for available updates' : item.last_synced_at ? 'Connected' : 'Waiting for first sync');
@@ -730,11 +746,12 @@
       const label = a.name + (a.mask ? ' ••'+a.mask : '') + ' · ' + (a.subtype || a.type || 'Account');
       box.append(row);
       line(row,label);
-      line(row,'Bank-reported current ' + format(a.current_balance,a.currency) +
+      line(row,(financialOnly ? 'Cached balance ' : 'Bank-reported current ') + format(a.current_balance,a.currency) +
         ' · available ' + format(a.available_balance,a.currency));
       line(row,a.balance_source === 'plaid_live' ? 'Retrieved from Plaid: ' + (guestFormatDatabaseTimestamp(a.balance_retrieved_at) || 'Time unavailable') :
         'Last retrieved by FlowPay: ' + (guestFormatDatabaseTimestamp(a.balance_updated_at) || 'Time unavailable'));
       if (a.institution_balance_updated_at) line(row,'Institution update: ' + (guestFormatTimestamp(a.institution_balance_updated_at) || 'Time unavailable'));
+      if (financialOnly) continue;
       if (a.type !== 'depository' || a.currency !== 'USD') continue;
       if (source?.id === a.id) line(row,'Used for Available Funds. Includes any holds reflected in the stored balance.');
       if (selected?.id === a.id) line(row,'Selected for this budget.');
@@ -821,7 +838,11 @@
     const form = document.createElement('form');
     form.innerHTML = '<label>Record <select name="target" required></select></label><label>Effect on this estimate <select name="cash" required><option value="">Choose an option</option><option value="included">Already included in the balance</option><option value="apply">Apply the amount to the balance</option></select></label><button class="fp-ui-btn">Confirm</button>';
     box.append(form);
-    if (model.availableBalanceAccount(state, accounts)) {
+    if (financialOnly) {
+      form.elements.cash.value = 'included';
+      form.elements.cash.disabled = true;
+      form.elements.cash.labels[0].firstChild.textContent = 'Saved transactions do not change the manual estimate';
+    } else if (model.availableBalanceAccount(state, accounts)) {
       form.elements.cash.labels[0].firstChild.textContent = 'Effect on manual estimate';
     }
     const option = (kind,id,label) => form.elements.target.add(new Option(label, kind + ':' + id));

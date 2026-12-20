@@ -1864,3 +1864,59 @@ test('maintenance preserves authority through pre-write rollback and post-write 
   for(const g of guards)f.sql.exec(g.release);
   assert.throws(()=>f.sql.exec("UPDATE user_data SET revision=1"),/FP_LEGACY_FROZEN/);
 });
+
+import financialWorker from '../successor-banking-worker.mjs';
+import {release as financialRelease,verifyFinancialGuards} from '../scripts/financial-guards.mjs';
+import {inspection} from '../scripts/maintenance-guards.mjs';
+
+test('financial-only successor isolates providers, sessions, inbox and pending sync',async t=>{
+  const f=windowFixture(t), calls=[];
+  const env={...f.realEnv,...f.config,BANKING_DB_V2:f.db,ENABLE_FINANCE_RECORD_STORAGE:'true',
+    PRIVATE_FINANCIAL_ONLY:'true',ENABLE_LIVE_BALANCE:'false',ENABLE_PRIVATE_ATTACHMENTS:'false',
+    BANKING_SELF_SERVICE_APPROVAL:'true'};
+  delete env.BANKING_DB;
+  f.sql.exec(readFileSync(new URL('../migrations/0005_private_record_storage.sql',import.meta.url),'utf8'));
+  f.sql.prepare('INSERT INTO plaid_sync_jobs(connection_id,generation,attempts) VALUES (?,1,30)').run(CA);
+  const snapshot=()=>JSON.stringify(['plaid_sync_jobs','bank_connections','bank_accounts','bank_transactions','plaid_webhook_receipts']
+    .map(name=>f.sql.prepare('SELECT * FROM '+name).all()));
+  const before=snapshot();
+  for(const g of guards)f.sql.exec(g.install);
+  for(const g of financialRelease)f.sql.exec(g.release);
+  verifyFinancialGuards(f.sql.prepare(inspection).all());
+  f.setPlaidResponder((_,path)=>{calls.push(path);return Response.json({key:jwk})});
+  const ctx={waitUntil(){throw Error('Unexpected background work')}};
+  const request=(path,method='GET',bearer=aal2Token,body,headers={})=>financialWorker.fetch(
+    new Request('https://worker.test'+path,{method,headers:{Origin:env.BANKING_FRONTEND_ORIGIN,
+      Authorization:'Bearer '+bearer,'X-FlowPay-Client':'records-3','Content-Type':'application/json',...headers},
+      body:JSON.stringify(body)}),env,ctx);
+  for(const path of ['/sync-transactions','/live-balance','/link-token','/exchange-token','/reconnect-complete',
+    '/paid-requests','/consent','/consent/withdraw','/test-plaid','/diagnostics/fire-webhook','/unknown'])
+    assert.equal((await request(path,'POST')).status,403,path);
+  for(const path of ['/bank-connections/'+CA,'/my-data'])assert.equal((await request(path,'DELETE')).status,403);
+  assert.equal((await request('/bank-accounts?refresh=true')).status,403);
+  assert.equal((await request('/me','GET',tokens[A])).status,401);
+  assert.equal((await request('/me','GET',await token(B,'aal2'))).status,403);
+  assert.equal((await request('/me','GET',aal2Token,undefined,{'X-FlowPay-Client':'records-2'})).status,409);
+  assert.equal((await request('/banking-session/approve','POST')).status,200);
+  assert.equal((await (await request('/me')).json()).financialOnly,true);
+  const history=await (await request('/bank-transactions')).json();
+  assert.deepEqual(history.transactions.map(x=>x.id),['tx-A']);
+  assert.equal((await request('/banking-session','POST')).status,200);
+  assert.equal((await request('/me')).status,401);
+  await financialWorker.scheduled({},env,ctx);
+  await processSyncJobs({...env,financialOnly:true,DB:f.db});
+  assert.deepEqual(calls,[]);
+  const signed=await f.sign(syncEvent);
+  const send=e=>request('/plaid-webhook','POST','',e,signed);
+  assert.equal((await send(loginErrorEvent)).status,401);
+  assert.equal((await send(syncEvent)).status,200);
+  assert.equal((await send(syncEvent)).status,200);
+  assert(calls.every(x=>x==='/webhook_verification_key/get'));
+  assert.equal(f.box.prepare('SELECT count(*) n FROM deliveries WHERE applied IS NULL').get().n,1);
+  f.replay();
+  await financialWorker.scheduled({},env,ctx);
+  assert.equal((await send(syncEvent)).status,503);
+  assert.equal(f.box.prepare('SELECT count(*) n FROM deliveries WHERE applied IS NULL').get().n,1);
+  assert.equal(snapshot(),before);
+  assert.equal(f.externalCalls(),0);
+});
