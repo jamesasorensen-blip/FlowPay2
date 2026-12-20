@@ -21,7 +21,7 @@ schema.exec(readFileSync(new URL('../migrations/0005_private_record_storage.sql'
 const definitions=schema.prepare("SELECT name,type,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid").all();
 schema.close();
 
-function fixture(index,count,bytes){
+export function fixture(index,count,bytes){
   const owner='11111111-1111-4111-8111-'+String(index).padStart(12,'0');
   const moneyPlanning=plan.sample(date,(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10));
   moneyPlanning.reserves[0].approved=true;
