@@ -1,15 +1,41 @@
 # Controlled banking restoration
 
-Planning only. Each production stage requires owner authorization. Keep financial-only access until the approved maintenance interval. Never switch back to the original database. Never merge by institution, relink, disconnect, reset a cursor or clear a suspension automatically.
+Operator plan only. No production steps have been executed by this change. Record the owner approval, operator, time, source and artifact hashes, binding identities, guard manifest, receipt high-water mark and result at each checkpoint. Stop on drift or ambiguous results. Keep raw identifiers, financial data and keys out of logs. Use the authoritative successor throughout.
 
-## Entry and recovery point
+## 1. Provider evidence and previous writers
 
-1. Finish the owner's Plaid Dashboard review including earlier failures and all activity through the proposed cutover. No observed removal or sync after cutoff in the reviewed range does not prove retirement. Identify every successor-bound version, trigger, route, preview URL, admin writer and outstanding invocation. Verify no older code can apply receipts, clear suspension, consume replay, run sync or call Plaid outside the approved window. Require evidence of retirement or effective exclusion, including cron and background work. Stop on uncertainty, unexpected requests or conflicting ownership.
-2. Confirm successor BANKING_DB_V2 UUID 2966e732-12ba-4d1a-9a92-b4723a81ac78, isolated inbox in hold, original 84 guards, successor 73 exact retained guards from cloudflare/scripts/financial-guards.mjs, zero leases, active legacy fences and record storage. Verify owner, access window, consent, current revision and digests. Reconcile changes since revision 166 including intentional manual observations. Compare bank inventory below. Stop on unexplained drift.
-3. Obtain sign-out and administrative freeze, enter full maintenance with PRIVATE_BANKING_MAINTENANCE=true and PRIVATE_FINANCIAL_ONLY=false, verify blocked application access and held intake. Drain prior requests and restore the 11 financial guards for a verified 84 on the successor. Capture a fresh encrypted successor backup, schema, record versions, audit, classifications, manual observations, job state, cursor digests and a separate inbox checkpoint by sequence and fingerprint. Preserve new arrivals. Verify ciphertext hash, independently decrypt with owner PFX in isolation, restore offline, compare all counts and digests and check foreign keys. Stop on any discrepancy. Never overwrite previous backups.
-4. Deploy only reviewed Worker and frontend artifacts in maintenance, preserve security, bindings, record storage, 100 ms CPU, disabled live balance and disabled attachments. Verify immutable version, traffic, client assets, webhook intake and old-writer exclusion again. Apply no banking release until those checks pass. Use exact guard definitions from cloudflare/scripts/maintenance-guards.mjs. Rehearse the selected guard profile against the current schema offline before release.
+Complete the Production Dashboard review in [FINANCIAL-ONLY](../cloudflare/FINANCIAL-ONLY.md) through cutover, including the earliest failed attempts. Owner evidence for 12/18/2026 through 12/20/2026 Eastern showed no removal or visible sync after the 12/19/2026, 2:29 PM hold, three acknowledged webhooks and three key lookups. AjmN previously succeeded and E850 failed. None of that proves current health, pre-cutoff request completion or version retirement.
 
-## E850 conditional suspension
+Local evidence comes from successor-163-transition.jsonl, the two archived successor bundles and the revision 163 verification record. The two bundle SHA-256 values match the ledger (cabc3770... and cbd287d5...). Configuration fingerprints alone cannot reconstruct immutable bindings.
+
+| Archived version or class | Reachable operations and required evidence |
+|---|---|
+| Original DB, including backup version fcca9880-1793-4790-beba-5e20781c8040 and transition predecessor f0ce1062-5621-48cc-8952-137825e7881a | Separate D1 and permanent guards isolate SQL. A pre-maintenance invocation may already have acquired a token or lease. Earlier normal handlers could call sync, accounts, Link, exchange or removal. Guards cannot cancel outbound calls. Check each immutable version and pending requests. Held handlers can still verify webhook keys and touch the shared inbox. |
+| Held successor 2dd6dedf-8cc2-49e1-9bf2-d7c12eb4db4d and 7d11b49b-8366-4c68-8162-0d9d237c9226 | With maintenance true, ordinary HTTP exits before banking and cron selects maintenanceTick. Webhooks can fetch verification keys. Earlier replay or direct receipt code could mutate jobs using pre-fix semantics, including login repair. Exclude those consumers before release. |
+| Financial-only 4a414b0c-c341-479f-b33b-e58b00fe9b77 | The financial-only branch skips cron, requires hold and allows only webhook key retrieval externally. Old requests can fail after leaving hold. Confirm redelivery and do not route new traffic there. |
+| Proposed successor | Restoration requires both maintenance and financial-only. Cron reconciles receipts only. Direct events update receipts and jobs without provider sync. Only a claimed owner grant can call sync and accounts. New signed deliveries may require key lookup. |
+
+Before the window obtain separate authorization for live inspection. Enumerate all immutable versions, deployment history, alternate routes, previews, service bindings, cron and administrative writers. Match source, flags, secrets by binding name only, DB UUIDs and inbox. Check for accepted or outstanding provider work and verify old handlers cannot receive or finish unsafe operations, using control-plane or provider drain evidence. Allocation and elapsed time alone are insufficient. Stop if unresolved. No credential rotation is assumed.
+
+## 2. Recovery password
+
+Confirm owner custody of the independently verified re-export and its new password. If another replacement is needed, obtain approval, verify the installed exportable key F705070AF2F6C56AB80298408AF1746651F18692 and export that same key to a unique new protected PFX with secure local confirmation and no overwrite. Independently decrypt revision 163 with the file alone, compare hash and key identity, and secure the password separately. Never log it, replace the certificate or remove older artifacts.
+
+## 3. Controlled maintenance and exclusion
+
+Obtain approval for the outage and guard changes. Confirm owner sign-out, administrative freeze and writer exclusion. Verify successor 2966e732-12ba-4d1a-9a92-b4723a81ac78, inbox 4999248f-e0fe-480d-b961-d1c3515670c5 in hold, original 2541d171-bfaf-4094-b7d0-13490a778b5c permanently guarded (84), successor 73 retained guards, active legacy fences, record storage and no leases. Reconcile legitimate changes since revision 166. Enter full maintenance with financial-only and restoration false, maintenance true. Confirm blocked access and held intake. Drain requests, restore the 11 financial guards to reach 84 and verify exact SQL using the scripts in cloudflare/scripts/financial-guards.mjs and maintenance-guards.mjs.
+
+## 4. Successor recovery point
+
+Obtain backup approval. Capture a fresh encrypted consistent successor snapshot with schema, record revisions, classifications, manual observations, cursor digests, job state, audit and per-table checksums. Checkpoint the isolated inbox separately by sequence, applied state and fingerprints while preserving arrivals. Independently decrypt with the verified PFX, check ciphertext and plaintext hashes, restore offline and verify all rows, foreign keys, indexes, triggers and reconstructed financial history. Do not use the original revision 163 backup as current authority.
+
+## 5. Tested artifacts
+
+Obtain deployment approval. Verify exact reviewed Worker and frontend builds, exclusive successor binding, inbox, access window, MFA, origin, 100 ms CPU, five-minute schedule, record storage and production banking true, live balance and private attachments false. Deploy under full maintenance in hold. Confirm endpoint denial, traffic, immutable flags, guard manifest, old-writer exclusion and intake before proceeding.
+
+## 6. E850 suspension
+
+Obtain separate approval for this one-row repair.
 
 Require independent exact Item match to the failed provider request, not just the redacted prefix. Bind full values privately in memory, never log them. Verify Wells Fargo E850 has no accounts, transactions, imported history, cursor or successful sync. Verify Wells Fargo AjmN has one account, 92 transactions, generation 6/6 and a cursor. Capital One 6oDd has two accounts, 16 transactions, 3/3 and a cursor. Match the original retry deadline to the frozen ledger. Stop if any expected value differs.
 
@@ -35,16 +61,61 @@ RETURNING attempts, generation, processed_generation, next_attempt_at, last_erro
 
 Keep the historical deadline even though the scheduler excludes the job. Verify unavailable status with zero imported accounts. Require separate identity, consent and provider review and explicit approval before any future recovery. Do not reconnect merely because E850 failed. AjmN coverage and present health still require verification.
 
-## Replay and controlled sync
+## 7. Minimum guard release and recovery mode
 
-1. Before leaving hold, approve the execution controls and recovery plan in step 2. The inbox trigger allows only hold to replay to direct. There is no supported return to hold. If the next stage is blocked, remain in financial-only hold before entering the window. In full maintenance release only INSERT on plaid_webhook_receipts and INSERT and UPDATE on plaid_sync_jobs. Reconcile every held fingerprint and owner before authorizing hold to replay. Expected AjmN events are SYNC_UPDATES_AVAILABLE, DEFAULT_UPDATE and TRANSACTIONS_REMOVED. Investigate differences and extra arrivals. Review any old generic ITEM ERROR against provider evidence because older intake may have lost the specific error. Never auto-approve LOGIN_REPAIRED. Observe the scheduled tick, oldest first, one durable receipt per fingerprint. Only a new SYNC_UPDATES_AVAILABLE queues a generation for these three events. Expect 7/6 if all three were new and no other work arrived. Confirm zero unapplied, mode direct, unchanged E850 and 6oDd. Keep maintenance enabled. Interrupted replay resumes by fingerprint and applied marker, never delete or rewind deliveries.
-2. Require separate approval for outbound requests and bank writes. Normal mode permits webhook-driven and scheduled processing automatically. Before opening it, isolate owner access, pause scheduled dispatch, drain prior executions and establish a verified way to prevent unsolicited webhook-driven sync while retaining deliveries. The current flags alone do not allow manual-only execution. If exclusive execution cannot be demonstrated, stop for a separately reviewed control or explicit approval of bounded automatic activity. Do not block webhook delivery or silently exceed the request budget.
-3. For an authorized controlled opening, restore only session INSERT/UPDATE if needed. Keep the replay releases. Add INSERT on plaid_sync_commit_fence, bank_balance_observations, bank_transaction_changes and security_audit_log, INSERT/UPDATE on bank_accounts, INSERT/UPDATE/DELETE on bank_transactions, UPDATE on bank_connections and INSERT/UPDATE on real_banking_cooldowns for manual refresh. Normal webhook cleanup needs DELETE on plaid_webhook_receipts. Check REPLACE trigger behavior before opening. Leave job DELETE, consent, Link, disconnect, paid, legacy and other unrelated writes guarded. Stop on any unexpected guard failure. Only after direct mode and these gates may maintenance be disabled with financial-only false.
-4. Use a single authorized sync for AjmN from its saved cursor. Count an already completed queued run instead of repeating it. Verify commit and compare history before one equivalent check for 6oDd. Never call E850. For each Item verify owner/account mapping, unique transaction IDs, additions, modified and removed versions, pending-to-posted links, currency and totals, classifications and absence of duplicate imports. Check cursor progression, processed generation, audit, zero leases and foreign keys. Compare manual balance observations, financial records and classifications against the backup. Stop on missing coverage, stale data, unexpected charges or unexplained changes. Verify current account coverage before deciding whether any Wells Fargo action is needed.
-5. Only with approval restore financial writes per the 11-operation allowlist, normal five-minute scheduling and authorized access. Verify no stale balance is labeled current, no repeated E850 calls, and no unexpected automatic work. Monitor receipts, retries and audit across at least one scheduled interval. Any broader release requires separate review.
+Obtain approval for each guard group. Verify exact names and SQL, zero leases and a table diff after each group. Never change original guards or either legacy fence.
 
-## Request budget and interruption
+- Restore the 11 financial operations from financial-guards.mjs. Release INSERT on plaid_webhook_receipts and INSERT/UPDATE on plaid_sync_jobs for reconciliation. Expect 70 successor guards.
+- Set PRIVATE_BANKING_RESTORATION, PRIVATE_FINANCIAL_ONLY and PRIVATE_BANKING_MAINTENANCE all to the literal string true. Keep the successor entry point and all other protections. Verify hold, owner financial access, no live grants, rejected manual sync, blocked automatic work and held webhook intake. Obtain owner sign-in with fresh MFA. Pause ordinary editing during comparisons.
+- Only immediately before approved sync, release INSERT on plaid_sync_commit_fence, bank_balance_observations, bank_transaction_changes and security_audit_log, INSERT/UPDATE on bank_accounts, INSERT/UPDATE/DELETE on bank_transactions, UPDATE on bank_connections and UPDATE on real_banking_cooldowns. Expect 59 guards. For each grant temporarily release only cooldown INSERT and reinstall in the same atomic operator batch. Never release job DELETE or receipt DELETE during controlled operation.
 
-The current real sync needs at least one /transactions/sync and one /accounts/get per successful Item, four calls total for two single-page successes. Additional has_more pages and mutation restarts cost additional calls. Authorize a ceiling and verify it can be enforced before opening. No /transactions/refresh, live balance, Link, removal or repair is needed. Stored verified deliveries need no provider requests. Budget separately for necessary verification keys for new arrivals. [Plaid billing](https://plaid.com/docs/account/billing/) describes Transactions subscriptions and typically free /accounts/get. Actual contract charges, including verification keys, are unconfirmed. Suspension does not cancel billing.
+## 8. Reconcile the inbox
 
-Before authoritative changes, restore the verified guarded configuration if necessary. After any write, freeze new dispatch, re-enter maintenance, preserve intake and drain leases, compare durable receipts, jobs, cursors, audit and guard manifest to the last signed checkpoint. Reinstall only missing guards after drain. Resolve uncertain commits by rereading before retry. Resume forward from committed cursors and unapplied fingerprints. Never restore a stale snapshot over newer writes. Financial-only requires hold, so do not switch it on with replay or direct mode. If safe re-entry cannot be proven, stay in guarded maintenance for owner review.
+Obtain explicit approval before leaving hold. Confirm the recovery path below. Review every fingerprint and owner. Expect three AjmN deliveries, SYNC_UPDATES_AVAILABLE, DEFAULT_UPDATE and TRANSACTIONS_REMOVED. Investigate extras and any older generic ITEM ERROR with missing details. Set hold to replay only with a conditional one-row change in the isolated inbox. Observe scheduled reconciliation in sequence. Review LOGIN_REPAIRED independently before marking it reviewed. A repeated fingerprint conflicts with its durable receipt and cannot enqueue twice. Distinct signed deliveries may still represent related events.
+
+Check each applied marker against its receipt. Only the new SYNC_UPDATES_AVAILABLE adds a generation among these three. Expect AjmN 7/6 if all three are new with no intervening work. Confirm unchanged cursors, E850 and Capital One. Require zero unapplied and atomic transition to direct. Arrivals before the flip join the queue. Later arrivals use the same receipt transaction directly. Reconcile delivery failures against provider logs. No provider sync is initiated here.
+
+## 9. One approved connection at a time
+
+Obtain separate approval for AjmN, then only after checkpoint 10 for 6oDd. Require direct, current account coverage, verified institution, saved cursor and last success, consent, no conflicting grant or live lease, reviewed generation pair and no terminal or login error. Require exact owner, connection and full Item identity in private operator memory. Verify no outstanding retry delay. Never grant E850.
+
+Within the temporary INSERT release in step 7 bind ?1 to a never-reused resource consisting of restore: plus a lowercase random UUID, ?2 to connection key, ?3 to owner, ?4 to full Item and ?5 and ?6 to the reviewed generation and processed generation. Use only a 120-second approval.
+
+~~~sql
+INSERT INTO real_banking_cooldowns(resource,action,expires_at)
+SELECT ?1,'allow:'||c.id||':'||j.generation||':'||j.processed_generation,unixepoch()+120
+FROM bank_connections c JOIN plaid_sync_jobs j ON j.connection_id=c.id
+WHERE c.id=?2 AND c.user_id=?3 AND c.item_id=?4 AND c.institution_id IS NOT NULL
+  AND c.last_synced_at IS NOT NULL AND length(c.sync_cursor)>0
+  AND j.generation=?5 AND j.processed_generation=?6 AND j.next_attempt_at<=unixepoch()
+  AND coalesce(j.last_error_code,'') IN ('','SYNC_UNAVAILABLE')
+  AND EXISTS(SELECT 1 FROM bank_accounts WHERE connection_id=c.id)
+  AND NOT EXISTS(SELECT 1 FROM plaid_sync_jobs WHERE lease_until>unixepoch())
+  AND NOT EXISTS(SELECT 1 FROM real_banking_cooldowns
+    WHERE resource=?1 OR (resource GLOB 'restore:*' AND expires_at>unixepoch()))
+RETURNING expires_at;
+~~~
+
+Require exactly one result and restored INSERT guard. The owner reloads Banking tools, checks the institution and confirms Sync once. The Worker consumes the grant to spent before dispatch, then obtains the matching lease. A spent grant blocks other grants until expiry. Recheck job, cursor, receipt and audit before another approval. Keep spent rows for reconciliation. Do not reissue on timeout.
+
+Each approval allows at most one /transactions/sync page and one /accounts/get. Two single-page successes need four calls. More pages or a pagination mutation stop publication. Repeating the same one-page limit cannot resolve a persistent multi-page backlog. Stop for separately authorized bounded pagination work. No live balance, refresh, Link or removal requests. Stored deliveries need no calls. New webhook verification keys and separately approved retries may add calls. [Plaid billing](https://plaid.com/docs/account/billing/) describes Transactions subscriptions and typically free /accounts/get. Confirm actual contract costs and approve possible charges before the window. Suspension alone does not end billing.
+
+## 10. Integrity checkpoint after each Item
+
+Compare account ownership, currency and coverage, additions, changes and archived removals, pending-to-posted links, unique transaction IDs and totals. Verify cursor advancement, processed generation, later queued events, audit, grant consumption, zero leases, foreign keys, classification links, manual observations, record versions and all unrelated financial digests. Reconcile legitimate owner writes separately. Stop on unexpected differences, unresolved missing accounts or provider errors. Never merge by institution.
+
+## 11. Restore automation
+
+Only after separate approval, verify direct mode, no unresolved receipts, expired grants, healthy jobs, no leases and audited queued generations. Retain the controlled releases and restore normal receipt cleanup DELETE on plaid_webhook_receipts and manual cooldown INSERT. Check consent before enabling cancellation paths. Keep unrelated writes guarded. Deploy reviewed normal mode with restoration, financial-only and maintenance explicitly false. This enables webhook dispatch and scheduled retries immediately. Verify the next five-minute cycle, provider calls and no E850 attempts. Check that stored balances and manual estimates remain correctly distinguished.
+
+## 12. Restricted functionality
+
+Keep live balances, paid requests, Link, reconnect, disconnect, consent changes, attachments and statement imports restricted until their distinct provider calls, permissions, client affordances, guard dependencies, costs and recovery have been reviewed and approved. Guard denial alone cannot prevent external side effects. Before step 11 verify independent route restrictions or obtain approval for all newly reachable functionality. If this cannot be established, remain in restoration mode. Do not release remaining guards wholesale.
+
+## 13. Owner acceptance
+
+Verify desktop and mobile reload, sign-in, saved balances, account status, history, classifications, cross-device persistence and sync timestamps. Confirm no duplicate accounts, stale balance claims, E850 activity or unexplained charges. Record final versions, guards, inbox state, audit and counts. Retain all recovery artifacts.
+
+## Interruption at any checkpoint
+
+Before replay, hold permits a return to reviewed financial-only configuration after draining and verifying its exact guard profile. Once replay begins never reverse the inbox, drop deliveries or rebind the original. Keep the restoration Worker in place with no new grants. If replay must stop, obtain approval to pause scheduled dispatch while keeping HTTP intake available. Reconcile durable receipt and applied markers and resume from the first unapplied fingerprint. In direct mode keep receipt and job writes available. Let outstanding approvals expire and verify invocation completion and lease state. An expired lease alone does not prove provider completion. For a lost response inspect spent marker, provider logs, audit, cursor and generation before a fresh approval. If a commit succeeded but job completion did not, reconcile forward from the stored cursor. Reinstall only sync-specific guards after drain. Financial access can continue in restoration mode whenever inbox and integrity checks pass. Otherwise enter full maintenance retaining intake, pause dispatch and investigate. After normal activation, exclude normal writers before returning to restoration mode. Never overwrite newer records with a snapshot.

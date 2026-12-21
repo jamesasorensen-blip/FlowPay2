@@ -26,7 +26,7 @@ export async function retain(env, connection, event, fingerprint) {
   const db = inbox(env);
   const [insert, state] = await db.batch([
     db.prepare(`INSERT INTO deliveries(fingerprint,connection_id,kind,code,login_error)
-      SELECT ?,?,?,?,? FROM maintenance_control WHERE id=1 AND ${env.financialOnly ? "mode='hold'" : "mode IN ('hold','replay')"}
+      SELECT ?,?,?,?,? FROM maintenance_control WHERE id=1 AND ${env.financialOnly && !env.restoring ? "mode='hold'" : "mode IN ('hold','replay')"}
       ON CONFLICT(fingerprint) DO NOTHING`).bind(fingerprint,connection.id,
         event.webhook_type,event.webhook_code === 'ERROR' && terminalEvent(event)
           ? 'ERROR:' + terminalEvent(event) : event.webhook_code,Number(event.error?.error_code==='ITEM_LOGIN_REQUIRED')),
@@ -35,7 +35,7 @@ export async function retain(env, connection, event, fingerprint) {
   ]);
   const row = state.results?.[0];
   if (insert.success === false || !row) throw Error('Inbox commit unavailable');
-  if (env.financialOnly && row.mode !== 'hold') throw Error('Inbox hold required');
+  if (env.financialOnly && !env.restoring && row.mode !== 'hold') throw Error('Inbox hold required');
   if (row.stored) return;
   if (row.mode !== 'direct') throw Error('Missing durable delivery');
   await applyVerifiedReceipt(env,connection,event,fingerprint,true);

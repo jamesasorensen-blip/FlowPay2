@@ -2042,3 +2042,175 @@ test('expired lease cannot publish after a successor records terminal failure',a
   assert.equal(syncJob(f).processed_generation,0);
   assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,null);
 });
+
+async function restorationFixture(t) {
+  const f=windowFixture(t);
+  const env={...f.realEnv,...f.config,BANKING_DB_V2:f.db,ENABLE_FINANCE_RECORD_STORAGE:'true',
+    PRIVATE_FINANCIAL_ONLY:'true',PRIVATE_BANKING_RESTORATION:'true',ENABLE_LIVE_BALANCE:'false',
+    ENABLE_PRIVATE_ATTACHMENTS:'false',BANKING_SELF_SERVICE_APPROVAL:'true'};
+  delete env.BANKING_DB;
+  f.sql.exec(readFileSync(new URL('../migrations/0005_private_record_storage.sql',import.meta.url),'utf8'));
+  await enableSyntheticPlaid(f);
+  f.sql.prepare("UPDATE bank_connections SET sync_cursor='saved',institution_id='verified',last_synced_at=CURRENT_TIMESTAMP WHERE id=?").run(CA);
+  f.sql.prepare("INSERT INTO plaid_sync_jobs(connection_id,generation,processed_generation) VALUES (?,6,6)").run(CA);
+  f.sql.prepare("INSERT INTO fp_core_record VALUES ('private-banking',?,'budgetField','manualBalanceAt',0,'123')").run(A);
+  f.sql.prepare("INSERT INTO fp_finance_record VALUES ('private-banking',?,'override','tx-A',1,'{}')").run(A);
+  const tick=()=>financialWorker.scheduled({},env,{waitUntil:p=>p});
+  const request=(path,data,bearer=aal2Token,extra={})=>financialWorker.fetch(new Request('https://worker.test'+path,{
+    method:data?'POST':'GET',headers:{Origin:env.BANKING_FRONTEND_ORIGIN,Authorization:'Bearer '+bearer,
+      'X-FlowPay-Client':'records-3','Content-Type':'application/json',...extra},body:JSON.stringify(data)
+  }),env,{waitUntil(){throw Error('Unexpected background work')}});
+  const deliver=async event=>request('/plaid-webhook',event,'',await f.sign(event));
+  const grant=()=>{
+    const id='restore:'+crypto.randomUUID();
+    f.sql.prepare("INSERT INTO real_banking_cooldowns SELECT ?, 'allow:'||connection_id||':'||generation||':'||processed_generation,unixepoch()+120 FROM plaid_sync_jobs WHERE connection_id=?").run(id,CA);
+    return id;
+  };
+  const sync=(id,who=aal2Token,connection_id=CA)=>request('/sync-transactions',{connection_id,restore_grant:id},who);
+  return {...f,env,tick,request,deliver,grant,sync};
+}
+
+test('restoration reconciles in order, never dispatches from cron or receipts, and consumes one owner grant',async t=>{
+  const f=await restorationFixture(t);
+  const snapshot=()=>['fp_core_record','fp_finance_record'].map(table=>f.sql.prepare('SELECT * FROM '+table).all());
+  const before=snapshot();
+  assert.equal((await f.deliver(syncEvent)).status,200);
+  assert.equal((await f.sync('bad')).status,403);
+  f.replay();
+  f.box.exec("CREATE TRIGGER interrupt BEFORE UPDATE ON deliveries BEGIN SELECT RAISE(ABORT,'lost'); END");
+  await assert.rejects(f.tick());
+  assert.equal(syncJob(f).generation,7);
+  assert.equal((await f.request('/me')).status,200);
+  assert.equal((await f.deliver({...syncEvent,extra:'arrival'})).status,200);
+  f.box.exec('DROP TRIGGER interrupt');
+  await f.tick();
+  assert.equal(syncJob(f).generation,8);
+  assert.equal(f.box.prepare('SELECT count(*) n FROM deliveries WHERE applied IS NULL').get().n,0);
+  assert.equal((await f.deliver({...syncEvent,extra:'direct'})).status,200);
+  await f.tick();
+  assert.equal(syncJob(f).generation,9);
+  assert.equal(syncJob(f).processed_generation,6);
+  assert.equal((await f.sync('bad')).status,403);
+  const id='restore:'+crypto.randomUUID();
+  const grantSql=readFileSync(new URL('../../docs/banking-restoration.md',import.meta.url),'utf8')
+    .split('~~~sql')[2].split('~~~')[0];
+  const insert=f.sql.prepare(grantSql);
+  const parameters={1:id,2:CA,3:A,4:'item-A',5:9,6:6};
+  assert.equal(insert.get({...parameters,4:'wrong'}),undefined);
+  assert.ok(insert.get(parameters).expires_at>0);
+  assert.equal(insert.get(parameters),undefined);
+  assert.equal((await (await f.request('/banking-usage')).json()).items[0].restore_grant,id);
+  assert.equal((await f.sync(id,tokens[A])).status,401);
+  assert.equal((await f.sync(id,aal2Token,CB)).status,404);
+  for(const path of ['/link-token','/exchange-token','/reconnect-complete','/live-balance','/consent/withdraw'])
+    assert.equal((await f.request(path,{})).status,403);
+  const calls=[];
+  f.setPlaidResponder(async (body,path)=>{
+    calls.push(path);
+    if(path==='/accounts/get') return Response.json({accounts:[]});
+    assert.equal(body.cursor,'saved');
+    assert.equal((await f.sync(id)).status,403);
+    return emptySyncPage('advanced');
+  });
+  assert.equal((await f.sync(id)).status,200);
+  assert.equal((await f.sync(id)).status,403);
+  assert.deepEqual(calls,['/transactions/sync','/accounts/get']);
+  assert.equal(syncJob(f).processed_generation,9);
+  assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,'advanced');
+  assert.deepEqual(snapshot(),before);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM real_banking_cooldowns WHERE action LIKE 'spent:%'").get().n,1);
+});
+
+test('controlled failure leaves access and cursor intact, requires fresh review and excludes terminal jobs',async t=>{
+  const f=await restorationFixture(t);
+  f.replay();
+  await f.tick();
+  const id=f.grant();
+  let calls=0;
+  f.setPlaidResponder(()=>{calls++;throw Error('interrupted');});
+  f.sql.exec("UPDATE plaid_sync_jobs SET last_error_code='ITEM_NOT_FOUND'");
+  assert.equal((await f.sync(id)).status,409);
+  f.sql.exec('UPDATE plaid_sync_jobs SET last_error_code=NULL');
+  assert.equal((await f.sync(id)).status,503);
+  f.sql.exec('UPDATE plaid_sync_jobs SET next_attempt_at=0');
+  await f.tick();
+  assert.equal((await f.sync(id)).status,403);
+  assert.equal(calls,1);
+  assert.equal((await f.request('/me')).status,200);
+  assert.equal(syncJob(f).processed_generation,6);
+  assert.equal(syncJob(f).lease_until,0);
+  assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,'saved');
+});
+
+test('one-page budget stops before additional calls and requires a new grant after backoff',async t=>{
+  const f=await restorationFixture(t);
+  f.replay();
+  await f.tick();
+  const calls=[];
+  f.setPlaidResponder((_,path)=>{
+    calls.push(path);
+    return Response.json({added:[],modified:[],removed:[],has_more:true,next_cursor:'partial'});
+  });
+  const id=f.grant();
+  assert.equal((await f.sync(id)).status,409);
+  assert.deepEqual(calls,['/transactions/sync']);
+  assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,'saved');
+  f.sql.exec('UPDATE real_banking_cooldowns SET expires_at=0');
+  const next=f.grant();
+  assert.equal((await f.sync(next)).status,403);
+  f.sql.exec('UPDATE plaid_sync_jobs SET next_attempt_at=0');
+  assert.equal((await f.sync(id)).status,403);
+  f.setPlaidResponder((body,path)=>{
+    calls.push(path);
+    if(path==='/accounts/get')return Response.json({accounts:[]});
+    assert.equal(body.cursor,'saved');
+    return emptySyncPage('complete');
+  });
+  assert.equal((await f.sync(next)).status,200);
+  assert.equal(syncJob(f).last_error_code,null);
+  assert.equal(syncJob(f).processed_generation,7);
+});
+
+test('controlled sync under selective guards reconciles posted, modified and removed transactions',async t=>{
+  const f=await restorationFixture(t);
+  f.replay();
+  await f.tick();
+  f.sql.exec(`INSERT INTO bank_transactions(id,account_id,amount,transaction_date,merchant_name,pending)
+    VALUES('pending','account-A',4,'2026-12-01','shop',1),('removed','account-A',1,'2026-12-01','shop',0)`);
+  const id=f.grant();
+  const released=new Set(['plaid_sync_jobs_UPDATE','plaid_sync_jobs_INSERT','plaid_webhook_receipts_INSERT',
+    'bank_balance_observations_INSERT','bank_transaction_changes_INSERT','security_audit_log_INSERT',
+    'plaid_sync_commit_fence_INSERT','bank_accounts_INSERT','bank_accounts_UPDATE','bank_connections_UPDATE',
+    'bank_transactions_INSERT','bank_transactions_UPDATE','bank_transactions_DELETE','real_banking_cooldowns_UPDATE']);
+  for(const g of guards) if(!financialRelease.includes(g)&&!released.has(g.name.slice('maintenance_stop_'.length)))
+    f.sql.exec(g.install);
+  const tx=(transaction_id,extra={})=>({transaction_id,account_id:'account-A',amount:5,
+    date:'2026-12-03',name:'shop',iso_currency_code:'USD',...extra});
+  f.setPlaidResponder((body,path)=>path==='/accounts/get'
+    ?Response.json({accounts:[{account_id:'account-A',type:'depository',name:'Checking',subtype:'checking',
+      balances:{current:75,available:73,iso_currency_code:'USD'}}]})
+    :Response.json({added:[tx('posted',{pending_transaction_id:'pending'})],modified:[tx('tx-A')],
+      removed:[{transaction_id:'pending'},{transaction_id:'removed'}],has_more:false,next_cursor:'checked'}));
+  assert.equal((await f.sync(id)).status,200);
+  assert.deepEqual(f.sql.prepare("SELECT * FROM bank_transactions WHERE account_id='account-A' ORDER BY id").all()
+    .map(x=>[x.id,x.amount,x.pending_transaction_id]),[['posted',5,'pending'],['tx-A',5,null]]);
+  assert.equal(f.sql.prepare('SELECT value FROM fp_core_record').get().value,'123');
+  assert.equal(f.sql.prepare('SELECT value FROM fp_finance_record').get().value,'{}');
+});
+
+test('restoration fails closed for invalid configuration, stale generation, expired or conflicting grants',async t=>{
+  const f=await restorationFixture(t);
+  f.replay();
+  await f.tick();
+  f.env.PRIVATE_BANKING_RESTORATION='yes';
+  assert.throws(()=>f.request('/me'),/Invalid restoration/);
+  f.env.PRIVATE_BANKING_RESTORATION='true';
+  const first=f.grant();
+  f.sql.exec('UPDATE plaid_sync_jobs SET generation=generation+1');
+  assert.equal((await f.sync(first)).status,403);
+  const second=f.grant();
+  assert.equal((await f.sync(second)).status,403);
+  f.sql.exec('UPDATE real_banking_cooldowns SET expires_at=0');
+  assert.equal((await f.sync(second)).status,403);
+  assert.equal(syncJob(f).attempts,0);
+});

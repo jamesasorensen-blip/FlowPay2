@@ -708,6 +708,13 @@
       }
       if (financialOnly) {
         line(row,'Last successful sync ' + (guestFormatDatabaseTimestamp(item.last_synced_at) || 'unavailable'));
+        if (item.restore_grant) btn(row,'Sync once', () => void run(async () => {
+          if (!await flowpayConfirm('Run one approved sync for ' + item.institution_name + '?')) return;
+          try {
+            await api('/sync-transactions','POST',{connection_id:item.id,restore_grant:item.restore_grant});
+            status('Approved sync completed. Automatic updates remain paused.');
+          } finally { if (ready) await readBank(); }
+        }));
         continue;
       }
       line(row, item.last_error_code === 'ITEM_LOGIN_REQUIRED' ? 'Bank sign-in required' :

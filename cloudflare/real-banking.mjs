@@ -1,3 +1,4 @@
+import {offeredGrant} from './controlled-sync.mjs';
 import {suspended} from './terminal-sync.mjs';
 import {normalizeLiveBalances} from "./bank-balance-snapshots.mjs";
 
@@ -69,7 +70,9 @@ export async function handleBankingAdmin({
       env.DB.prepare("SELECT webhook_code, received_at FROM plaid_webhook_receipts ORDER BY received_at DESC LIMIT 1")
     ]);
     const count = usage.results[0].count;
-    return send({items: items.results.map(item => ({...item, sync_suspended:suspended(item.last_error_code),
+    const grant = await offeredGrant(env,user.id);
+    return send({items: items.results.map(item => ({...item,
+      ...(grant?.id === item.id ? {restore_grant:grant.resource} : {}), sync_suspended:suspended(item.last_error_code),
       sync_pending:suspended(item.last_error_code) ? 0 : item.sync_pending})), limits, banking_enabled: productionEnabled, live_configured: configured,
       live_enabled: configured && !!settings.results[0].paid_enabled,
       live_requests: count, estimated_balance_cents: count * 10,

@@ -1,3 +1,4 @@
+import {claimGrant} from './controlled-sync.mjs';
 import {eligible, suspended, terminalEvent} from './terminal-sync.mjs';
 import {workspacePage} from './local-record-storage/workspace-page.mjs';
 import {attachmentStorage} from './local-record-storage/attachments.mjs';
@@ -15,7 +16,7 @@ const financialRoutes = new Set([
   'POST /finance-records', 'GET /finance-history', 'POST /plaid-webhook'
 ]);
 async function bankingEnabled(env) {
-  if (env.financialOnly && !env.maintenanceReceipt) return false;
+  if (env.financialOnly && !env.maintenanceReceipt && !env.controlledRequest) return false;
   return env.REAL_BANKING ? env.BANKING_POLICY.bankingEnabled(env) : env.PLAID_ENV === "sandbox";
 }
 const encoder = new TextEncoder();
@@ -183,7 +184,12 @@ async function decryptToken(row, env) {
   return decoder.decode(decrypted);
 }
 async function plaid(env, endpoint, body = {}) {
-  if (env.financialOnly && (!env.maintenanceReceipt || endpoint !== '/webhook_verification_key/get'))
+  if (env.financialOnly && env.controlledRequest) {
+    const grant = env.claimedGrant;
+    if (!grant || endpoint !== grant.next || grant.expires_at <= Date.now()/1000)
+      throw Error("Controlled request unavailable");
+    grant.next = endpoint === '/transactions/sync' ? '/accounts/get' : null;
+  } else if (env.financialOnly && (!env.maintenanceReceipt || endpoint !== '/webhook_verification_key/get'))
     throw Error('External banking paused');
   if (env.REAL_BANKING && !(await bankingEnabled(env))) throw Error("Production banking disabled");
   if (env.bankingSession &&
@@ -194,6 +200,8 @@ async function plaid(env, endpoint, body = {}) {
     throw Error("Plaid credentials missing");
   }
   const origin = env.REAL_BANKING ? "https://production.plaid.com" : PLAID_URL;
+  if (env.claimedGrant && env.claimedGrant.expires_at <= Date.now()/1000)
+    throw Error("Controlled authorization expired");
   const response = await fetch(`${origin}${endpoint}`, {
     method: "POST",
     redirect: env.REAL_BANKING ? "manual" : "error",
@@ -529,14 +537,16 @@ function productionTransactionWrites(env, changes, removals, connectionId) {
 }
 // Both manual refresh and webhook processing use the same per-connection lease.
 async function runConnectionSync(env, userId, connectionId, send = json) {
-  await env.DB.prepare(
+  if (!env.financialOnly) await env.DB.prepare(
     "INSERT INTO plaid_sync_jobs (connection_id) VALUES (?) ON CONFLICT(connection_id) DO NOTHING"
   ).bind(connectionId).run();
   const leaseToken = crypto.randomUUID();
   const job = await env.DB.prepare(
     `UPDATE plaid_sync_jobs SET lease_token = ?, lease_until = unixepoch() + 300
-     WHERE connection_id = ? AND lease_until <= unixepoch() AND next_attempt_at <= unixepoch() AND ${eligible} RETURNING *`
-  ).bind(leaseToken, connectionId).first();
+     WHERE connection_id = ? AND lease_until <= unixepoch() AND next_attempt_at <= unixepoch() AND ${eligible}
+       ${env.financialOnly ? "AND COALESCE(last_error_code,'') IN ('','SYNC_UNAVAILABLE') AND 'spent:'||connection_id||':'||generation||':'||processed_generation=? AND NOT EXISTS(SELECT 1 FROM plaid_sync_jobs WHERE lease_until>unixepoch())" : ""}
+     RETURNING *`
+  ).bind(leaseToken, connectionId, ...(env.financialOnly ? [env.claimedGrant.action] : [])).first();
   if (!job) {
     const connection = await getConnection(env,userId,connectionId);
     if (connection && suspended(connection.sync_error)) return send({error:"Connection unavailable",code:connection.sync_error},409);
@@ -549,6 +559,7 @@ async function runConnectionSync(env, userId, connectionId, send = json) {
     const connection = await getConnection(env, userId, connectionId);
     if (!connection || userId !== env.STAGING_TEST_USER_ID ||
         !(await hasBankConsent(env, userId, connectionId))) {
+      if (env.financialOnly) return send({error:"Bank connection consent required"},403);
       // Cancel pending work for a disconnected or withdrawn-consent Item.
       await env.DB.prepare(
         `DELETE FROM plaid_sync_jobs WHERE connection_id = ? AND lease_token = ? AND ${eligible}`
@@ -637,6 +648,8 @@ async function syncConnection(env, user, connection, leaseToken) {
   let paginationRestarts = 0;
   let seenCursors = new Set([initialCursor]);
   while (hasMore) {
+    if (env.financialOnly && env.claimedGrant?.next !== '/transactions/sync')
+      return send({error:"Controlled page limit reached. Review before retrying."},409);
     if (++pages > 100) {
       return send({
         error: "Too many sync pages; no changes saved"
@@ -879,7 +892,7 @@ export default {
     if (env.REAL_BANKING && env.maintenanceReceipt && url.pathname !== "/plaid-webhook") {
       return send({code:"BANKING_MAINTENANCE", error:"Private Banking is under maintenance. Please try again later."},503);
     }
-    if (env.financialOnly && (!financialRoutes.has(request.method+' '+url.pathname) ||
+    if (env.financialOnly && ((!env.controlledRequest && !financialRoutes.has(request.method+' '+url.pathname)) ||
         url.searchParams.has('refresh') || (url.pathname !== '/plaid-webhook' && !allowed)))
       return send({code:'BANKING_PAUSED',error:'Bank updates are paused.'},403);
     // Compatibility only. All authentication and owner checks still apply.
@@ -1801,7 +1814,13 @@ export default {
           return send({ error: "Bank connection consent required" }, 403);
         }
         if (suspended(connection.sync_error)) return send({error:"Connection unavailable",code:connection.sync_error},409);
-        if (env.REAL_BANKING && !(await env.BANKING_POLICY.reserveAction(env, connection.id, "refresh", 60))) {
+        if (!env.financialOnly && body.restore_grant !== undefined)
+          return send({error:"Restoration window closed"},403);
+        if (env.financialOnly) {
+          env.claimedGrant = await claimGrant(env,user.id,connection.id,body.restore_grant);
+          if (!env.claimedGrant) return send({error:"Controlled sync unavailable"},403);
+          env.claimedGrant.next = '/transactions/sync';
+        } else if (env.REAL_BANKING && !(await env.BANKING_POLICY.reserveAction(env, connection.id, "refresh", 60))) {
           return send({error: "Please wait one minute between refreshes"}, 429);
         }
         return runConnectionSync(env, user.id, connection.id, send);

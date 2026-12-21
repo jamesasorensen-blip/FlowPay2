@@ -15,6 +15,10 @@ function successor(env) {
 // admit the financial client, with a durable hold and record storage.
 function mode(env) {
   const value = env.PRIVATE_FINANCIAL_ONLY;
+  if (env.PRIVATE_BANKING_RESTORATION !== undefined &&
+      env.PRIVATE_BANKING_RESTORATION !== 'false' &&
+      (env.PRIVATE_BANKING_RESTORATION !== 'true' || value !== 'true'))
+    throw Error('Invalid restoration configuration');
   if (value === undefined || value === 'false') return false;
   if (value !== 'true' || env.PRIVATE_BANKING_MAINTENANCE !== 'true' ||
       env.ENABLE_PRODUCTION_BANKING !== 'true' || env.ENABLE_LIVE_BALANCE !== 'false' ||
@@ -26,7 +30,13 @@ async function financialFetch(request, runtime, ctx) {
   try {
     const row = await runtime.MAINTENANCE_WEBHOOK_DB.prepare(
       'SELECT mode FROM maintenance_control WHERE id=1').first();
-    if (row?.mode !== 'hold') throw Error('Inbox unavailable');
+    const restoring = runtime.PRIVATE_BANKING_RESTORATION === 'true';
+    if (row?.mode !== 'hold' && !(restoring && ['replay','direct'].includes(row?.mode)))
+      throw Error('Inbox unavailable');
+    runtime.restoring = restoring;
+    runtime.directInbox = restoring && row.mode === 'direct';
+    runtime.controlledRequest = runtime.directInbox && request.method === 'POST' &&
+      new URL(request.url).pathname === '/sync-transactions';
   } catch {
     return Response.json({code:'BANKING_MAINTENANCE'}, {status:503});
   }
@@ -39,7 +49,7 @@ export default {
     return mode(env) ? financialFetch(request, runtime, ctx) : production.fetch(request, runtime, ctx);
   },
   scheduled(controller, env, ctx) {
-    if (mode(env)) return;
+    if (mode(env) && env.PRIVATE_BANKING_RESTORATION !== 'true') return;
     return production.scheduled(controller, successor(env), ctx);
   }
 };
