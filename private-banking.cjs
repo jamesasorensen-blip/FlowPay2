@@ -71,7 +71,9 @@ function configurePrivateBanking(env) {
     #private-banking input,#private-banking select {border:1px solid #64748b;border-radius:.5rem;padding:.55rem;color:#172033;background:#fff}
     html[data-financial-only] #flowpay-balance-source {color:#92400e;font-weight:600}
     html[data-financial-only].dark #flowpay-balance-source {color:#fcd34d}
-    html[data-financial-only] #flowpay-balance-source::before {content:"? ";font-weight:800}
+    html[data-financial-only] #flowpay-balance-source::before {content:"";display:inline-block;width:3px;height:.75em;border-inline:2px solid currentColor;margin-right:.4em}
+    #private-items .bank-suspended {color:#92400e;font-weight:700}
+    html.dark #private-items .bank-suspended {color:#fcd34d}
     #private-banking article {border-top:1px solid #94a3b8;padding:1rem 0}
     #private-banking button {min-height:44px}
     #private-banking h1 {font-size:1.5rem;font-weight:700}

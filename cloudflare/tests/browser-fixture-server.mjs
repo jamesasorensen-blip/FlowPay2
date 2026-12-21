@@ -139,6 +139,10 @@ async function reset(statementRows=0, legacy=false) {
     box=localD1(':memory:');
     box.sql.exec(readFileSync(new URL('../maintenance-inbox.sql',import.meta.url),'utf8'));
     sql.exec("UPDATE bank_accounts SET available_balance=9999,balance_updated_at='2026-03-08 06:30:00'; INSERT INTO plaid_sync_jobs(connection_id,generation,attempts) VALUES('connection-synthetic',1,30)");
+    sql.prepare(`INSERT INTO bank_connections (id,user_id,item_id,institution_name,encrypted_access_token,token_iv)
+      VALUES ('empty',?,'empty-item','Synthetic Bank','local','local')`).run(OWNER);
+    sql.exec(`UPDATE plaid_sync_jobs SET last_error_code='USER_PERMISSION_REVOKED';
+      INSERT INTO plaid_sync_jobs(connection_id,generation,last_error_code) VALUES('empty',1,'ITEM_NOT_FOUND')`);
     for(const g of guards)sql.exec(g.install);
     verifyDrain(sql.prepare(inspection).all());
     for(const g of release)sql.exec(g.release);

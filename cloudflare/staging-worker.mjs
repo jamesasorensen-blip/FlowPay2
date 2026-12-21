@@ -1,3 +1,4 @@
+import {eligible, suspended, terminalEvent} from './terminal-sync.mjs';
 import {workspacePage} from './local-record-storage/workspace-page.mjs';
 import {attachmentStorage} from './local-record-storage/attachments.mjs';
 import {writeStatementImport} from './local-record-storage/statement-import.mjs';
@@ -207,10 +208,18 @@ async function plaid(env, endpoint, body = {}) {
   if (env.REAL_BANKING && response.status >= 300 && response.status < 400) {
     throw Error("Plaid redirect rejected");
   }
-  const result = await response.json();
+  const result = await response.json().catch(error => {
+    if (response.ok) throw error;
+    return {};
+  });
   if (!response.ok) {
     const error = Error("Plaid request failed");
-    error.code = result.error_code || "PLAID_ERROR";
+    error.code = result?.error_code || "PLAID_ERROR";
+    const hint = response.headers?.get("Retry-After");
+    if (hint) {
+      const seconds = /^\d+$/.test(hint) ? Number(hint) : Math.ceil((Date.parse(hint) - Date.now()) / 1000);
+      if (Number.isSafeInteger(seconds) && seconds > 0) error.retryAfter = seconds;
+    }
     throw error;
   }
   return result;
@@ -317,38 +326,46 @@ export async function recordWebhookReceipt(env, event, verificationToken) {
 export async function applyVerifiedReceipt(env,connection,event,receiptId,maintenance=false) {
   // Keep receipts through reconciliation. Recheck eligibility inside the same
   // transaction as the insert so a stale replay cannot enqueue a foreign job.
-  const eligible = `EXISTS(SELECT 1 FROM bank_connections b JOIN user_consents c
+  const consentEligible = `EXISTS(SELECT 1 FROM bank_connections b JOIN user_consents c
     ON c.user_id=b.user_id WHERE b.id=? AND b.user_id=? AND c.consent_type='bank_connection'
     AND c.withdrawn_at IS NULL AND (c.connection_id IS NULL OR c.connection_id=b.id))`;
   const owner = [connection.id,env.STAGING_TEST_USER_ID];
   const statements = maintenance ? [
-    env.DB.prepare(`SELECT ${eligible} AS ok`).bind(...owner),
+    env.DB.prepare(`SELECT ${consentEligible} AS ok`).bind(...owner),
     env.DB.prepare(`INSERT INTO plaid_webhook_receipts (id,webhook_type,webhook_code)
-      SELECT ?,?,? WHERE ${eligible} ON CONFLICT(id) DO NOTHING`)
+      SELECT ?,?,? WHERE ${consentEligible} ON CONFLICT(id) DO NOTHING`)
       .bind(receiptId,event.webhook_type,event.webhook_code,...owner)
   ] : [
     env.DB.prepare("DELETE FROM plaid_webhook_receipts WHERE received_at < datetime('now', '-7 days')"),
     env.DB.prepare(`INSERT INTO plaid_webhook_receipts (id, webhook_type, webhook_code)
        VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`).bind(receiptId,event.webhook_type,event.webhook_code)
   ];
-  if (event.webhook_type === "TRANSACTIONS" && event.webhook_code === "SYNC_UPDATES_AVAILABLE") {
+  const terminal = terminalEvent(event);
+  if (terminal) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO plaid_sync_jobs (connection_id,generation,last_error_code)
+       SELECT ?,1,? WHERE changes() = 1
+       ON CONFLICT(connection_id) DO UPDATE SET last_error_code=excluded.last_error_code,
+         next_attempt_at=0, lease_token='', lease_until=0 WHERE ${eligible}`
+    ).bind(connection.id,terminal));
+  } else if (event.webhook_type === "TRANSACTIONS" && event.webhook_code === "SYNC_UPDATES_AVAILABLE") {
     // changes() refers to the preceding receipt insert in the same D1 transaction.
     // A redelivery does not enqueue again. Generations preserve events arriving
     // while an earlier sync is running.
     statements.push(env.DB.prepare(
       `INSERT INTO plaid_sync_jobs (connection_id, generation)
        SELECT ?, 1 WHERE changes() = 1
-       ON CONFLICT(connection_id) DO UPDATE SET generation = generation + 1`
+       ON CONFLICT(connection_id) DO UPDATE SET generation = generation + 1 WHERE ${eligible}`
     ).bind(connection.id));
   } else if (event.webhook_type === "ITEM" && (
     event.webhook_code === "ERROR" && event.error?.error_code === "ITEM_LOGIN_REQUIRED" ||
-    env.REAL_BANKING && ["PENDING_DISCONNECT","PENDING_EXPIRATION","USER_PERMISSION_REVOKED"].includes(event.webhook_code)
+    env.REAL_BANKING && ["PENDING_DISCONNECT","PENDING_EXPIRATION"].includes(event.webhook_code)
   )) {
     statements.push(env.DB.prepare(
       `INSERT INTO plaid_sync_jobs (connection_id, generation, last_error_code)
        SELECT ?, 1, 'ITEM_LOGIN_REQUIRED' WHERE changes() = 1
        ON CONFLICT(connection_id) DO UPDATE SET generation = generation + 1,
-         last_error_code = 'ITEM_LOGIN_REQUIRED', next_attempt_at = 0`
+         last_error_code = 'ITEM_LOGIN_REQUIRED', next_attempt_at = 0 WHERE ${eligible}`
     ).bind(connection.id));
   } else if (event.webhook_type === "ITEM" && event.webhook_code === "LOGIN_REPAIRED") {
     statements.push(env.DB.prepare(
@@ -356,7 +373,7 @@ export async function applyVerifiedReceipt(env,connection,event,receiptId,mainte
        SELECT ?, 1 WHERE changes() = 1
        ON CONFLICT(connection_id) DO UPDATE SET generation = generation + 1,
          last_error_code = NULL, attempts = 0, next_attempt_at = 0,
-         lease_token = '', lease_until = 0`
+         lease_token = '', lease_until = 0 WHERE last_error_code = 'ITEM_LOGIN_REQUIRED'`
     ).bind(connection.id));
   }
   const result = await env.DB.batch(statements);
@@ -370,7 +387,7 @@ async function ensureUser(env, userId) {
 }
 async function getConnection(env, userId, id) {
   return env.DB.prepare(
-    "SELECT * FROM bank_connections WHERE id = ? AND user_id = ?"
+    `SELECT c.*, (SELECT last_error_code FROM plaid_sync_jobs WHERE connection_id=c.id) AS sync_error FROM bank_connections c WHERE c.id = ? AND c.user_id = ?`
   ).bind(id, userId).first();
 }
 async function audit(env, userId, action, type, resourceId) {
@@ -518,9 +535,15 @@ async function runConnectionSync(env, userId, connectionId, send = json) {
   const leaseToken = crypto.randomUUID();
   const job = await env.DB.prepare(
     `UPDATE plaid_sync_jobs SET lease_token = ?, lease_until = unixepoch() + 300
-     WHERE connection_id = ? AND lease_until <= unixepoch() RETURNING *`
+     WHERE connection_id = ? AND lease_until <= unixepoch() AND next_attempt_at <= unixepoch() AND ${eligible} RETURNING *`
   ).bind(leaseToken, connectionId).first();
-  if (!job) return send({error: "Transaction sync already running"}, 409);
+  if (!job) {
+    const connection = await getConnection(env,userId,connectionId);
+    if (connection && suspended(connection.sync_error)) return send({error:"Connection unavailable",code:connection.sync_error},409);
+    const retry = await env.DB.prepare("SELECT next_attempt_at FROM plaid_sync_jobs WHERE connection_id=? AND next_attempt_at>unixepoch()").bind(connectionId).first();
+    if (retry) return send({error:"Sync retry scheduled",code:"SYNC_BACKOFF"},429);
+    return send({error: "Transaction sync already running"}, 409);
+  }
   let response;
   try {
     const connection = await getConnection(env, userId, connectionId);
@@ -528,7 +551,7 @@ async function runConnectionSync(env, userId, connectionId, send = json) {
         !(await hasBankConsent(env, userId, connectionId))) {
       // Cancel pending work for a disconnected or withdrawn-consent Item.
       await env.DB.prepare(
-        "DELETE FROM plaid_sync_jobs WHERE connection_id = ? AND lease_token = ?"
+        `DELETE FROM plaid_sync_jobs WHERE connection_id = ? AND lease_token = ? AND ${eligible}`
       ).bind(connectionId, leaseToken).run();
       return send({error: "Bank connection consent required"}, 403);
     }
@@ -541,7 +564,7 @@ async function runConnectionSync(env, userId, connectionId, send = json) {
         `UPDATE plaid_sync_jobs SET processed_generation = ?, attempts = 0,
          next_attempt_at = 0,
          last_error_code = CASE WHEN generation = ? THEN NULL ELSE last_error_code END
-         WHERE connection_id = ? AND lease_token = ?`
+         WHERE connection_id = ? AND lease_token = ? AND lease_until > unixepoch() AND ${eligible}`
       ).bind(job.generation, job.generation, connectionId, leaseToken).run();
     } else {
       await deferSyncJob(env, connectionId, leaseToken, job.attempts);
@@ -549,8 +572,8 @@ async function runConnectionSync(env, userId, connectionId, send = json) {
   } catch (error) {
     const needsReconnect = error?.code === "ITEM_LOGIN_REQUIRED";
     await deferSyncJob(env, connectionId, leaseToken, job.attempts,
-      needsReconnect ? "ITEM_LOGIN_REQUIRED" : "SYNC_UNAVAILABLE");
-    response = json(needsReconnect
+      needsReconnect || suspended(error?.code) ? error.code : "SYNC_UNAVAILABLE", error?.retryAfter);
+    response = suspended(error?.code) ? json({error:"Connection unavailable",code:error.code},409) : json(needsReconnect
       ? {error: "Bank sign-in required", code: "ITEM_LOGIN_REQUIRED"}
       : {error: "Transaction sync temporarily unavailable"}, needsReconnect ? 409 : 503);
   } finally {
@@ -561,15 +584,22 @@ async function runConnectionSync(env, userId, connectionId, send = json) {
   }
   return send(await response.json(), response.status);
 }
-async function deferSyncJob(env, connectionId, leaseToken, attempts, code = "SYNC_UNAVAILABLE") {
-  const delay = Math.min(3600, 30 * 2 ** Math.min(attempts, 7));
+async function deferSyncJob(env, connectionId, leaseToken, attempts, code = "SYNC_UNAVAILABLE", retryAfter = 0) {
+  if (suspended(code)) {
+    await env.DB.prepare(`UPDATE plaid_sync_jobs SET attempts=attempts+1, last_error_code=?,
+      next_attempt_at=0, lease_token='', lease_until=0
+      WHERE connection_id=? AND lease_token=? AND lease_until>unixepoch() AND ${eligible}`)
+      .bind(code,connectionId,leaseToken).run();
+    return;
+  }
+  const delay = Math.max(retryAfter, Math.min(3600, 30 * 2 ** Math.min(attempts, 7)));
   await env.DB.prepare(
     `UPDATE plaid_sync_jobs SET attempts = attempts + 1,
      generation = MAX(generation, processed_generation + 1),
      next_attempt_at = CASE WHEN last_error_code = 'ITEM_LOGIN_REQUIRED' OR ? = 'ITEM_LOGIN_REQUIRED'
        THEN 0 ELSE unixepoch() + ? END,
      last_error_code = CASE WHEN last_error_code = 'ITEM_LOGIN_REQUIRED' THEN last_error_code ELSE ? END
-     WHERE connection_id = ? AND lease_token = ?`
+     WHERE connection_id = ? AND lease_token = ? AND lease_until > unixepoch() AND ${eligible}`
   ).bind(code, delay, code, connectionId, leaseToken).run();
 }
 export async function processSyncJobs(env) {
@@ -580,7 +610,7 @@ export async function processSyncJobs(env) {
      JOIN bank_connections c ON c.id = j.connection_id
      WHERE j.generation > j.processed_generation AND j.next_attempt_at <= unixepoch()
        AND j.lease_until <= unixepoch() AND c.user_id = ?
-       AND (j.last_error_code IS NULL OR j.last_error_code <> 'ITEM_LOGIN_REQUIRED')
+       AND ${eligible} AND COALESCE(j.last_error_code,'') <> 'ITEM_LOGIN_REQUIRED'
      ORDER BY j.next_attempt_at, j.connection_id LIMIT 5`
   ).bind(env.STAGING_TEST_USER_ID).all();
   for (const job of jobs.results || []) {
@@ -589,6 +619,9 @@ export async function processSyncJobs(env) {
   }
 }
 async function syncConnection(env, user, connection, leaseToken) {
+  const ownsLease = () => env.DB.prepare(`SELECT 1 FROM plaid_sync_jobs WHERE connection_id=?
+    AND lease_token=? AND lease_until>unixepoch() AND ${eligible}
+    AND COALESCE(last_error_code,'') <> 'ITEM_LOGIN_REQUIRED'`).bind(connection.id,leaseToken).first();
   const send = json;
   const token = await decryptToken(connection, env);
   const initialCursor = connection.sync_cursor || "";
@@ -611,6 +644,8 @@ async function syncConnection(env, user, connection, leaseToken) {
     }
     let page;
     try {
+      if (!await ownsLease())
+        return json({error:"Sync interrupted"},409);
       page = await plaid(env, "/transactions/sync", {
         access_token: token,
         cursor,
@@ -665,6 +700,7 @@ async function syncConnection(env, user, connection, leaseToken) {
   const accounts = await env.DB.prepare(
     "SELECT id FROM bank_accounts WHERE connection_id = ?"
   ).bind(connection.id).all();
+  if (env.REAL_BANKING && !await ownsLease()) return json({error:"Sync interrupted"},409);
   const cachedAccounts = env.REAL_BANKING
     ? (await plaid(env, "/accounts/get", {access_token: token})).accounts
     : [];
@@ -739,7 +775,7 @@ async function syncConnection(env, user, connection, leaseToken) {
        SELECT CASE WHEN EXISTS (
          SELECT 1 FROM plaid_sync_jobs j JOIN bank_connections c ON c.id = j.connection_id
          WHERE j.connection_id = ? AND j.lease_token = ? AND j.lease_until > unixepoch()
-           AND (j.last_error_code IS NULL OR j.last_error_code <> 'ITEM_LOGIN_REQUIRED')
+           AND ${eligible} AND COALESCE(j.last_error_code,'') <> 'ITEM_LOGIN_REQUIRED'
            AND c.user_id = ? AND COALESCE(c.sync_cursor, '') = ?
            AND EXISTS (SELECT 1 FROM user_consents u WHERE u.user_id = c.user_id
              AND u.consent_type = 'bank_connection' AND u.withdrawn_at IS NULL
@@ -1464,6 +1500,7 @@ export default {
           }
           connection = await getConnection(env, user.id, body.connection_id);
           if (!connection) return send({error: "Connection not found"}, 404);
+          if (suspended(connection.sync_error)) return send({error:"Connection unavailable",code:connection.sync_error},409);
         }
         if (!(await hasBankConsent(env, user.id, connection?.id))) {
           return send({ error: "Bank connection consent required" }, 403);
@@ -1508,6 +1545,7 @@ export default {
         if (!(await hasBankConsent(env, user.id, connection.id))) {
           return send({error: "Bank connection consent required"}, 403);
         }
+        if (suspended(connection.sync_error)) return send({error:"Connection unavailable",code:connection.sync_error},409);
         const result = await plaid(env, "/item/get", {access_token: await decryptToken(connection, env)});
         if (!result.item || result.item.item_id !== connection.item_id ||
             !Object.hasOwn(result.item, "error")) {
@@ -1736,11 +1774,12 @@ export default {
           "SELECT * FROM plaid_sync_jobs WHERE connection_id = ?"
         ).bind(connection.id).first();
         return send({
-          pending: !!job && job.generation > job.processed_generation,
+          suspended: suspended(job?.last_error_code),
+          pending: !!job && !suspended(job.last_error_code) && job.generation > job.processed_generation,
           requires_reconnect: job?.last_error_code === "ITEM_LOGIN_REQUIRED",
           running: !!job && job.lease_until > Math.floor(Date.now() / 1000),
           attempts: job?.attempts || 0,
-          next_retry_at: job?.next_attempt_at || null,
+          next_retry_at: suspended(job?.last_error_code) ? null : job?.next_attempt_at || null,
           last_synced_at: connection.last_synced_at || null
         });
       }
@@ -1761,6 +1800,7 @@ export default {
         if (!(await hasBankConsent(env, user.id, connection.id))) {
           return send({ error: "Bank connection consent required" }, 403);
         }
+        if (suspended(connection.sync_error)) return send({error:"Connection unavailable",code:connection.sync_error},409);
         if (env.REAL_BANKING && !(await env.BANKING_POLICY.reserveAction(env, connection.id, "refresh", 60))) {
           return send({error: "Please wait one minute between refreshes"}, 429);
         }

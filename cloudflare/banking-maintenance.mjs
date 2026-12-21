@@ -1,3 +1,4 @@
+import {terminalEvent, suspended} from './terminal-sync.mjs';
 import { applyVerifiedReceipt } from './staging-worker.mjs';
 
 export async function paused(env) {
@@ -27,7 +28,8 @@ export async function retain(env, connection, event, fingerprint) {
     db.prepare(`INSERT INTO deliveries(fingerprint,connection_id,kind,code,login_error)
       SELECT ?,?,?,?,? FROM maintenance_control WHERE id=1 AND ${env.financialOnly ? "mode='hold'" : "mode IN ('hold','replay')"}
       ON CONFLICT(fingerprint) DO NOTHING`).bind(fingerprint,connection.id,
-        event.webhook_type,event.webhook_code,Number(event.error?.error_code==='ITEM_LOGIN_REQUIRED')),
+        event.webhook_type,event.webhook_code === 'ERROR' && terminalEvent(event)
+          ? 'ERROR:' + terminalEvent(event) : event.webhook_code,Number(event.error?.error_code==='ITEM_LOGIN_REQUIRED')),
     db.prepare(`SELECT mode, EXISTS(SELECT 1 FROM deliveries WHERE fingerprint=?) AS stored
       FROM maintenance_control WHERE id=1`).bind(fingerprint)
   ]);
@@ -59,8 +61,9 @@ export async function maintenanceTick(env) {
     // resolved. Never automatically clear a lock or reset a retry on replay.
     if (row.kind==='ITEM' && row.code==='LOGIN_REPAIRED' && !row.reviewed)
       throw Error('Repair needs operator reconciliation');
-    const event = {webhook_type:row.kind, webhook_code:row.code,
-      error:row.login_error ? {error_code:'ITEM_LOGIN_REQUIRED'} : null};
+    const terminal = row.code.startsWith('ERROR:') && suspended(row.code.slice(6)) && row.code.slice(6);
+    const event = {webhook_type:row.kind, webhook_code:terminal ? 'ERROR' : row.code,
+      error:terminal ? {error_code:terminal} : row.login_error ? {error_code:'ITEM_LOGIN_REQUIRED'} : null};
     await applyVerifiedReceipt(env,{id:row.connection_id},event,row.fingerprint,true);
     await db.prepare('UPDATE deliveries SET applied=unixepoch() WHERE seq=? AND applied IS NULL')
       .bind(row.seq).run();

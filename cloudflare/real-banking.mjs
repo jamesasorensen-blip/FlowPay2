@@ -1,3 +1,4 @@
+import {suspended} from './terminal-sync.mjs';
 import {normalizeLiveBalances} from "./bank-balance-snapshots.mjs";
 
 export async function hasBankingDatabase(env) {
@@ -68,7 +69,8 @@ export async function handleBankingAdmin({
       env.DB.prepare("SELECT webhook_code, received_at FROM plaid_webhook_receipts ORDER BY received_at DESC LIMIT 1")
     ]);
     const count = usage.results[0].count;
-    return send({items: items.results, limits, banking_enabled: productionEnabled, live_configured: configured,
+    return send({items: items.results.map(item => ({...item, sync_suspended:suspended(item.last_error_code),
+      sync_pending:suspended(item.last_error_code) ? 0 : item.sync_pending})), limits, banking_enabled: productionEnabled, live_configured: configured,
       live_enabled: configured && !!settings.results[0].paid_enabled,
       live_requests: count, estimated_balance_cents: count * 10,
       estimated_active_transactions_cents: items.results.length * 30,
@@ -93,6 +95,7 @@ export async function handleBankingAdmin({
   if (!(await hasBankConsent(env, user.id, connection.id))) {
     return send({error: "Bank connection consent required"}, 403);
   }
+  if (suspended(connection.sync_error)) return send({error:"Connection unavailable",code:connection.sync_error},409);
   const accessToken = await decryptToken(connection, env);
   // Reserve before the outbound call. Ambiguous failures still consume budget.
   const reservation = await env.DB.prepare(

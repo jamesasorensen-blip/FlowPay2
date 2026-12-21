@@ -1141,7 +1141,7 @@ test('sync status is private to the connection owner and exposes only operationa
     await recordWebhookReceipt(syncEnv(f), syncEvent, 'status-delivery');
     const status = await f.call(A, '/diagnostics/sync-status?connection_id='+CA);
     assert.equal(status.status, 200);
-    assert.deepEqual(status.body, {pending:true,requires_reconnect:false,running:false,attempts:0,next_retry_at:null,last_synced_at:null});
+    assert.deepEqual(status.body, {suspended:false,pending:true,requires_reconnect:false,running:false,attempts:0,next_retry_at:null,last_synced_at:null});
     assert.equal((await f.call(B, '/diagnostics/sync-status?connection_id='+CA)).status, 404);
   } finally { f.close(); }
 });
@@ -1919,4 +1919,126 @@ test('financial-only successor isolates providers, sessions, inbox and pending s
   assert.equal(f.box.prepare('SELECT count(*) n FROM deliveries WHERE applied IS NULL').get().n,1);
   assert.equal(snapshot(),before);
   assert.equal(f.externalCalls(),0);
+});
+
+const syncJob = f => f.sql.prepare('SELECT * FROM plaid_sync_jobs WHERE connection_id=?').get(CA);
+const manualSync = f => f.call(A,'/sync-transactions','POST',{connection_id:CA});
+for (const code of ['ITEM_NOT_FOUND','INVALID_ACCESS_TOKEN','USER_PERMISSION_REVOKED']) {
+  test(code+' freezes only the affected job and preserves its history',async t=>{
+    const f=fixture(), env=syncEnv(f);
+    t.after(()=>f.close());
+    await enableSyntheticPlaid(f);
+    await recordWebhookReceipt(env,syncEvent,'initial');
+    f.sql.prepare("UPDATE bank_connections SET sync_cursor='saved' WHERE id=?").run(CA);
+    const history=()=>['bank_accounts','bank_transactions','bank_connections'].map(table=>
+      f.sql.prepare('SELECT * FROM '+table).all());
+    const before=history();
+    let calls=0;
+    f.setPlaidResponder(()=>{calls++;return Response.json({error_code:code},{status:400});});
+    assert.equal((await manualSync(f)).body.code,code);
+    const job=syncJob(f);
+    assert.deepEqual([job.last_error_code,job.generation,job.processed_generation,job.attempts,job.lease_until],
+      [code,1,0,1,0]);
+    for(const event of [syncEvent,loginErrorEvent,{...loginErrorEvent,webhook_code:'LOGIN_REPAIRED',error:null}])
+      await recordWebhookReceipt(env,event,event.webhook_code);
+    await processSyncJobs(env);
+    assert.equal((await manualSync(f)).status,409);
+    assert.equal(calls,1);
+    assert.deepEqual(syncJob(f),job);
+    assert.deepEqual(history(),before);
+    f.sql.prepare('UPDATE bank_connections SET user_id=? WHERE id=?').run(A,CB);
+    await enableSyntheticPlaid(f,CB);
+    await recordWebhookReceipt(env,{...syncEvent,item_id:'item-B'},'healthy');
+    f.setPlaidResponder(()=>emptySyncPage('healthy'));
+    await processSyncJobs(env);
+    assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CB).sync_cursor,'healthy');
+    assert.deepEqual(syncJob(f),job);
+  });
+}
+for(const kind of ['timeout','institution','rate']) {
+  test(kind+' backs off and resumes',async t=>{
+    const f=fixture(), env=syncEnv(f);
+    t.after(()=>f.close());
+    await enableSyntheticPlaid(f);
+    await recordWebhookReceipt(env,syncEvent,'first');
+    f.setPlaidResponder(()=>{
+      if(kind==='timeout') throw new DOMException('timeout','TimeoutError');
+      return kind==='rate' ? new Response('busy',{status:429,headers:{'Retry-After':'120'}})
+        : Response.json({error_code:'INSTITUTION_DOWN'},{status:503});
+    });
+    const start=Math.floor(Date.now()/1000);
+    await processSyncJobs(env);
+    assert.ok(syncJob(f).next_attempt_at>=start+(kind==='rate'?120:30));
+    assert.equal((await manualSync(f)).status,429);
+    f.setPlaidResponder(()=>emptySyncPage('recovered'));
+    await processSyncJobs(env);
+    assert.equal(syncJob(f).attempts,1);
+    f.sql.exec('UPDATE plaid_sync_jobs SET next_attempt_at=0');
+    await processSyncJobs(env);
+    assert.equal(syncJob(f).processed_generation,1);
+    assert.equal(syncJob(f).last_error_code,null);
+  });
+}
+for(const success of [true,false]) test('revocation wins over in-flight '+(success?'success':'failure'),async t=>{
+  const f=fixture(), env=syncEnv(f);
+  t.after(()=>f.close());
+  await enableSyntheticPlaid(f);
+  await recordWebhookReceipt(env,syncEvent,'due');
+  f.setPlaidResponder(async ()=>{
+    await recordWebhookReceipt(env,{webhook_type:'ITEM',webhook_code:'USER_PERMISSION_REVOKED',item_id:'item-A'},'revoked');
+    return success ? emptySyncPage('stale') : Response.json({error_code:'ITEM_NOT_FOUND'},{status:400});
+  });
+  await processSyncJobs(env);
+  assert.equal(syncJob(f).last_error_code,'USER_PERMISSION_REVOKED');
+  assert.equal(syncJob(f).processed_generation,0);
+  assert.equal(syncJob(f).attempts,0);
+  assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,null);
+});
+test('held terminal error survives signed receipt replay and login repair',async t=>{
+  const f=windowFixture(t);
+  for(const event of [{...loginErrorEvent,error:{error_code:'ITEM_NOT_FOUND'}},
+    {webhook_type:'ITEM',webhook_code:'LOGIN_REPAIRED',item_id:'item-A'}])
+    assert.equal((await f.deliver(event)).status,200);
+  f.replay();
+  await assert.rejects(f.tick(),/reconciliation/);
+  assert.equal(syncJob(f).last_error_code,'ITEM_NOT_FOUND');
+  f.box.exec('UPDATE deliveries SET reviewed=1 WHERE seq=2');
+  await f.tick();
+  assert.equal(syncJob(f).last_error_code,'ITEM_NOT_FOUND');
+});
+
+test('terminal failure during account fetch discards staged page and blocks refresh before cooldown',async t=>{
+  const f=fixture(true);
+  t.after(()=>f.close());
+  await enableSyntheticPlaid(f);
+  const requests=[];
+  f.setPlaidResponder((_,path)=>{
+    requests.push(path);
+    if(path==='/transactions/sync') return emptySyncPage('uncommitted');
+    return Response.json({error_code:'INVALID_ACCESS_TOKEN'},{status:400});
+  });
+  const sync=()=>f.real('/sync-transactions','POST',{connection_id:CA});
+  assert.equal((await sync()).body.code,'INVALID_ACCESS_TOKEN');
+  assert.equal((await sync()).body.code,'INVALID_ACCESS_TOKEN');
+  assert.deepEqual(requests,['/transactions/sync','/accounts/get']);
+  assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,null);
+  assert.equal((await f.real('/banking-usage')).body.items[0].sync_suspended,true);
+});
+
+test('expired lease cannot publish after a successor records terminal failure',async t=>{
+  const f=fixture(), env=syncEnv(f);
+  t.after(()=>f.close());
+  await enableSyntheticPlaid(f);
+  await recordWebhookReceipt(env,syncEvent,'initial');
+  f.setPlaidResponder(async ()=>{
+    f.sql.exec("UPDATE plaid_sync_jobs SET lease_until=0");
+    f.setPlaidResponder(()=>Response.json({error_code:'ITEM_NOT_FOUND'},{status:400}));
+    await processSyncJobs(env);
+    return emptySyncPage('stale');
+  });
+  await processSyncJobs(env);
+  assert.equal(syncJob(f).last_error_code,'ITEM_NOT_FOUND');
+  assert.equal(syncJob(f).attempts,1);
+  assert.equal(syncJob(f).processed_generation,0);
+  assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,null);
 });

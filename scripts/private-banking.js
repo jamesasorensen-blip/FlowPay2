@@ -549,14 +549,17 @@
   window.privateCreditCards = () => ready ? accounts.filter(account =>
     account.type === 'credit' && account.subtype === 'credit card' && account.currency === 'USD'
   ) : [];
-  window.privateEstimatedBalance = () => model.availableFunds(state, transactions, financialOnly ? [] : accounts);
+  const paused = account => usage?.items.some(item => item.id === account.connection_id && item.sync_suspended);
+  const balanceAccounts = () => financialOnly ? [] : accounts.map(a =>
+    paused(a) ? {...a, available_balance:null} : a);
+  window.privateEstimatedBalance = () => model.availableFunds(state, transactions, balanceAccounts());
   window.privateBalanceSource = () => {
     if (financialOnly) {
       const at = guestFormatTimestamp(state.manualBalanceAt);
-      return 'Bank updates paused ? ' + (state.bankAnchor ? 'Estimate from a saved balance' :
-        at ? 'Manual estimate as of ' + at : 'Budget estimate ? Enter a manual balance to update');
+      return 'Bank updates paused \u00b7 ' + (state.bankAnchor ? 'Estimate from a saved balance' :
+        at ? 'Manual estimate as of ' + at : 'Budget estimate \u00b7 Enter a manual balance to update');
     }
-    const account = model.availableBalanceAccount(state, accounts);
+    const account = model.availableBalanceAccount(state, balanceAccounts());
     if (account) {
       const timestamp = guestFormatDatabaseTimestamp(account.balance_source === 'plaid_live' ? account.balance_retrieved_at : account.balance_updated_at);
       if (account.balance_source === 'plaid_live') {
@@ -681,27 +684,43 @@
     field('connect').disabled = !usage.banking_enabled;
     const list = field('items');
     list.replaceChildren();
-    if (financialOnly) line(list,'Bank updates paused ? Saved transactions only');
+    if (financialOnly) line(list,'Bank updates paused \u00b7 Saved transactions only');
     else if (!usage.banking_enabled) line(list,'Bank connections are disabled. Manual budgeting is available.');
     else if (!usage.items.length) line(list,'No connected banks.');
     for (const item of usage.items) {
       const row = document.createElement('article');
       list.append(row);
       line(row, item.institution_name || 'Connected institution');
+      if (item.sync_suspended) {
+        const title = item.last_error_code === 'USER_ACCOUNT_REVOKED' ? 'Account access revoked' :
+          item.last_error_code.endsWith('_REVOKED') ? 'Access revoked' :
+          item.last_error_code === 'INVALID_ACCESS_TOKEN' ? 'Authorization unavailable' : 'Connection unavailable';
+        const heading = line(row,title);
+        heading.className = 'bank-suspended';
+        const icon = document.createElement('span');
+        icon.setAttribute('aria-hidden','true');
+        icon.textContent = '\u26a0 ';
+        heading.prepend(icon);
+        line(row,'Automatic updates are paused. ' + (accounts.some(a => a.connection_id === item.id)
+          ? 'Your financial history is preserved.' : 'No accounts were imported from this connection.'));
+        if (item.last_synced_at) line(row,'Last successful sync ' + guestFormatDatabaseTimestamp(item.last_synced_at));
+        continue;
+      }
       if (financialOnly) {
         line(row,'Last successful sync ' + (guestFormatDatabaseTimestamp(item.last_synced_at) || 'unavailable'));
         continue;
       }
-      line(row, !item.verified_institution ? 'Institution needs verification. Disconnect this connection before linking again.' :
-        item.last_error_code === 'ITEM_LOGIN_REQUIRED' ? 'Bank sign-in required' :
+      line(row, item.last_error_code === 'ITEM_LOGIN_REQUIRED' ? 'Bank sign-in required' :
+        item.last_error_code === 'SYNC_UNAVAILABLE' ? 'Updates temporarily unavailable. A retry is scheduled.' :
+        !item.verified_institution ? 'Institution needs verification.' :
         item.sync_pending ? 'Waiting for available updates' : item.last_synced_at ? 'Connected' : 'Waiting for first sync');
       line(row, 'Last successful sync ' + (guestFormatDatabaseTimestamp(item.last_synced_at) || 'pending'));
       const actions = document.createElement('div');
       actions.className = 'bank-actions';
       row.append(actions);
       btn(actions,'Sync transactions', () => void run(async () => {
-        await api('/sync-transactions','POST',{connection_id:item.id});
-        await readBank();
+        try { await api('/sync-transactions','POST',{connection_id:item.id}); }
+        finally { if (ready) await readBank(); }
         status('Transaction sync finished. Bank balances may still be cached.');
       })).disabled = !usage.banking_enabled;
       btn(actions,'Reconnect', () => void run(() => openLink(item.id))).disabled = !usage.banking_enabled;
@@ -740,18 +759,18 @@
   function drawAccounts(selected) {
     const box = field('accounts');
     box.replaceChildren();
-    const source = model.availableBalanceAccount(state, accounts);
+    const source = model.availableBalanceAccount(state, balanceAccounts());
     for (const a of accounts) {
       const row = document.createElement('article');
       const label = a.name + (a.mask ? ' ••'+a.mask : '') + ' · ' + (a.subtype || a.type || 'Account');
       box.append(row);
       line(row,label);
-      line(row,(financialOnly ? 'Cached balance ' : 'Bank-reported current ') + format(a.current_balance,a.currency) +
+      line(row,(paused(a) ? 'Historical balance ' : financialOnly ? 'Cached balance ' : 'Bank-reported current ') + format(a.current_balance,a.currency) +
         ' · available ' + format(a.available_balance,a.currency));
       line(row,a.balance_source === 'plaid_live' ? 'Retrieved from Plaid: ' + (guestFormatDatabaseTimestamp(a.balance_retrieved_at) || 'Time unavailable') :
         'Last retrieved by FlowPay: ' + (guestFormatDatabaseTimestamp(a.balance_updated_at) || 'Time unavailable'));
       if (a.institution_balance_updated_at) line(row,'Institution update: ' + (guestFormatTimestamp(a.institution_balance_updated_at) || 'Time unavailable'));
-      if (financialOnly) continue;
+      if (financialOnly || paused(a)) continue;
       if (a.type !== 'depository' || a.currency !== 'USD') continue;
       if (source?.id === a.id) line(row,'Used for Available Funds. Includes any holds reflected in the stored balance.');
       if (selected?.id === a.id) line(row,'Selected for this budget.');
@@ -842,7 +861,7 @@
       form.elements.cash.value = 'included';
       form.elements.cash.disabled = true;
       form.elements.cash.labels[0].firstChild.textContent = 'Saved transactions do not change the manual estimate';
-    } else if (model.availableBalanceAccount(state, accounts)) {
+    } else if (model.availableBalanceAccount(state, balanceAccounts())) {
       form.elements.cash.labels[0].firstChild.textContent = 'Effect on manual estimate';
     }
     const option = (kind,id,label) => form.elements.target.add(new Option(label, kind + ':' + id));
