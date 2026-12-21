@@ -55,7 +55,7 @@ export async function handleBankingAdmin({
     global: configuredLimit(env.LIVE_BALANCE_GLOBAL_MONTHLY_LIMIT, 5),
     cooldown_seconds: configuredLimit(env.LIVE_BALANCE_COOLDOWN_SECONDS, 3600)
   };
-  const configured = productionEnabled && env.ENABLE_LIVE_BALANCE === "true" &&
+  const configured = env.connectionManagement !== false && productionEnabled && env.ENABLE_LIVE_BALANCE === "true" &&
     limits.item > 0 && limits.global > 0 && limits.cooldown_seconds > 0;
   if (path === "/banking-usage" && request.method === "GET") {
     const [items, usage, settings, webhook] = await env.DB.batch([
@@ -73,7 +73,7 @@ export async function handleBankingAdmin({
     const grant = await offeredGrant(env,user.id);
     return send({items: items.results.map(item => ({...item,
       ...(grant?.id === item.id ? {restore_grant:grant.resource} : {}), sync_suspended:suspended(item.last_error_code),
-      sync_pending:suspended(item.last_error_code) ? 0 : item.sync_pending})), limits, banking_enabled: productionEnabled, live_configured: configured,
+      sync_pending:suspended(item.last_error_code) ? 0 : item.sync_pending})), limits, banking_enabled: productionEnabled, connection_management:env.connectionManagement !== false, live_configured: configured,
       live_enabled: configured && !!settings.results[0].paid_enabled,
       live_requests: count, estimated_balance_cents: count * 10,
       estimated_active_transactions_cents: items.results.length * 30,

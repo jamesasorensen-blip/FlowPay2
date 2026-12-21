@@ -2,6 +2,31 @@
 
 Operator plan only. No production steps have been executed by this change. Record the owner approval, operator, time, source and artifact hashes, binding identities, guard manifest, receipt high-water mark and result at each checkpoint. Stop on drift or ambiguous results. Keep raw identifiers, financial data and keys out of logs. Use the authoritative successor throughout.
 
+## Release candidate and last verified baseline
+
+Revision 168 was the last verified successor state. It included 873 core records, 16 bills, one paycheck, 817 statement transactions, 108 bank transactions, 58 financial classifications, 58 financial history entries and six manual balance observations. The two newest activity entries marked bills paid. The inbox held three pending AjmN deliveries. There were zero leases, 84 original guards, 73 successor guards and two active legacy fences. E850 remained unsuspended with 30 attempts. Read the current revision and compare owner edits before freezing. Preserve all legitimate changes and use the newest verified state for backup. Never force the baseline revision.
+
+Use cloudflare/successor-banking-worker.mjs, the matched Private Banking frontend and the existing production identifiers. Keep the existing authentication, owner, MFA, origin, credentials, redirect, webhook and spending protections. Preserve compatibility date 2026-11-08, CPU limit 100 ms and five-minute cron. Verify actual deployment settings before making any change. The dry-run build configuration is not a production deployment manifest.
+
+Keep the following literal string flags throughout all stages.
+
+~~~text
+ENABLE_PRODUCTION_BANKING=true
+ENABLE_FINANCE_RECORD_STORAGE=true
+ENABLE_LIVE_BALANCE=false
+ENABLE_PRIVATE_ATTACHMENTS=false
+ENABLE_BANK_CONNECTION_MANAGEMENT=false
+~~~
+
+| Stage | PRIVATE_BANKING_MAINTENANCE | PRIVATE_FINANCIAL_ONLY | PRIVATE_BANKING_RESTORATION | Inbox |
+|---|---|---|---|---|
+| New candidate under full maintenance | true | false | false | hold |
+| Financial-only before replay | true | true | false | hold |
+| Controlled restoration and forward recovery | true | true | true | hold, replay or direct |
+| Approved automatic sync with management blocked | false | false | false | direct only |
+
+Before each advance verify the immutable configuration, successor and inbox UUIDs and absence of any alternative application binding. Verify the client and Worker agree that connection management is disabled. With the restriction active, Link, exchange, repair initiation, disconnection, delete-all, consent writes, paid operations and provider diagnostics are blocked at the server. Outbound Plaid calls are limited to transaction sync, cached account retrieval and webhook key verification. The existing one-page grant limit applies to controlled sync. A missing or malformed management flag keeps management closed. Even an explicit opt-in cannot open management during restoration.
+
 ## 1. Provider evidence and previous writers
 
 Complete the Production Dashboard review in [FINANCIAL-ONLY](../cloudflare/FINANCIAL-ONLY.md) through cutover, including the earliest failed attempts. Owner evidence for 12/18/2026 through 12/20/2026 Eastern showed no removal or visible sync after the 12/19/2026, 2:29 PM hold, three acknowledged webhooks and three key lookups. AjmN previously succeeded and E850 failed. None of that proves current health, pre-cutoff request completion or version retirement.
@@ -15,7 +40,7 @@ Local evidence comes from successor-163-transition.jsonl, the two archived succe
 | Financial-only 4a414b0c-c341-479f-b33b-e58b00fe9b77 | The financial-only branch skips cron, requires hold and allows only webhook key retrieval externally. Old requests can fail after leaving hold. Confirm redelivery and do not route new traffic there. |
 | Proposed successor | Restoration requires both maintenance and financial-only. Cron reconciles receipts only. Direct events update receipts and jobs without provider sync. Only a claimed owner grant can call sync and accounts. New signed deliveries may require key lookup. |
 
-Before the window obtain separate authorization for live inspection. Enumerate all immutable versions, deployment history, alternate routes, previews, service bindings, cron and administrative writers. Match source, flags, secrets by binding name only, DB UUIDs and inbox. Check for accepted or outstanding provider work and verify old handlers cannot receive or finish unsafe operations, using control-plane or provider drain evidence. Allocation and elapsed time alone are insufficient. Stop if unresolved. No credential rotation is assumed.
+The last authorized read-only inspection found 19 versions. Versions 1 through 9 had production banking disabled, 10 through 14 had it enabled on the original, 15 and 16 were held on the original, 17 and 18 were held on the successor and 19 served financial-only access. Preview URLs were disabled. The inspection could not independently reconstruct every older executable or prove completion of accepted provider work. Check for drift with authorization before the window. Enumerate all immutable versions, deployment history, alternate routes, previews, service bindings, cron and administrative writers. Match source, flags, secrets by binding name only, DB UUIDs and inbox. Check for accepted or outstanding provider work and verify old handlers cannot receive or finish unsafe operations, using control-plane or provider drain evidence. Allocation and elapsed time alone are insufficient. Stop if unresolved. No credential rotation is assumed.
 
 ## 2. Recovery password
 
@@ -23,7 +48,7 @@ Confirm owner custody of the independently verified re-export and its new passwo
 
 ## 3. Controlled maintenance and exclusion
 
-Obtain approval for the outage and guard changes. Confirm owner sign-out, administrative freeze and writer exclusion. Verify successor 2966e732-12ba-4d1a-9a92-b4723a81ac78, inbox 4999248f-e0fe-480d-b961-d1c3515670c5 in hold, original 2541d171-bfaf-4094-b7d0-13490a778b5c permanently guarded (84), successor 73 retained guards, active legacy fences, record storage and no leases. Reconcile legitimate changes since revision 166. Enter full maintenance with financial-only and restoration false, maintenance true. Confirm blocked access and held intake. Drain requests, restore the 11 financial guards to reach 84 and verify exact SQL using the scripts in cloudflare/scripts/financial-guards.mjs and maintenance-guards.mjs.
+Obtain approval for the outage and guard changes. Confirm owner sign-out, administrative freeze and writer exclusion. Verify successor 2966e732-12ba-4d1a-9a92-b4723a81ac78, inbox 4999248f-e0fe-480d-b961-d1c3515670c5 in hold, original 2541d171-bfaf-4094-b7d0-13490a778b5c permanently guarded (84), successor 73 retained guards, active legacy fences, record storage and no leases. Reconcile legitimate changes since revision 168. Enter full maintenance with financial-only and restoration false, maintenance true. Confirm blocked access and held intake. Drain requests, restore the 11 financial guards to reach 84 and verify exact SQL using the scripts in cloudflare/scripts/financial-guards.mjs and maintenance-guards.mjs.
 
 ## 4. Successor recovery point
 
@@ -96,7 +121,7 @@ WHERE c.id=?2 AND c.user_id=?3 AND c.item_id=?4 AND c.institution_id IS NOT NULL
 RETURNING expires_at;
 ~~~
 
-Require exactly one result and restored INSERT guard. The owner reloads Banking tools, checks the institution and confirms Sync once. The Worker consumes the grant to spent before dispatch, then obtains the matching lease. A spent grant blocks other grants until expiry. Recheck job, cursor, receipt and audit before another approval. Keep spent rows for reconciliation. Do not reissue on timeout.
+Require exactly one result and restored INSERT guard. The owner reloads Banking tools, checks the institution and confirms Sync once. The disabled button and syncing status indicate work in progress. If the outcome is unclear or the page closes, do not click again. Review the spent marker, provider log, job, cursor and audit before any fresh authorization. The Worker consumes the grant to spent before dispatch, then obtains the matching lease. A spent grant blocks other grants until expiry. Recheck job, cursor, receipt and audit before another approval. Keep spent rows for reconciliation. Do not reissue on timeout.
 
 Each approval allows at most one /transactions/sync page and one /accounts/get. Two single-page successes need four calls. More pages or a pagination mutation stop publication. Repeating the same one-page limit cannot resolve a persistent multi-page backlog. Stop for separately authorized bounded pagination work. No live balance, refresh, Link or removal requests. Stored deliveries need no calls. New webhook verification keys and separately approved retries may add calls. [Plaid billing](https://plaid.com/docs/account/billing/) describes Transactions subscriptions and typically free /accounts/get. Confirm actual contract costs and approve possible charges before the window. Suspension alone does not end billing.
 
@@ -106,11 +131,11 @@ Compare account ownership, currency and coverage, additions, changes and archive
 
 ## 11. Restore automation
 
-Only after separate approval, verify direct mode, no unresolved receipts, expired grants, healthy jobs, no leases and audited queued generations. Retain the controlled releases and restore normal receipt cleanup DELETE on plaid_webhook_receipts and manual cooldown INSERT. Check consent before enabling cancellation paths. Keep unrelated writes guarded. Deploy reviewed normal mode with restoration, financial-only and maintenance explicitly false. This enables webhook dispatch and scheduled retries immediately. Verify the next five-minute cycle, provider calls and no E850 attempts. Check that stored balances and manual estimates remain correctly distinguished.
+Only after separate approval, verify direct mode, no unresolved receipts, expired grants, healthy jobs, no leases and audited queued generations. Retain the controlled releases and restore normal receipt cleanup DELETE on plaid_webhook_receipts and manual cooldown INSERT. Check consent before enabling cancellation paths. Keep unrelated writes guarded. Deploy reviewed normal mode with restoration, financial-only and maintenance explicitly false and ENABLE_BANK_CONNECTION_MANAGEMENT still false. Require the local restricted-route and automatic cron tests to pass against the release code. In production inspect immutable flags and the authenticated banking-usage response for connection_management=false and live_configured=false. Never probe destructive routes against real Items. This enables webhook dispatch and scheduled retries immediately. Verify the next five-minute cycle, provider calls and no E850 attempts. Check that stored balances and manual estimates remain correctly distinguished.
 
 ## 12. Restricted functionality
 
-Keep live balances, paid requests, Link, reconnect, disconnect, consent changes, attachments and statement imports restricted until their distinct provider calls, permissions, client affordances, guard dependencies, costs and recovery have been reviewed and approved. Guard denial alone cannot prevent external side effects. Before step 11 verify independent route restrictions or obtain approval for all newly reachable functionality. If this cannot be established, remain in restoration mode. Do not release remaining guards wholesale.
+Keep live balances, paid requests, Link, reconnect, disconnect, consent changes, attachments and statement imports restricted until their distinct provider calls, permissions, client affordances, guard dependencies, costs and recovery have been reviewed and approved. Guard denial alone cannot prevent external side effects. Before step 11 verify independent route restrictions. If this cannot be established, remain in restoration mode. Re-enabling connection management requires separate explicit owner approval, verification of all newly reachable operations and their database guard dependencies, and a reviewed configuration change to ENABLE_BANK_CONNECTION_MANAGEMENT=true with all three mode flags explicitly false. Keep live balances disabled independently. Do not release remaining guards wholesale.
 
 ## 13. Owner acceptance
 

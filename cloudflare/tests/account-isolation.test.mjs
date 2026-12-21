@@ -2214,3 +2214,83 @@ test('restoration fails closed for invalid configuration, stale generation, expi
   assert.equal((await f.sync(second)).status,403);
   assert.equal(syncJob(f).attempts,0);
 });
+
+async function restrictedNormalFixture(t) {
+  const f=await restorationFixture(t);
+  f.replay();
+  await f.tick();
+  Object.assign(f.env,{PRIVATE_BANKING_RESTORATION:'false',PRIVATE_FINANCIAL_ONLY:'false',
+    PRIVATE_BANKING_MAINTENANCE:'false',ENABLE_BANK_CONNECTION_MANAGEMENT:'false'});
+  return f;
+}
+
+test('successor blocks every management path before provider, mutation or background dispatch',async t=>{
+  const f=await restrictedNormalFixture(t);
+  let provider=0;
+  f.setPlaidResponder(()=>{provider++;throw Error('unexpected provider call');});
+  const before=f.sql.prepare('SELECT total_changes() n').get().n;
+  for(const flag of [undefined,'false','TRUE','1']) {
+    f.env.ENABLE_BANK_CONNECTION_MANAGEMENT=flag;
+    for(const [method,path] of [
+      ['POST','/link-token'],['POST','/exchange-token'],['POST','/reconnect-complete'],
+      ['DELETE','/bank-connections/'+CA],['DELETE','/BANK-CONNECTIONS/'+CA],
+      ['DELETE','/my-data'],['POST','/consent'],['POST','/consent/withdraw'],
+      ['POST','/paid-requests'],['POST','/live-balance'],['GET','/test-plaid'],
+      ['POST','/diagnostics/item-webhook'],['POST','/diagnostics/fire-webhook']
+    ]) {
+      const response=await financialWorker.fetch(new Request('https://worker.test'+path+'?direct=1',{
+        method,headers:{Origin:f.env.BANKING_FRONTEND_ORIGIN,Authorization:'Bearer '+aal2Token,
+          'X-FlowPay-Client':'records-3','Content-Type':'application/json'},
+        body:method==='GET'?undefined:JSON.stringify({connection_id:CA,confirmed:true,enabled:true,
+          public_token:'mock',confirmation:'DELETE MY FLOWPAY DATA',consent_type:'bank_connection'})
+      }),f.env,{waitUntil(){assert.fail('unexpected dispatch')}});
+      assert.equal(response.status,403,path);
+      assert.equal((await response.json()).code,'MANAGEMENT_DISABLED');
+    }
+  }
+  assert.equal(f.sql.prepare('SELECT total_changes() n').get().n,before);
+  assert.equal(provider,0);
+  assert.equal((await f.request('/me')).status,200);
+  assert.equal((await f.request('/consent')).status,200);
+  const usage=await (await f.request('/banking-usage')).json();
+  assert.equal(usage.connection_management,false);
+  assert.equal(usage.live_configured,false);
+  f.env.ENABLE_BANK_CONNECTION_MANAGEMENT='true';
+  assert.equal((await (await f.request('/banking-usage')).json()).connection_management,true);
+  assert.equal((await f.request('/live-balance',{confirmed:true,connection_id:CA})).status,403);
+  assert.equal(provider,0);
+});
+
+test('restricted automatic cron sync preserves the terminal sibling and only calls sync and accounts',async t=>{
+  const f=await restrictedNormalFixture(t);
+  f.sql.prepare('UPDATE bank_connections SET user_id=? WHERE id=?').run(A,CB);
+  f.sql.prepare("INSERT INTO plaid_sync_jobs(connection_id,generation,last_error_code,attempts) VALUES(?,1,'ITEM_NOT_FOUND',30)").run(CB);
+  f.sql.prepare('UPDATE plaid_sync_jobs SET generation=7 WHERE connection_id=?').run(CA);
+  const calls=[];
+  f.setPlaidResponder((body,path)=>{
+    calls.push(path);
+    if(path==='/accounts/get')return Response.json({accounts:[]});
+    assert.equal(body.cursor,'saved');
+    return emptySyncPage('normal');
+  });
+  let task;
+  await financialWorker.scheduled({},f.env,{waitUntil(p){task=p;}});
+  await task;
+  assert.deepEqual(calls,['/transactions/sync','/accounts/get']);
+  assert.equal(syncJob(f).processed_generation,7);
+  assert.equal(f.sql.prepare('SELECT sync_cursor FROM bank_connections WHERE id=?').get(CA).sync_cursor,'normal');
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM plaid_sync_jobs WHERE connection_id=? AND attempts=30 AND last_error_code='ITEM_NOT_FOUND' AND processed_generation=0").get(CB).n,1);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM real_live_balance_requests').get().n,0);
+});
+
+test('restoration overrides a stray management opt-in and retains signed webhook intake',async t=>{
+  const f=await restorationFixture(t);
+  f.env.ENABLE_BANK_CONNECTION_MANAGEMENT='true';
+  assert.equal((await f.request('/link-token',{})).status,403);
+  assert.equal((await f.deliver(syncEvent)).status,200);
+  f.replay();
+  await f.tick();
+  assert.equal(syncJob(f).generation,7);
+  assert.equal((await f.request('/reconnect-complete',{connection_id:CA})).status,403);
+  assert.equal((await (await f.request('/banking-usage')).json()).connection_management,false);
+});

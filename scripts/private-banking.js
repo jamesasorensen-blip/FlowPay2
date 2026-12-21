@@ -617,7 +617,7 @@
   }
 
   async function openLink(connection) {
-    if (financialOnly || !usage?.banking_enabled) throw Error('Bank connections are disabled.');
+    if (financialOnly || !usage?.banking_enabled || usage.connection_management !== true || usage.connection_management !== true) throw Error('Bank connections are disabled.');
     await loadPlaidLink();
     if (!consent && !connection) {
       if (!field('consent').checked) throw Error('Review and select the bank data permission.');
@@ -679,8 +679,9 @@
     window.privateUpdateEstimate();
     const latest = model.latest(state.bankDecisions);
     const selected = accounts.find(a => a.id === state.bankAccountId);
-    field('connect').hidden = financialOnly;
-    if (financialOnly) field('consent').parentElement.hidden = true;
+    const locked = financialOnly || usage.connection_management !== true;
+    field('connect').hidden = locked;
+    field('consent').parentElement.hidden = locked;
     field('connect').disabled = !usage.banking_enabled;
     const list = field('items');
     list.replaceChildren();
@@ -708,13 +709,31 @@
       }
       if (financialOnly) {
         line(row,'Last successful sync ' + (guestFormatDatabaseTimestamp(item.last_synced_at) || 'unavailable'));
-        if (item.restore_grant) btn(row,'Sync once', () => void run(async () => {
-          if (!await flowpayConfirm('Run one approved sync for ' + item.institution_name + '?')) return;
-          try {
-            await api('/sync-transactions','POST',{connection_id:item.id,restore_grant:item.restore_grant});
-            status('Approved sync completed. Automatic updates remain paused.');
-          } finally { if (ready) await readBank(); }
-        }));
+        if (item.restore_grant) {
+          const once = btn(row,'Sync once', () => void run(async () => {
+            if (!await flowpayConfirm('Run one approved sync for ' + item.institution_name + '?')) return;
+            const generation = sessionGeneration;
+            once.disabled = true;
+            once.textContent = 'Syncing\u2026';
+            once.setAttribute('aria-busy','true');
+            status('Syncing transactions. Automatic updates remain paused.');
+            let result;
+            try {
+              await api('/sync-transactions','POST',{connection_id:item.id,restore_grant:item.restore_grant});
+              result = 'Approved sync completed. Automatic updates remain paused.';
+            } catch (error) {
+              result = error.httpStatus === 403 ? 'Sync not authorized. Review the approval before continuing.' :
+                error.httpStatus === 409 ? 'Sync stopped. Review the connection and sync progress before continuing.' :
+                'Sync could not be confirmed. Review the result before trying again.';
+            }
+            if (!ready || generation !== sessionGeneration) return;
+            once.removeAttribute('aria-busy');
+            once.textContent = 'Review sync status';
+            try { await readBank(); }
+            catch { result += ' Saved data could not be refreshed.'; }
+            if (ready && generation === sessionGeneration) status(result);
+          }));
+        }
         continue;
       }
       line(row, item.last_error_code === 'ITEM_LOGIN_REQUIRED' ? 'Bank sign-in required' :
@@ -730,8 +749,8 @@
         finally { if (ready) await readBank(); }
         status('Transaction sync finished. Bank balances may still be cached.');
       })).disabled = !usage.banking_enabled;
-      btn(actions,'Reconnect', () => void run(() => openLink(item.id))).disabled = !usage.banking_enabled;
-      btn(actions,'Disconnect', () => void run(async () => {
+      if (!locked) btn(actions,'Reconnect', () => void run(() => openLink(item.id))).disabled = !usage.banking_enabled;
+      if (!locked) btn(actions,'Disconnect', () => void run(async () => {
         if (!(await flowpayConfirm('Disconnect this bank and remove its imported records?'))) return;
         await api('/bank-connections/'+item.id,'DELETE');
         await readBank();

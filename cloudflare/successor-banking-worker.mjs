@@ -8,7 +8,11 @@ function successor(env) {
       env.ENABLE_FINANCE_RECORD_STORAGE !== 'true' ||
       !['true','false'].includes(env.PRIVATE_BANKING_MAINTENANCE))
     throw Error('Invalid successor bindings');
-  return {...env, BANKING_DB: env.BANKING_DB_V2, requireRecordClient: true};
+  // Management requires a separate opt-in and an explicitly normal configuration.
+  const connectionManagement = env.ENABLE_BANK_CONNECTION_MANAGEMENT === 'true' &&
+    env.PRIVATE_BANKING_MAINTENANCE === 'false' && env.PRIVATE_FINANCIAL_ONLY === 'false' &&
+    env.PRIVATE_BANKING_RESTORATION === 'false';
+  return {...env, BANKING_DB: env.BANKING_DB_V2, requireRecordClient: true, connectionManagement};
 }
 
 // This mode never opens the banking gate. Only an explicit true flag can

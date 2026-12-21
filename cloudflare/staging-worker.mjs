@@ -183,7 +183,14 @@ async function decryptToken(row, env) {
   );
   return decoder.decode(decrypted);
 }
+const restrictedRoutes = new Set(['/link-token','/exchange-token','/reconnect-complete',
+  '/consent/withdraw','/my-data','/live-balance','/paid-requests','/test-plaid',
+  '/diagnostics/item-webhook','/diagnostics/fire-webhook']);
+const syncEndpoints = new Set(['/transactions/sync','/accounts/get','/webhook_verification_key/get']);
+
 async function plaid(env, endpoint, body = {}) {
+  if (env.connectionManagement === false && !syncEndpoints.has(endpoint))
+    throw Error("Provider operation disabled");
   if (env.financialOnly && env.controlledRequest) {
     const grant = env.claimedGrant;
     if (!grant || endpoint !== grant.next || grant.expires_at <= Date.now()/1000)
@@ -892,6 +899,10 @@ export default {
     if (env.REAL_BANKING && env.maintenanceReceipt && url.pathname !== "/plaid-webhook") {
       return send({code:"BANKING_MAINTENANCE", error:"Private Banking is under maintenance. Please try again later."},503);
     }
+    if (env.connectionManagement === false && (restrictedRoutes.has(url.pathname) ||
+        url.pathname.toLowerCase().startsWith('/bank-connections/') ||
+        (url.pathname === '/consent' && request.method !== 'GET')))
+      return send({code:'MANAGEMENT_DISABLED',error:'Bank connection changes are paused.'},403);
     if (env.financialOnly && ((!env.controlledRequest && !financialRoutes.has(request.method+' '+url.pathname)) ||
         url.searchParams.has('refresh') || (url.pathname !== '/plaid-webhook' && !allowed)))
       return send({code:'BANKING_PAUSED',error:'Bank updates are paused.'},403);
