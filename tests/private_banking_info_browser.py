@@ -23,7 +23,7 @@ def run():
                 def response(data):
                     route.fulfill(status=200,content_type="application/json",body=json.dumps(data),headers={"access-control-allow-origin":"https://"+BROWSER_HOST})
                 if path=="/bank-accounts":
-                    response({"accounts":[{"id":"account-synthetic","connection_id":"connection-synthetic","name":"Everyday Checking","mask":"4250","type":"depository","subtype":"checking","currency":"USD","available_balance":1800,"current_balance":1800,"balance_updated_at":"2027-01-01 15:30:00"}]})
+                    response({"accounts":[{"id":"account-synthetic","connection_id":"connection-synthetic","name":"Everyday Checking","mask":"0000","type":"depository","subtype":"checking","currency":"USD","available_balance":1800,"current_balance":1800,"balance_updated_at":"2027-01-01 15:30:00"}]})
                 elif path=="/banking-usage":
                     response({"items":[{"id":"connection-synthetic","institution_name":"Wells Fargo","verified_institution":True,"last_synced_at":"2027-01-01 15:30:00","last_error_code":"ITEM_LOGIN_REQUIRED" if disconnected[0] else None}],"banking_enabled":True,"connection_management":False,"live_enabled":False,"live_configured":False,"limits":{"item":1,"global":1,"cooldown_seconds":60},"estimated_active_transactions_cents":0,"live_requests":0,"estimated_balance_cents":0})
                 elif path=="/bank-transactions":
@@ -42,7 +42,7 @@ def run():
             dialog=page.locator("#private-bank-dialog")
             expect(dialog).to_be_visible()
             expect(dialog.locator(".private-connection-status")).to_have_text("✓ Connected")
-            expect(dialog.locator("#private-bank-summary")).to_contain_text("Everyday Checking ...4250 (Checking Account)")
+            expect(dialog.locator("#private-bank-summary")).to_contain_text("Everyday Checking ...0000 (Checking Account)")
             expect(dialog.locator("#private-bank-summary")).to_contain_text("01/01/2027, 10:30 AM")
             assert dialog.locator("img.private-wf-logo").evaluate("(img)=>img.complete&&img.naturalWidth>0")
             for filt,name in (("cash","ATM Cash Deposit"),("mobile","Mobile Check Deposit"),("zelle","Zelle transfer"),("venmo","Venmo payment"),("reversed","Payment reversal")):
