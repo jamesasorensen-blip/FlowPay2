@@ -174,6 +174,7 @@ function configurePrivateBanking(env) {
     [' / Reconciled',' / Matched'],
     ['Posted transactions awaiting reconciliation','Posted transactions awaiting review'],
     ['Open bank reconciliation','Review bank transactions'],
+    ["' Reconcile '+d.waiting", "' Review '+d.waiting"],
     ['posted transactions in Banking for personal totals.','posted transactions and match them to your budget.']
   ]) html=html.replaceAll(from,to);
 
