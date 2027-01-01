@@ -63,8 +63,64 @@ function guestRenderBillCoverage(list,occurrences){
  }
  list.replaceChildren(table);
 }
+// The celebrations are presentation-only. Payment state is written once, immediately.
+const guestBillCelebrations=new Map();
+function guestBillRow(key,body=$('bills-table-body')){
+ return [...body.rows].find(row=>row.dataset.occurrenceKey===key);
+}
+function guestCancelBillCelebration(key){
+ const effect=guestBillCelebrations.get(key);
+ if(!effect)return;
+ clearTimeout(effect.timer); effect.flight?.remove();
+ guestBillCelebrations.delete(key);
+}
+function guestFinishBillCelebration(key,effect){
+ if(guestBillCelebrations.get(key)!==effect)return;
+ const row=guestBillRow(key),focused=row?.contains(document.activeElement);
+ const next=row?.nextElementSibling?.querySelector('[data-bill-action="toggle"]')?.dataset.key;
+ guestCancelBillCelebration(key);
+ renderBills();
+ if(focused)(guestBillRow(next)?.querySelector('[data-bill-action="toggle"]')||$('guest-paid-bills-btn')).focus({preventScroll:true});
+ const badge=$('guest-paid-bills-count');
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&badge?.animate)
+  badge.animate([{transform:'scale(1)'},{transform:'scale(1.24)'},{transform:'scale(1)'}],{duration:280});
+}
+function guestAnimateBillPaid(key,effect){
+ if(guestBillCelebrations.get(key)!==effect)return;
+ const row=guestBillRow(key),target=$('guest-paid-bills-btn');
+ if(!row||row.hidden||selectedMonth!==effect.month||matchMedia('(prefers-reduced-motion: reduce)').matches){
+  guestFinishBillCelebration(key,effect);return;
+ }
+ effect.phase='glow';row.classList.add('guest-paid-glow');
+ effect.timer=setTimeout(()=>{
+  if(guestBillCelebrations.get(key)!==effect)return;
+  const current=guestBillRow(key);
+  if(!current||current.hidden||!target?.isConnected||!current.animate){
+   guestFinishBillCelebration(key,effect);return;
+  }
+  const from=current.getBoundingClientRect(),to=target.getBoundingClientRect();
+  if(!from.width||!from.height||!to.width){guestFinishBillCelebration(key,effect);return}
+  const flight=document.createElement('div');flight.className='guest-paid-flight';flight.setAttribute('aria-hidden','true');flight.inert=true;
+  const copy=document.createElement('table'),body=copy.createTBody(),clone=current.cloneNode(true);
+  clone.removeAttribute('id');clone.querySelectorAll('button').forEach(b=>b.tabIndex=-1);
+  body.append(clone);flight.append(copy);
+  const cells=[...current.cells],copied=[...clone.cells];
+  if(getComputedStyle(current).display==='grid'){
+   clone.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:12px';
+   copied.forEach((cell,i)=>{cell.style.display='block';if(i===0||i===6)cell.style.gridColumn='1/-1'});
+  }else copied.forEach((cell,i)=>{cell.style.width=cells[i].getBoundingClientRect().width+'px'});
+  Object.assign(flight.style,{left:from.left+'px',top:from.top+'px',width:from.width+'px',height:from.height+'px'});
+  document.body.append(flight);effect.flight=flight;effect.phase='flight';current.classList.add('guest-paid-in-flight');
+  const dx=to.left+to.width/2-(from.left+from.width/2),dy=to.top+to.height/2-(from.top+from.height/2);
+  const animation=flight.animate([{transform:'translate(0,0) scale(1)',opacity:1},{transform:'translate('+dx+'px,'+dy+'px) scale(.055)',opacity:.15}],{duration:680,easing:'cubic-bezier(.45,0,.8,.25)',fill:'forwards'});
+  const finish=()=>guestFinishBillCelebration(key,effect);
+  animation.finished.then(finish,finish);
+  effect.timer=setTimeout(finish,850);
+ },240);
+}
 function guestToggleBill(key,offerUndo=true){
  const feedback=$('guest-bill-payment-feedback'), undo=$('guest-bill-payment-undo');
+ feedback.classList.remove('guest-bill-feedback-sr');
  const date=key.slice(-10);
  const occurrence=billsBetween(date,date).find(o=>o.key===key);
  if(!occurrence){feedback.textContent='This bill is no longer on the schedule.';return}
@@ -82,31 +138,65 @@ function guestToggleBill(key,offerUndo=true){
  try{guestStorage.setItem('budget',JSON.stringify(next));}
  catch{feedback.textContent='Bill status could not be saved. Reload before trying again.';return}
  state=next;
+ const original=guestBillRow(key);
+ const index=original?[...original.parentElement.rows].indexOf(original):-1;
+ guestCancelBillCelebration(key);
+ // Keep the exact paid occurrence at its previous list position until the effect finishes.
+ if(!paid&&index>=0&&!original.hidden){
+  const effect={month:selectedMonth,index,phase:'message'};
+  guestBillCelebrations.set(key,effect);
+  effect.timer=setTimeout(()=>guestAnimateBillPaid(key,effect),2000);
+ }
  render();
  feedback.textContent=message+' Available funds: '+money(effectiveBalance())+'.';
- undo.hidden=!offerUndo;
- if(offerUndo){
-  const revision=guestBudgetRaw;
-  undo.onclick=()=>{
-   if(revision!==guestBudgetRaw){
-    feedback.textContent='The budget changed. Use the bill row to change its current status.';
-    undo.hidden=true;
-    $('guest-bill-search').focus();
-    return;
-   }
-   guestToggleBill(key,false);
-  };
- }
+ // Successful payments already have a visible in-row confirmation and a persistent Undo.
+ // Keep the announcement accessible without expanding the content above the current row.
+ feedback.classList.add('guest-bill-feedback-sr');
+ undo.hidden=true;
  if(restoreFocus||!offerUndo){
-  const rowButton=[...$('bills-table-body').querySelectorAll('[data-bill-action="toggle"]')]
-   .find(button=>button.dataset.key===key&&button.getClientRects().length);
-  (rowButton||(!undo.hidden?undo:$('guest-bill-search'))).focus();
+  const paidDialog=$('guest-paid-bills-dialog');
+  const rowButton=guestBillRow(key)?.querySelector('[data-bill-action="toggle"]');
+  const destination=paidDialog?.open?$('guest-paid-bills-close'):(rowButton?.getClientRects().length?rowButton:(!undo.hidden?undo:$('guest-paid-bills-btn')));
+  destination?.focus({preventScroll:true});
  }
 }
 function initGuestBillControls(){
  toggleBill=guestToggleBill;
  const style=document.createElement('style');style.textContent=`
  #bills-table-body tr[hidden]{display:none!important}
+ .guest-bill-feedback-sr{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+ #guest-bill-payment-undo[hidden]{display:none!important}
+ #guest-paid-bills-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid #15803d;border-radius:12px;padding:8px 12px;min-height:40px;color:#166534;background:#dcfce7;font-weight:750;white-space:nowrap}
+ #guest-paid-bills-btn:hover{background:#bbf7d0}
+ #guest-paid-bills-btn:focus-visible,#guest-paid-bills-dialog button:focus-visible{outline:3px solid var(--guest-focus);outline-offset:3px}
+ #guest-paid-bills-count{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 5px;border-radius:999px;background:#166534;color:white;font-size:.8rem;font-variant-numeric:tabular-nums}
+ #guest-paid-bills-dialog{border:1px solid var(--guest-divider);border-radius:22px;padding:22px;width:min(600px,calc(100% - 24px));max-height:85dvh;overflow:auto;background:var(--guest-surface,#fff);color:var(--guest-ink,#0f172a);box-shadow:0 20px 70px #052e1640}
+ #guest-paid-bills-dialog::backdrop{background:#0f172a99}
+ .guest-paid-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+ .guest-paid-dialog-header h2{font-size:1.3rem;font-weight:800}
+ #guest-paid-bills-close,.guest-paid-card button{min-height:44px;padding:8px 12px;border:1px solid var(--guest-divider);border-radius:10px;font-weight:650;background:var(--guest-action-surface);color:var(--guest-ink)}
+ #guest-paid-bills-list{display:grid;gap:10px}
+ .guest-paid-card{display:grid;gap:10px;padding:14px;border:1px solid var(--guest-divider);border-left:4px solid #16a34a;border-radius:12px}
+ .guest-paid-card-heading{display:flex;align-items:center;gap:10px;justify-content:space-between}
+ .guest-paid-card-heading .guest-bill-name{font-weight:700;flex:1;min-width:0}
+ .guest-paid-card-meta{font-size:.82rem;color:var(--guest-muted,#64748b)}
+ .guest-paid-card-actions{display:flex;flex-wrap:wrap;gap:8px}
+ .guest-paid-card button[data-bill-action="toggle"]{background:#dcfce7;color:#166534;border-color:#86efac}
+ .guest-paid-card button:disabled{opacity:.6;cursor:not-allowed}
+ .guest-paid-card button[data-bill-action="delete"]{color:var(--guest-negative);background:var(--guest-shortfall-surface)}
+ .guest-paid-message{display:inline-flex;padding:5px 10px;border-radius:8px;color:#fff;background:#15803d;font-weight:750;white-space:nowrap;animation:guest-bill-paid-fade .24s ease-out}
+ @keyframes guest-bill-paid-fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+ #bills-table-body .guest-paid-glow{background:#bbf7d0!important;box-shadow:inset 0 0 0 2px #22c55e,0 0 14px #16a34a55;transition:background .2s,box-shadow .2s}
+ #bills-table-body .guest-paid-glow td{background:transparent!important}
+ .dark #bills-table-body .guest-paid-glow{background:#14532d!important}
+ #bills-table-body .guest-paid-in-flight{visibility:hidden}
+ .guest-paid-flight{position:fixed;z-index:2147483000;pointer-events:none;overflow:hidden;border-radius:12px;background:#bbf7d0;color:#14532d;box-shadow:0 0 20px #16a34a80;transform-origin:center}
+ .guest-paid-flight table{width:100%;height:100%;table-layout:fixed;font-size:.875rem}
+ .guest-paid-flight td{padding:6px;overflow:hidden}
+ .guest-paid-flight .guest-paid-detail{text-decoration:line-through}
+ .guest-paid-flight .guest-bill-actions{display:flex;gap:6px}
+ @media(prefers-reduced-motion:reduce){.guest-paid-message{animation:none}.guest-paid-glow{transition:none}}
+
  #bills-table-body .guest-paid-detail{color:#94a3b8;text-decoration:line-through;text-decoration-thickness:2px;filter:grayscale(1)}
  #bills-table-body .guest-paid-detail .guest-bill-icon{position:relative;opacity:.8}
  #bills-table-body .guest-paid-detail .guest-bill-icon::after{content:'';position:absolute;left:0;right:0;top:50%;border-top:2px solid #94a3b8}
@@ -200,6 +290,45 @@ function initGuestBillControls(){
  schedule.id='guest-bill-schedule';
  schedule.classList.remove('pt-8');
  const toolbar=$('open-add-bill-btn').parentElement;
+ const legacyPaidButton=$('toggle-hide-paid-btn');
+ const paidButton=document.createElement('button');paidButton.type='button';paidButton.id='guest-paid-bills-btn';paidButton.setAttribute('aria-haspopup','dialog');paidButton.setAttribute('aria-controls','guest-paid-bills-dialog');
+ paidButton.innerHTML='<span aria-hidden="true">✓</span> Paid Bills <span id="guest-paid-bills-count">0</span>';
+ legacyPaidButton.replaceWith(paidButton);
+ const paidDialog=document.createElement('dialog');paidDialog.id='guest-paid-bills-dialog';paidDialog.setAttribute('aria-labelledby','guest-paid-bills-title');
+ paidDialog.innerHTML='<div class="guest-paid-dialog-header"><h2 id="guest-paid-bills-title">Paid Bills</h2><button type="button" id="guest-paid-bills-close" aria-label="Close paid bills">✕</button></div><p id="guest-paid-bills-month" class="guest-paid-card-meta"></p><div id="guest-paid-bills-list"></div>';
+ document.body.append(paidDialog);
+ paidButton.addEventListener('click',()=>paidDialog.showModal());
+ $('guest-paid-bills-close').addEventListener('click',()=>paidDialog.close());
+ paidDialog.addEventListener('close',()=>{if(document.activeElement===document.body)paidButton.focus({preventScroll:true})});
+ paidDialog.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-bill-action]');if(!b||b.disabled)return;
+  const id=b.dataset.id;
+  if(b.dataset.billAction==='toggle'){guestToggleBill(b.dataset.key,false);return}
+  paidDialog.close();
+  if(b.dataset.billAction==='edit'){editBill(id);return}
+  if(b.dataset.billAction==='delete'&&(await flowpayConfirm('Delete this recurring bill and all its future occurrences?'))){
+   state.bills=state.bills.filter(x=>String(x.id)!==id);
+   state.paidOccurrences=state.paidOccurrences.filter(x=>!String(typeof x==='string'?x:x.key).startsWith(id+'|'));
+   log('Recurring bill deleted');change();
+  }
+ });
+ function paidCard(row){
+  const card=document.createElement('article');card.className='guest-paid-card';
+  const heading=document.createElement('div');heading.className='guest-paid-card-heading';
+  const name=row.cells[0].firstElementChild;name.classList.remove('guest-paid-detail');
+  const amount=document.createElement('strong');amount.textContent=row.cells[4].textContent;
+  heading.append(name,amount);
+  const meta=document.createElement('div');meta.className='guest-paid-card-meta';meta.textContent=[row.cells[1].textContent,row.cells[3].textContent].join(' · ');
+  const actions=row.cells[6].firstElementChild;actions.className='guest-paid-card-actions';
+  const undo=actions.querySelector('[data-bill-action="toggle"]');
+  if(undo){
+   const date=undo.dataset.key.slice(-10),occurrence=billsBetween(date,date).find(o=>o.key===undo.dataset.key);
+   const covered=occurrence&&guestCents(occurrence.bill.amount)>0&&guestBillRemaining(occurrence)===0;
+   undo.textContent=covered?'Covered by debt payments':'↶ Undo';undo.disabled=!!covered;
+  }
+  card.append(heading,meta,actions);return card;
+ }
+
  const options=$('widget-bills').querySelector('[data-widget="bills"]');
  const optionsPosition=options.parentElement;
  toolbar.append(options);
@@ -228,9 +357,10 @@ function initGuestBillControls(){
   searchCount.textContent=query?(matches?matches+(matches===1?' matching bill':' matching bills'):'No matching bills in this view.'):'';
  }
  search.addEventListener('input',filterBills);
- const oldRender=renderBills;renderBills=function(...args){const result=oldRender(...args);for(const row of $('bills-table-body').rows){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;row.dataset.billSearch=(bill.name+' '+bill.category).toLowerCase();['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
+ const oldRender=renderBills;renderBills=function(...args){hidePaid=false;const result=oldRender(...args);const paidRows=[],celebrating=[];for(const row of [...billTable.rows]){const edit=row.querySelector('[data-bill-action="edit"]');if(!edit)continue;const bill=state.bills.find(b=>String(b.id)===edit.dataset.id);if(!bill)continue;row.dataset.billSearch=(bill.name+' '+bill.category).toLowerCase();['','Category','Frequency','Due date','Amount','Status',''].forEach((label,i)=>{if(label)row.cells[i].dataset.label=label});const actions=document.createElement('div');actions.className='guest-bill-actions';while(row.cells[6].firstChild)actions.append(row.cells[6].firstChild);row.cells[6].append(actions);
 const toggle=actions.querySelector('[data-bill-action="toggle"]');
 const paid=toggle?.textContent.trim()==='Undo';
+row.dataset.occurrenceKey=toggle?.dataset.key||'';
 for(let i=0;i<5;i++){
  const detail=document.createElement('span');
  detail.classList.toggle('guest-paid-detail',paid);
@@ -254,7 +384,27 @@ for(const button of actions.querySelectorAll('button')){
  else if(action==='delete'){mark.textContent='✕'}
  button.replaceChildren(mark,document.createTextNode(label));
 }
-}filterBills();return result};
+ if(paid){
+  const effect=guestBillCelebrations.get(row.dataset.occurrenceKey);
+  if(effect&&effect.month===selectedMonth){
+   const notice=document.createElement('span');notice.className='guest-paid-message';notice.textContent='Bill Paid!';status.replaceChildren(notice);
+   status.setAttribute('aria-label','Bill Paid!');
+   if(effect.phase==='glow'||effect.phase==='flight')row.classList.add('guest-paid-glow');
+   if(effect.phase==='flight')row.classList.add('guest-paid-in-flight');
+   celebrating.push({row,index:effect.index});row.remove();
+  }else{paidRows.push(row);row.remove()}
+ }
+}
+ for(const [key,effect] of guestBillCelebrations)if(effect.month!==selectedMonth||!celebrating.some(x=>x.row.dataset.occurrenceKey===key))guestCancelBillCelebration(key);
+ celebrating.sort((a,b)=>a.index-b.index).forEach(({row,index})=>billTable.insertBefore(row,billTable.rows[index]||null));
+ if(!billTable.rows.length){const empty=billTable.insertRow(),cell=empty.insertCell();cell.colSpan=7;cell.textContent=paidRows.length?'All bills for this month are paid.':'No bills for this month.';cell.style.cssText='padding:20px;text-align:center;color:var(--guest-muted,#64748b)'}
+ const list=$('guest-paid-bills-list');list.replaceChildren(...paidRows.map(paidCard));
+ if(!paidRows.length){const empty=document.createElement('p');empty.textContent='No paid bills for this month.';list.append(empty)}
+ $('guest-paid-bills-count').textContent=String(paidRows.length);
+ paidButton.setAttribute('aria-label','Paid Bills, '+paidRows.length+' for selected month');
+ $('guest-paid-bills-month').textContent=$('bills-month-select').selectedOptions[0]?.textContent||'';
+ filterBills();return result};
  preview();renderBills();
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initGuestBillControls,{once:true});else initGuestBillControls();
+
