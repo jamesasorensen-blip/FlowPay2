@@ -7,7 +7,7 @@ def run():
     with sync_playwright() as p:
         browser=p.chromium.launch(channel="chrome",args=["--disable-background-networking"])
         for width in (1280,390):
-            fixture=reset_fixture(legacy=True)
+            fixture=reset_fixture(legacy=False)
             ctx=browser.new_context(viewport={"width":width,"height":860},timezone_id="America/New_York")
             ctx.route("**/*",lambda r:r.abort())
             ctx.route("https://"+BROWSER_HOST+"/**",route_front)
