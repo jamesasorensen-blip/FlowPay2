@@ -13,7 +13,7 @@
     if(!Object.hasOwn(states,code))return {state:'',general:'',local:'',food:'',extra:0};
     return {state:code,general:states[code][1],local:'',food:code==='NC'?2:'',extra:0};
   }
-  function validRates(r){return Object.hasOwn(states,r.state)&&['general','local','food','extra'].every(k=>finite(r[k],0,100))&&Number(r.general)+Number(r.local)<=100;}
+  function validRates(r){return Object.hasOwn(states,r.state)&&finite(r.general,0,100)&&['local','food','extra'].every(k=>r[k]===''||finite(r[k],0,100))&&Number(r.general)+Number(r.local||0)<=100;}
   function calculate(rows,rates){
     let subtotal=0, stateLocal=0, additional=0;let incomplete=false,needsTax=false;
     for(const r of rows){
@@ -152,7 +152,7 @@
       }catch(e){if(current===epoch)status.textContent=e.message;}
       finally{if(current===epoch){saving=false;button.disabled=false;}}
     }
-    $('default').onclick=()=>persist(b=>{const r=rates();if(!validRates(r))throw Error('Choose a state and enter valid general, local, grocery and extra rates (0 when not applicable).');return{book:{...b,shoppingCalculator:r},message:'✓ Default tax state and rates saved.'};},$('default'),$('prefstatus'));
+    $('default').onclick=()=>persist(b=>{const r=rates();if(!validRates(r))throw Error('Choose a state and enter valid rates. Leave unknown local or grocery rates blank; enter 0 when tax does not apply.');return{book:{...b,shoppingCalculator:r},message:'✓ Default tax state and rates saved.'};},$('default'),$('prefstatus'));
     $('save').onclick=()=>persist(b=>{const r=rows();const result=observations(b,r,{store:$('store').value.trim(),date:day(),id:()=>crypto.randomUUID(),now:Date.now()});return{book:result.book,message:result.added?'✓ '+result.added+' price observation(s) saved to Smart Shopping.':'✓ These prices are already recorded.'};},$('save'),$('status'));
     $('scan').onclick=()=>{$('scanpanel').hidden=!$('scanpanel').hidden;};
     $('file').onchange=async()=>{
