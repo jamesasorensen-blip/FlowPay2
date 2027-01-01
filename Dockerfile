@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
 COPY index.html server.js manifest.json icon-192.png icon-512.png guest-fuel-averages.html ./
 COPY private-banking.cjs ./
-COPY scripts/private-banking*.js ./scripts/
+COPY scripts/private-banking*.js scripts/private-shopping-calculator.js scripts/private-shopping-calculator.css ./scripts/
 COPY scripts/build-private-banking-assets.cjs ./scripts/
 COPY scripts/build-guest-demo.mjs scripts/guest-date-format.txt scripts/guest-bill-controls.txt scripts/guest-dashboard-shortcuts.txt scripts/guest-workspace-runtime.txt scripts/guest-sample-workspace.txt scripts/guest-upcoming-paychecks-runtime.txt scripts/guest-tax-center.txt scripts/guest-tax-planning.txt ./scripts/
 COPY scripts/guest-finance-model.txt scripts/guest-finance-ui.txt ./scripts/
@@ -30,7 +30,7 @@ COPY scripts/debt-logos/ ./scripts/debt-logos/
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY --from=build /app/index.html /app/guest-demo.html /app/guest-fuel-averages.html /app/manifest.json /app/icon-192.png /app/icon-512.png /app/server.js /app/private-banking.cjs ./
-COPY --from=build /app/scripts/private-banking.js /app/scripts/private-banking-model.js ./scripts/
+COPY --from=build /app/scripts/private-banking.js /app/scripts/private-banking-model.js /app/scripts/private-shopping-calculator.js /app/scripts/private-shopping-calculator.css ./scripts/
 COPY --from=build /app/.private-banking-assets ./.private-banking-assets
 COPY notification-test.cjs ./
 COPY notification-test ./notification-test
