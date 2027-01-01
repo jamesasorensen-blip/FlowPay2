@@ -32,6 +32,29 @@
     }
     return entry.kind === 'separate';
   }
+  // Display-only filtering; no classifications or decisions are written.
+  function transactionMatchesFilter(tx, entry, budget, filter='all', query='') {
+    const text=[tx.merchant_name,tx.description,tx.category,tx.payment_channel].filter(x=>typeof x==='string').join(' ');
+    const words=normalize(text), matched=validDecision(entry,tx,budget);
+    const bill=matched&&entry.kind==='bill'?budget.bills?.find(b=>String(b.id)===entry.target.split('|')[0]):null;
+    const frequency=normalize(bill?.frequency);
+    const recurring=!!bill&&!!frequency&&!['once','one time','one off','single','none'].includes(frequency);
+    const search=normalize([text,tx.transaction_date,tx.amount,Math.abs(tx.amount).toFixed(2),bill?.name].filter(x=>x!=null).join(' '));
+    const terms=normalize(query).split(' ').filter(Boolean);
+    if(!terms.every(term=>search.includes(term)))return false;
+    switch(filter) {
+      case 'deposit':return tx.amount<0;
+      case 'withdrawal':return tx.amount>0;
+      case 'cash':return tx.amount<0&&/\b(?:cash deposit|atm (?:cash )?deposit|deposit cash)\b/.test(words);
+      case 'mobile':return tx.amount<0&&/\b(?:mobile (?:check )?deposit|remote (?:check )?deposit|mobile deposit)\b/.test(words);
+      case 'reversed':return /\b(?:reversal|reversed|payment reversal|return(?:ed)? payment)\b/.test(words);
+      case 'zelle':return /\bzelle\b/.test(words);
+      case 'venmo':return /\bvenmo\b/.test(words);
+      case 'recurring':return recurring;
+      case 'review':return !tx.pending&&tx.currency==='USD'&&tx.account_id===budget.bankAccountId&&!matched;
+      default:return true;
+    }
+  }
   function automaticMatches(budget, banks) {
     const decisions = latest(budget.bankDecisions);
     const posted = banks.filter(bank => !bank.pending && usd(bank) && bank.account_id === budget.bankAccountId);
@@ -380,7 +403,8 @@
     return {flush,status,report,fits,close(){closed=true;}};
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
-    availableBalanceAccount, availableFunds, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, readWorkspacePages, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
+    availableBalanceAccount, availableFunds, transactionMatchesFilter, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, readWorkspacePages, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;
 })(globalThis);
+
