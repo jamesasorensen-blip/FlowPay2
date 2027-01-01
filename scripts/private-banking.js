@@ -7,6 +7,7 @@
   const auth = window.supabase.createClient(config.auth, config.publishableKey, {
     auth: {storage: sessionStorage, storageKey: dbKey, detectSessionInUrl: false}
   }).auth;
+  const wellsFargoLogo = 'data:image/webp;base64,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';
   const root = document.createElement('section');
   root.id = 'private-banking';
   root.innerHTML = `
@@ -36,21 +37,54 @@
         <div id="private-items"></div>
         <div id="private-accounts"></div>
       </details>
-      <details><summary>Bank transactions and reconciliation</summary><div id="private-transactions"></div></details>
-      <details><summary>Reconciliation history</summary><div id="private-history"></div></details>
+      <div class="private-match-link"><div><strong>Transaction Matching</strong><p>Review bank activity and match payments to your budget.</p></div><button type="button" class="fp-ui-btn" id="private-review-transactions">Review transactions</button></div>
+      <dialog id="private-bank-dialog" aria-labelledby="private-bank-title">
+        <div class="private-dialog-head"><h2 id="private-bank-title">Banking Info</h2><button type="button" class="fp-ui-btn" id="private-bank-close" aria-label="Close Banking Info">✕</button></div>
+        <div id="private-bank-summary"></div>
+        <div id="private-bank-feedback" role="status" aria-live="polite"></div>
+        <section class="private-transaction-section">
+          <h3>Transactions:</h3><p class="private-bank-muted">Match bank payments to bills or other records in your budget.</p>
+          <div class="private-transaction-filters">
+            <label class="private-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" id="private-transaction-search" aria-label="Search transactions" placeholder="Search transactions…"></label>
+            <label class="private-filter"><i class="fa-solid fa-filter" aria-hidden="true"></i><select id="private-transaction-filter" aria-label="Filter transactions"><option value="all">All transactions</option><option value="deposit">Deposits</option><option value="withdrawal">Withdrawals</option><option value="cash">Cash deposits</option><option value="mobile">Mobile deposits</option><option value="reversed">Reversed payments</option><option value="zelle">Zelle</option><option value="venmo">Venmo</option><option value="recurring">Recurring Bills</option><option value="review">Needs Review</option></select></label>
+          </div>
+          <p id="private-transaction-count" class="private-bank-muted" role="status" aria-live="polite"></p><div id="private-transactions"></div>
+        </section>
+      </dialog>
+      <details><summary>Transaction Match History</summary><div id="private-history"></div></details>
       <details><summary>Plaid usage</summary><div id="private-usage"></div></details>
       </details>
     </div>`;
   document.body.prepend(root);
   const field = id => root.querySelector('#private-' + id);
-  window.financeOpenReconciliation = () => {
-    const target = field('transactions').closest('details');
-    document.getElementById('private-banking-tools').open = true;
-    target.open = true;
-    target.querySelector('summary').focus();
-    target.scrollIntoView({block:'start'});
-  };
-  const status = message => { field('status').textContent = message; };
+  // Keep the modal outside the collapsible Banking tools section.
+  field('content').append(field('bank-dialog'));
+  let modalAccountId = null, modalInvoker = null;
+  const bankBar = document.createElement('div');
+  bankBar.id = 'private-institution-bar';
+  bankBar.hidden = true;
+  bankBar.innerHTML = '<span>Institution:</span><span id="private-institution-logo"></span><button type="button" class="fp-ui-btn" id="private-bank-info"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Banking Info <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>';
+  function openBankInfo(review = false) {
+    if (!ready) return;
+    const dialog = field('bank-dialog');
+    modalInvoker = document.activeElement;
+    modalAccountId = dashboardAccount()?.id || null;
+    field('transaction-search').value = '';
+    field('transaction-filter').value = review ? 'review' : 'all';
+    visibleCount = 40;
+    drawBankInfo();
+    drawTransactions(model.latest(state.bankDecisions));
+    field('bank-feedback').textContent = '';
+    if (!dialog.open) dialog.showModal();
+    field('bank-close').focus({preventScroll:true});
+  }
+  field('bank-close').onclick = () => field('bank-dialog').close();
+  field('bank-dialog').addEventListener('click', event => {if(event.target === field('bank-dialog')) {const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close();}});
+  field('bank-dialog').addEventListener('close', () => {if (modalInvoker?.isConnected) modalInvoker.focus({preventScroll:true}); modalInvoker=null;});
+  field('review-transactions').onclick = () => openBankInfo(true);
+  bankBar.querySelector('#private-bank-info').onclick = () => openBankInfo();
+  window.financeOpenReconciliation = () => { openBankInfo(true); };
+  const status = message => { field('status').textContent = message; if(field('bank-dialog').open) field('bank-feedback').textContent=message; };
   const btn = (parent, label, handler) => {
     const node = document.createElement('button');
     node.className = 'fp-ui-btn';
@@ -112,6 +146,14 @@
       if(financeSaving)preservedFinance=state.finance;
     }
     ready = false;
+    if(field('bank-dialog').open)field('bank-dialog').close();
+    field('bank-summary').replaceChildren();
+    field('transactions').replaceChildren();
+    field('history').replaceChildren();
+    field('bank-feedback').textContent='';
+    bankBar.hidden=true;
+    bankBar.querySelector('#private-institution-logo').replaceChildren();
+    modalAccountId=null;
     sessionGeneration++;
     document.querySelector('.flowpay-confirmation[open]')?.close('cancel');
     privateAttachments=false;attachmentCache.clear();
@@ -668,6 +710,7 @@
       !model.validDecision(entry, transactions.get(id), state)).length;
     const unreviewed = [...transactions.values()].filter(tx => tx.account_id === state.bankAccountId &&
       !tx.pending && tx.currency === 'USD' && !model.validDecision(latest.get(tx.id), tx, state)).length;
+    field('review-transactions').textContent='Review transactions'+(unreviewed?' ('+unreviewed+')':'');
     field('estimate').textContent = 'Estimated current balance ' + money(effectiveBalance()) +
       ' · Daily Safe to Spend estimate ' + money(safeBreakdown().safe) +
       (state.manualBalanceAt ? ' · Manual observation ' + guestFormatTimestamp(state.manualBalanceAt) : '') +
@@ -744,11 +787,13 @@
       const actions = document.createElement('div');
       actions.className = 'bank-actions';
       row.append(actions);
-      btn(actions,'Sync transactions', () => void run(async () => {
+      const syncButton = btn(actions,'Sync transactions', () => void run(async () => {
         try { await api('/sync-transactions','POST',{connection_id:item.id}); }
         finally { if (ready) await readBank(); }
         status('Transaction sync finished. Bank balances may still be cached.');
-      })).disabled = !usage.banking_enabled;
+      }));
+      syncButton.disabled = !usage.banking_enabled;
+      syncButton.dataset.bankSync = item.id;
       if (!locked) btn(actions,'Reconnect', () => void run(() => openLink(item.id))).disabled = !usage.banking_enabled;
       if (!locked) btn(actions,'Disconnect', () => void run(async () => {
         if (!(await flowpayConfirm('Disconnect this bank and remove its imported records?'))) return;
@@ -765,6 +810,7 @@
       }));
     }
     drawAccounts(selected);
+    drawBankInfo();
     drawTransactions(latest);
     drawUsage();
     const history = field('history');
@@ -776,7 +822,7 @@
         ({manual:'Matched to manual entry',paycheck:'Matched to paycheck',bill:'Matched to bill',
           separate:'Kept separate',undo:'Match undone',review:'Returned to review'}[entry.kind] || 'Reviewed'));
     }
-    if (!history.childElementCount) line(history,'No reconciliation history yet.');
+    if (!history.childElementCount) line(history,'No transaction match history yet.');
   }
   function format(value, currencyCode) {
     if (value == null) return 'Unavailable';
@@ -800,8 +846,8 @@
       if (a.type !== 'depository' || a.currency !== 'USD') continue;
       if (source?.id === a.id) line(row,'Used for Available Funds. Includes any holds reflected in the stored balance.');
       if (selected?.id === a.id) line(row,'Selected for this budget.');
-      else btn(row,'Use for reconciliation', async () => {
-        if (state.bankAccountId && !(await flowpayConfirm('Switch the reconciliation account? Review open entries before changing accounts.'))) return;
+      else btn(row,'Use for Transaction Matching', async () => {
+        if (state.bankAccountId && !(await flowpayConfirm('Switch the account used for transaction matching? Review open entries before changing accounts.'))) return;
         const before = structuredClone(state);
         if (state.bankAnchor) state.balance = model.cashEstimate(state, transactions);
         delete state.bankAnchor;
@@ -838,6 +884,57 @@
     }));
     if (!usage.live_enabled) line(box,'Paid balance requests are disabled.');
   }
+  function dashboardAccount() {
+    return model.availableBalanceAccount(state, balanceAccounts()) || accounts.find(a=>a.id===state.bankAccountId) ||
+      (accounts.filter(a=>a.type==='depository'&&a.currency==='USD').length===1 ? accounts.find(a=>a.type==='depository'&&a.currency==='USD') : null);
+  }
+  function accountInstitution(account) {return usage?.items?.find(x=>x.id===account?.connection_id);}
+  function institutionLogo(target, name) {
+    target.replaceChildren();
+    if (/^wells fargo(?: bank)?$/i.test(name||'')) {
+      const img=document.createElement('img');img.src=wellsFargoLogo;img.alt='Wells Fargo';img.className='private-wf-logo';target.append(img);
+    } else {target.textContent=name||'Not selected';}
+  }
+  function drawBankInfo() {
+    if(!ready)return;
+    const source=dashboardAccount(), sourceItem=accountInstitution(source);
+    bankBar.hidden=false;
+    institutionLogo(bankBar.querySelector('#private-institution-logo'),sourceItem?.institution_name);
+    const box=field('bank-summary');box.replaceChildren();
+    const account=accounts.find(a=>a.id===modalAccountId)||source||null;
+    modalAccountId=account?.id||null;
+    const item=accountInstitution(account);
+    const info=document.createElement('div');info.className='private-bank-summary-row';box.append(info);
+    const logo=document.createElement('span');logo.className='private-bank-logo';
+    if(item?.institution_name&&/^wells fargo(?: bank)?$/i.test(item.institution_name)){institutionLogo(logo,item.institution_name);info.append(logo);}
+    const detail=document.createElement('div');detail.className='private-bank-detail';info.append(detail);
+    const heading=document.createElement('div');heading.className='private-bank-heading';detail.append(heading);
+    const name=document.createElement('strong');name.textContent=item?.institution_name||'No bank selected';heading.append(name);
+    const badge=document.createElement('span');badge.className='private-connection-status';heading.append(badge);
+    const blocked=!item||!!item.sync_suspended||['ITEM_LOGIN_REQUIRED','INVALID_ACCESS_TOKEN','USER_ACCOUNT_REVOKED','USER_PERMISSION_REVOKED','ITEM_NOT_FOUND'].includes(item.last_error_code);
+    const waiting=!blocked&&(financialOnly||!usage?.banking_enabled||!item.verified_institution||!item.last_synced_at||item.sync_pending||item.last_error_code==='SYNC_UNAVAILABLE');
+    badge.textContent=blocked?'✕ Disconnected':waiting?'! Updates paused or pending':'✓ Connected';
+    badge.dataset.status=blocked?'disconnected':waiting?'pending':'connected';
+    if(account) {
+      const subtype=account.subtype||account.type||'Account';
+      const label=subtype.charAt(0).toUpperCase()+subtype.slice(1);
+      line(detail,account.name+(account.mask?' ...'+account.mask:'')+' ('+label+(label.toLowerCase().endsWith('account')?'':' Account')+')');
+      const timestamp=guestFormatDatabaseTimestamp(account.balance_source==='plaid_live'?account.balance_retrieved_at:account.balance_updated_at);
+      line(detail,'Last retrieved by FlowPay: '+(timestamp||'Not available')).className='private-bank-muted';
+    } else line(detail,'Connect or select a bank account in Banking tools.').className='private-bank-muted';
+    const sync=Array.from(field('items').querySelectorAll('[data-bank-sync]')).find(b=>b.dataset.bankSync===item?.id);
+    if(sync&&!blocked&&!financialOnly)btn(info,'Sync transactions',()=>{field('bank-feedback').textContent='Syncing transactions…';sync.click();}).disabled=sync.disabled;
+    if(accounts.length>1){
+      const label=document.createElement('label');label.className='private-bank-account-picker';label.textContent='Account ';
+      const select=document.createElement('select');select.setAttribute('aria-label','Bank account');
+      for(const a of accounts)select.add(new Option(a.name+(a.mask?' ...'+a.mask:''),a.id));
+      select.value=modalAccountId||'';label.append(select);box.append(label);
+      select.onchange=()=>{modalAccountId=select.value;visibleCount=40;drawBankInfo();drawTransactions(model.latest(state.bankDecisions));};
+    }
+  }
+  const filterTransactions=()=>{visibleCount=40;drawTransactions(model.latest(state.bankDecisions));};
+  field('transaction-search').addEventListener('input',filterTransactions);
+  field('transaction-filter').addEventListener('change',filterTransactions);
   function drawTransactions(latest) {
     const classifications=window.financeBankClassifications?.(state);
     const box = field('transactions');
@@ -846,22 +943,33 @@
       if (transactions.has(id) || entry.kind === 'undo') continue;
       const row = document.createElement('article');
       box.append(row);
-      line(row,'A previously reconciled transaction is unavailable or was removed. Its adjustment is paused.');
+      line(row,'A previously matched transaction is unavailable or was removed. Its adjustment is paused.');
       btn(row,'Dismiss old match', () => saveDecision({bankId:id,kind:'undo'}));
     }
-    for (const tx of [...transactions.values()].slice(0,visibleCount)) {
+    const filter = field('transaction-filter').value, query=field('transaction-search').value;
+    const filtered=[...transactions.values()].filter(tx=>(!modalAccountId||tx.account_id===modalAccountId)&&model.transactionMatchesFilter(tx,latest.get(tx.id),state,filter,query));
+    field('transaction-count').textContent=filtered.length+' transaction'+(filtered.length===1?'':'s');
+    for (const tx of filtered.slice(0,visibleCount)) {
       const row = document.createElement('article');
       box.append(row);
-      line(row,(tx.merchant_name || tx.description || 'Transaction') + ' · ' + format(-tx.amount,tx.currency) +
-        ' · ' + guestFormatDate(tx.transaction_date) + (tx.pending ? ' · Pending' : ' · Posted'));
+      row.className='private-transaction-row';
+      const header=document.createElement('div');header.className='private-transaction-row-head';row.append(header);
+      const icon=document.createElement('span');icon.className='private-transaction-icon';icon.dataset.inflow=String(tx.amount<0);
+      icon.innerHTML=tx.amount<0?'<i class="fa-solid fa-arrow-down" aria-hidden="true"></i>':'<i class="fa-solid fa-arrow-up" aria-hidden="true"></i>';header.append(icon);
+      const desc=document.createElement('div');desc.className='private-transaction-desc';header.append(desc);
+      const title=document.createElement('strong');title.textContent=tx.merchant_name||tx.description||'Transaction';desc.append(title);
+      line(desc,guestFormatDate(tx.transaction_date)+(tx.pending?' · Pending':' · Posted')+(tx.description&&tx.description!==tx.merchant_name?' · '+tx.description:'')).className='private-bank-muted';
+      const amount=document.createElement('strong');amount.className='private-transaction-amount';amount.dataset.inflow=String(tx.amount<0);
+      amount.textContent=(tx.amount<0?'+':tx.amount>0?'−':'')+format(Math.abs(tx.amount),tx.currency);header.append(amount);
       const match=latest.get(tx.id);
       const key=match?.kind==='manual'?'m:'+match.target:'b:'+tx.id;
       const classification=window.financeBankInflowLabel?.(tx,classifications?.get(key));
       if(classification)line(row,classification);
       const entry = latest.get(tx.id);
       if (model.validDecision(entry,tx,state)) {
-        line(row,entry.kind === 'separate' ? 'Kept separate' : 'Matched to '+entry.kind);
-        btn(row,'Undo', () => saveDecision({bankId:tx.id,kind:'undo'}));
+        const bill=entry.kind==='bill'?state.bills?.find(b=>String(b.id)===entry.target.split('|')[0]):null;
+        line(row,entry.kind === 'separate' ? 'Kept separate' : '✓ Matched to '+(bill?.name||entry.kind)).className='private-match-status';
+        btn(row,'Undo match', () => saveDecision({bankId:tx.id,kind:'undo'}));
       } else if (!tx.pending && tx.currency === 'USD' && tx.account_id === state.bankAccountId) {
         if (entry && entry.kind !== 'undo') line(row,'Transaction changed. Review this match again.');
         const controls = document.createElement('details');
@@ -874,14 +982,14 @@
         });
       }
     }
-    if (transactions.size > visibleCount) btn(box,'Show older transactions', () => {
+    if (filtered.length > visibleCount) btn(box,'Show older transactions', () => {
       visibleCount += 40; drawTransactions(latest);
     });
-    if (!transactions.size) line(box,'No transactions imported yet.');
+    if (!filtered.length) line(box,transactions.size?'No transactions match this search.':'No transactions imported yet.').className='private-bank-empty';
   }
   function reconciliationForm(box, tx, latest) {
     const form = document.createElement('form');
-    form.innerHTML = '<label>Record <select name="target" required></select></label><label>Effect on this estimate <select name="cash" required><option value="">Choose an option</option><option value="included">Already included in the balance</option><option value="apply">Apply the amount to the balance</option></select></label><button class="fp-ui-btn">Confirm</button>';
+    form.innerHTML = '<label>Record <select name="target" required></select></label><label>Effect on this estimate <select name="cash" required><option value="">Choose an option</option><option value="included">Already included in the balance</option><option value="apply">Apply the amount to the balance</option></select></label><button class="fp-ui-btn">Confirm match</button>';
     box.append(form);
     if (financialOnly) {
       form.elements.cash.value = 'included';
@@ -934,6 +1042,8 @@
       if(config.preview)indicator.title='Fictional saves persist while the preview service is running and can reset on restart.';
 
     }
+    const balanceSource=document.getElementById('flowpay-balance-source');
+    balanceSource?.parentElement?.parentElement?.append(bankBar);
     const banner = document.getElementById('guest-banner');
     const heading = banner.querySelector('strong');
     const panel = document.createElement('details');
@@ -952,3 +1062,4 @@
     void run(authorize);
   });
 })();
+
