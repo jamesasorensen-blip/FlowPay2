@@ -1,0 +1,58 @@
+"""Synthetic dashboard test; no production requests."""
+import json,base64,re
+from playwright.sync_api import sync_playwright,expect
+from private_browser_persistence import reset_fixture,fixture_state,route_front,make_worker_router,auth_stub,wait_ready,BROWSER_HOST,API_HOST
+KEY="flowpay_guest_v2:smart-shopping-v1"
+def run():
+    with sync_playwright() as p:
+        browser=p.chromium.launch(channel="chrome",args=["--disable-background-networking"])
+        for width in (1280,390):
+            fixture=reset_fixture(legacy=True)
+            ctx=browser.new_context(viewport={"width":width,"height":860},timezone_id="America/New_York")
+            ctx.route("**/*",lambda r:r.abort())
+            ctx.route("https://"+BROWSER_HOST+"/**",route_front)
+            ctx.route("https://"+BROWSER_HOST+"/private-assets/supabase.js",lambda r:r.fulfill(status=200,content_type="text/javascript",body=auth_stub(fixture["token"])))
+            ctx.route("https://"+API_HOST+"/**",make_worker_router([],{}))
+            ctx.add_init_script("window.TextDetector=class {async detect(){return [{rawValue:'Synthetic cereal'},{rawValue:'$3.49'}]}};")
+            page=ctx.new_page();errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.goto("https://"+BROWSER_HOST+"/private-banking",wait_until="domcontentloaded")
+            wait_ready(page)
+            page.evaluate("switchPage('dashboard')")
+            expect(page.locator("#private-shop-open")).to_be_visible()
+            page.locator("#private-shop-open").click()
+            panel=page.locator("#private-shop-calculator")
+            def f(name):return panel.locator('[data-shop="'+name+'"]')
+            expect(panel).to_be_visible()
+            expect(f("safe")).not_to_have_text("Unavailable")
+            assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            f("state").select_option("NC")
+            expect(f("general")).to_have_value("4.75");expect(f("food")).to_have_value("2")
+            f("local").fill("2");f("default").click()
+            expect(f("prefstatus")).to_contain_text("saved.",timeout=15000)
+            f("store").fill("Synthetic Market")
+            f("scan").click()
+            f("file").set_input_files({"name":"label.png","mimeType":"image/png","buffer":base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2XcAAAAASUVORK5CYII=")})
+            expect(f("scanprice")).to_have_value("3.49",timeout=10000)
+            expect(f("scanname")).to_have_value("Synthetic cereal")
+            f("scanadd").click()
+            f("items").locator("[data-cell=price]").fill("10000")
+            expect(f("safe")).to_have_class(re.compile("ps-danger"))
+            expect(f("warningtitle")).to_contain_text("Budget at risk")
+            f("items").locator("[data-cell=price]").fill("3.49")
+            f("min").click();expect(panel).not_to_be_visible()
+            page.locator("#private-shop-dock").click();expect(panel).to_be_visible()
+            expect(f("store")).to_have_value("Synthetic Market")
+            f("save").click();expect(f("status")).to_contain_text("saved to Smart Shopping",timeout=15000)
+            book=json.loads(fixture_state()["records"][KEY])
+            product=next(p for p in book["products"] if p["name"]=="Synthetic cereal")
+            assert any(q["product"]==product["id"] and q["price"]==349 and q["kind"]=="Advertised" for q in book["quotes"])
+            page.reload(wait_until="domcontentloaded");wait_ready(page)
+            page.evaluate("switchPage('dashboard')")
+            page.locator("#private-shop-open").click()
+            expect(f("state")).to_have_value("NC");expect(f("local")).to_have_value("2")
+            assert not errors,errors
+            ctx.close()
+            print("Shopping calculator browser passed:",width,flush=True)
+        browser.close()
+if __name__=="__main__":run()
