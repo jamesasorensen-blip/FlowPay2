@@ -450,34 +450,148 @@ if(legacyLegend<0||forecastStart<0) throw new Error('Guest calendar details sour
 html=html.slice(0,legacyLegend)+html.slice(forecastStart);
 html=html.replace(/^ .*calInfo\.textContent='Select a day to see its bills and income\.'.*$/gm,'');
 html=replaceOnce(html,"bind('calendar-month-select','change',e=>{calendarMonth=e.target.value;renderCalendar()});bind('financial-calendar-grid','click',e=>{const c=e.target.closest('[data-calendar-date]');if(c)openDate(c.dataset.calendarDate)});",'');
-html=replaceOnce(html,'forecast.replaceChildren();',
-  "const wasExpanded=forecast.querySelector('details')?.open??false;forecast.replaceChildren();");
+// Read the existing forecast without changing the budget or storage.
+const forecastPatchStart=html.indexOf(" const refresh=()=>{",html.indexOf("const forecast=make('section')"));
+const forecastPatchEnd=html.indexOf(" const chartControls=$('fp-chart-controls');",forecastPatchStart);
+if(forecastPatchStart<0||forecastPatchEnd<0)throw new Error('Forecast presentation source changed');
+html=html.slice(0,forecastPatchStart)+String.raw`
+ const refresh=()=>{
+  const wasExpanded=forecast.querySelector('details')?.open??false;
+  const compareFocused=forecast.querySelector('.fp3-compare')===document.activeElement;
+  forecast.replaceChildren();
+  try{
+   const days=Number(window.flowpayChartDays)||60,start=day(),end=plusDays(start,days);
+   const {series:data,ins,outs}=projected(start,end);
+   if(!data.length)throw new Error('Forecast is empty');
+   const low=data.reduce((a,b)=>b.balance<a.balance?b:a,data[0]);
+   const negatives=data.filter(d=>d.balance<0),ending=data.at(-1).balance,potential=potentialIncomeThrough(end);
+   const box=(tag,cls,text)=>{const el=make(tag,text);el.className=cls;return el};
+   const metric=(label,value,kind='')=>{
+    const el=box('div','fp3-metric '+kind);
+    el.append(box('span','fp3-metric-label',label),box('strong','fp3-metric-value',value));return el;
+   };
+   const header=box('div','fp3-title-row');
+   header.append(box('h2','fp3-title','Financial Forecast'),box('span','fp3-period','Next '+days+' days'));forecast.append(header);
+   const hero=box('div','fp3-hero');
+   hero.append(box('span','fp3-overline','Projected ending balance'));
+   const heroValue=box('div','fp3-ending '+(ending<0?'fp3-hero-negative':'fp3-hero-positive'),money(ending));
+   heroValue.id='fp3-ending-balance';hero.append(heroValue);
+   const description=box('p','fp3-description','Based on expected income and scheduled expenses. Potential income is excluded.');
+   description.id='guest-forecast-description';hero.append(description);
+   const overview=box('div','fp3-metrics');
+   overview.append(metric('Starting balance',money(effectiveBalance())),metric('Scheduled expenses',money(outs)),metric('Expected income',money(ins),'fp3-expected'),metric('Potential income',money(potential),'fp3-potential'));
+   hero.append(overview);forecast.append(hero);
+   const status=box('div','fp3-status '+(negatives.length?'fp3-status-danger':'fp3-status-good'));
+   status.append(box('h3','fp3-status-title',negatives.length?'Projected cash shortfall':'Projected expenses covered'));
+   if(negatives.length){
+    const first=negatives[0];
+    status.append(box('p','fp3-status-message','Your projected balance falls below $0 starting '+formatDate(first.date)+'.'));
+    const reason=box('p','fp3-reason');
+    const prior=first===data[0]?effectiveBalance():data[data.indexOf(first)-1].balance;
+    if(prior<0)reason.textContent='Your starting balance is already below $0. Scheduled income and expenses determine the balance ahead.';
+    else {
+     const due=guestOpenBills(first.date).filter(o=>(o.date<start?start:o.date)===first.date)
+      .map(o=>({name:String(o.bill.name||'Scheduled bill'),amount:guestBillRemaining(o)/100})).filter(o=>o.amount>0).sort((a,b)=>b.amount-a.amount);
+     const labels=due.slice(0,3).map(o=>o.name+' ('+money(o.amount)+')');
+     reason.textContent='On that date, '+money(first.out)+' in scheduled expenses and '+money(first.in)+' in expected income leave a '+money(Math.abs(first.balance))+' shortfall.'+(labels.length?' Bills due: '+labels.join(', ')+(due.length>3?' and '+(due.length-3)+' more':'')+'.':'');
+    }
+    status.append(reason);
+   }else status.append(box('p','fp3-status-message','The projected balance stays at or above $0 throughout this forecast.'));
+   const stats=box('div','fp3-status-stats');
+   stats.append(metric('Days below $0',String(negatives.length)),metric('Lowest projected balance',money(low.balance)),metric('Lowest-balance date',formatDate(low.date)));
+   status.append(stats);forecast.append(status);
+   const scenario=box('div','fp3-scenario');
+   scenario.append(box('h3','fp3-scenario-title','Potential income impact'));
+   if(potential>0){
+    const withPotential=projected(start,end,p=>guestIncomeProjection(p)||p.status==='potential').series.at(-1).balance;
+    scenario.append(box('p','fp3-scenario-copy','If all potential paychecks within this period arrive as entered:'));
+    const scenarioRow=box('div','fp3-scenario-row');
+    scenarioRow.append(metric('Ending balance with potential income',money(withPotential),withPotential<0?'fp3-scenario-negative':'fp3-scenario-positive'),metric('Improvement',money(potential),'fp3-scenario-positive'));
+    scenario.append(scenarioRow);
+    const compare=box('button','fp3-compare',window.flowpayForecastCompare?'Hide potential-income line':'Compare on chart');
+    compare.type='button';compare.setAttribute('aria-pressed',String(!!window.flowpayForecastCompare));
+    compare.addEventListener('click',()=>{window.flowpayForecastCompare=!window.flowpayForecastCompare;renderChart();});
+    scenario.append(compare);
+   }else scenario.append(box('p','fp3-scenario-copy','No potential income is recorded within the selected period.'));
+   forecast.append(scenario);
+   const details=make('details');details.open=wasExpanded;details.className='fp3-details';
+   details.append(make('summary','View daily forecast details'));
+   const table=make('table');table.className='fp3-table';
+   const head=make('thead');const tr=make('tr');
+   for(const title of ['Date','Expected income','Scheduled expenses','Projected balance']){const th=make('th',title);th.scope='col';tr.append(th)}head.append(tr);table.append(head);
+   const body=make('tbody');
+   for(const d of data){
+    const row=make('tr');for(const val of [formatDate(d.date),money(d.in),money(d.out),money(d.balance)])row.append(make('td',val));
+    if(d.balance<0)row.lastElementChild.className='fp3-deficit';body.append(row);
+   }
+   table.append(body);const scroll=box('div','fp3-table-scroll');scroll.append(table);details.append(scroll);forecast.append(details);
+   if(compareFocused)forecast.querySelector('.fp3-compare')?.focus({preventScroll:true});
+  }catch{forecast.append(make('p','Forecast details will appear when your financial data loads.'))}
+ };
+`+html.slice(forecastPatchEnd);
 html=replaceOnce(html,"document.querySelectorAll('[data-page=\"projection\"]').forEach(btn=>btn.addEventListener('click',()=>queueMicrotask(refresh)));",
   `const switchWithForecast=switchPage;
    switchPage=function(page){const result=switchWithForecast(page);if(page==='projection')queueMicrotask(refresh);return result;};
+   const chartWithForecast=renderChart;
+   renderChart=function(...args){const result=chartWithForecast(...args);refresh();return result;};
    document.addEventListener('guest-budget-loaded',()=>queueMicrotask(refresh));`);
-html=replaceOnce(html,'const data=projected(day(),plusDays(day(),days)).series;',
-  'const start=day(),end=plusDays(start,days);const {series:data,ins}=projected(start,end);');
-html=replaceOnce(html,"forecast.append(heading);",`forecast.append(heading);
-   const overview=make('div');overview.className='fp3-stat-row';
-   for(const [label,value] of [
-    ['Starting balance',money(effectiveBalance())],
-    ['Expected income',money(ins)],
-    ['Potential income',money(potentialIncomeThrough(end))],
-    ['Projected ending balance',money(data.at(-1).balance)]
-   ]){
-    const item=make('span');item.append(document.createTextNode(label+' '),make('strong',value));overview.append(item);
-   }
-   const description=make('p','The projected balance includes expected income and remaining scheduled bills. Potential income is shown separately. Open daily forecast details for exact values.');
-   description.id='guest-forecast-description';
-   forecast.append(overview,description);
-  `);
-html=replaceOnce(html,"const details=make('details');details.style.marginTop='12px';",
-  "const details=make('details');details.open=wasExpanded;details.style.marginTop='12px';");
-html=replaceOnce(html,"['Date','Income','Bills','Balance']",
-  "['Date','Expected income','Bills due','Projected balance']");
-html=replaceOnce(html,'table.append(body);details.append(table);forecast.append(details);',
-  "table.append(body);const scroll=make('div');scroll.className='overflow-x-auto';scroll.append(table);details.append(scroll);forecast.append(details);");
+html=replaceOnce(html,'#fp3-forecast-info summary{cursor:pointer;font-size:13px;font-weight:700}',String.raw`
+#fp3-forecast-info{display:grid;gap:14px;padding:16px;background:#fff;border-color:#e2e8f0;color:#172033;min-width:0}
+.dark #fp3-forecast-info{background:#111827;color:#f1f5f9;border-color:#39455c}
+.fp3-title-row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.fp3-title{font-size:19px;font-weight:800;margin:0;letter-spacing:-.025em}
+.fp3-period{font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;background:#eef2ff;color:#4338ca}
+.dark .fp3-period{background:#312e81;color:#e0e7ff}
+.fp3-hero{background:#202d52;color:#f8fafc;border-radius:15px;padding:18px;min-width:0}
+.fp3-overline{font-size:13px;color:#dbe4f5;font-weight:600}
+.fp3-ending{font-size:clamp(26px,4vw,40px);font-weight:850;line-height:1.2;letter-spacing:-.035em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin-top:4px}
+.fp3-hero-negative{color:#fda4af}.fp3-hero-positive{color:#a7f3d0}
+.fp3-description{font-size:12px;line-height:1.5;color:#d6dfef;margin:7px 0 13px}
+.fp3-metrics{border-top:1px solid #526084;padding-top:14px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.fp3-metric{min-width:0;display:grid;gap:3px;align-content:start}
+.fp3-metric-label{font-size:12px;line-height:1.4;overflow-wrap:anywhere;font-weight:500}
+.fp3-metric-value{font-size:18px;font-weight:800;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.fp3-hero .fp3-metric-label{color:#dbe4f5}
+.fp3-hero .fp3-expected .fp3-metric-value{color:#a7f3d0}.fp3-hero .fp3-potential .fp3-metric-value{color:#ddd6fe}
+.fp3-status{border:1px solid;border-radius:13px;padding:14px;min-width:0}
+.fp3-status-danger{background:#fff1f2;color:#9f1239;border-color:#fecdd3}
+.fp3-status-good{background:#ecfdf5;color:#065f46;border-color:#a7f3d0}
+.dark .fp3-status-danger{background:#3c1928;color:#fecdd3;border-color:#9f1239}
+.dark .fp3-status-good{background:#073b30;color:#a7f3d0;border-color:#047857}
+.fp3-status-title{font-weight:800;font-size:16px;margin:0 0 6px}
+.fp3-status-message{font-size:13px;font-weight:650;margin:0;line-height:1.5}
+.fp3-reason{font-size:12px;line-height:1.55;margin-top:8px;overflow-wrap:anywhere}
+.fp3-status-stats{margin-top:12px;padding-top:12px;border-top:1px solid currentColor;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fp3-scenario{border:1px solid #e2e8f0;border-radius:13px;padding:14px;min-width:0;background:#f8fafc}
+.dark .fp3-scenario{background:#1e293b;border-color:#475569}
+.fp3-scenario-title{font-size:15px;font-weight:800;margin:0}
+.fp3-scenario-copy{font-size:12px;line-height:1.5;margin:5px 0 0;color:#475569}
+.dark .fp3-scenario-copy{color:#cbd5e1}
+.fp3-scenario-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin:12px 0}
+.fp3-scenario-negative .fp3-metric-value,.fp3-deficit{color:#be123c;font-weight:750}
+.fp3-scenario-positive .fp3-metric-value{color:#047857}
+.dark .fp3-scenario-negative .fp3-metric-value,.dark .fp3-deficit{color:#fda4af}.dark .fp3-scenario-positive .fp3-metric-value{color:#a7f3d0}
+.fp3-compare{font-size:12px;font-weight:750;color:#4338ca;background:#eef2ff;padding:8px 12px;border-radius:8px;border:1px solid #c7d2fe;cursor:pointer}
+.fp3-compare[aria-pressed=true]{background:#4338ca;color:white;border-color:#4338ca}
+.dark .fp3-compare{background:#312e81;color:#e0e7ff;border-color:#818cf8}
+.dark .fp3-compare[aria-pressed=true]{background:#6366f1;color:#fff}
+.fp3-compare:focus-visible,#fp3-forecast-info summary:focus-visible{outline:2px solid #6366f1;outline-offset:3px}
+.fp3-details{border:1px solid #e2e8f0;border-radius:10px;padding:11px 12px;min-width:0}
+.dark .fp3-details{border-color:#475569}
+#fp3-forecast-info summary{cursor:pointer;font-size:13px;font-weight:750}
+.fp3-table-scroll{overflow-x:auto;max-width:100%}
+.fp3-table{font-variant-numeric:tabular-nums}
+.fp3-table th,.fp3-table td{white-space:nowrap}
+.fp3-table th:not(:first-child),.fp3-table td:not(:first-child){text-align:right}
+@media(max-width:800px){.fp3-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){#fp3-forecast-info{padding:11px;gap:11px}.fp3-hero{padding:14px}.fp3-status-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.fp3-status-stats .fp3-metric:last-child{grid-column:1/-1}.fp3-metric-value{font-size:16px}.fp3-scenario-row{grid-template-columns:minmax(0,1fr)}}
+`);
+html=replaceOnce(html,"borderColor:'#6366f1',backgroundColor:'rgba(99,102,241,.18)',fill:true,tension:.2,pointRadius:0,pointHoverRadius:5,segment:{borderColor:ctx=>ctx.p1.parsed.y<0?'#e11d48':'#6366f1'}",
+ "borderColor:ctx=>ctx.parsed?.y<0?'#e11d48':'#059669',backgroundColor:ctx=>ctx.parsed?.y<0?'rgba(225,29,72,.36)':'rgba(5,150,105,.25)',fill:chartType==='line'?{target:'origin',above:'rgba(5,150,105,.14)',below:'rgba(225,29,72,.12)'}:false,tension:.2,pointRadius:0,pointHoverRadius:5,segment:{borderColor:ctx=>ctx.p1.parsed.y<0?'#e11d48':'#059669'}");
+html=replaceOnce(html,"segment:{borderColor:ctx=>ctx.p1.parsed.y<0?'#e11d48':'#059669'}}]",
+ "segment:{borderColor:ctx=>ctx.p1.parsed.y<0?'#e11d48':'#059669'}},...(window.flowpayForecastCompare&&potentialIncomeThrough(end)>0?[{type:'line',label:'With potential income',data:projected(day(),end,p=>guestIncomeProjection(p)||p.status==='potential').series.map(x=>x.balance),borderColor:'#8b5cf6',backgroundColor:'transparent',borderDash:[6,4],fill:false,tension:.2,pointRadius:0,pointHoverRadius:5}]:[])]");
+html=replaceOnce(html,"label:context=>'Projected balance: '+money(context.parsed.y)","label:context=>context.dataset.label+': '+money(context.parsed.y)");
+html=replaceOnce(html,"['Income: '+money(item.in),'Bills: '+money(item.out)]","['Expected income: '+money(item.in),'Scheduled expenses: '+money(item.out)]");
 html=replaceOnce(html,
   '<span class="text-xs font-semibold uppercase tracking-wider text-emerald-600">Target Savings Goal</span>',
   '<h2 id="guest-savings-goal-heading" tabindex="-1" class="text-sm font-semibold text-slate-700 dark:text-slate-200">Savings goal</h2>');
