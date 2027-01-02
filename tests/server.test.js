@@ -111,6 +111,15 @@ test('private Web Service serves only the banking entry, OAuth return, allowlist
   assert.match(page.headers['content-security-policy'],/script-src 'self' 'nonce-/);
   assert.notEqual(page.headers['content-security-policy'],(await request('/private-banking')).headers['content-security-policy']);
   assert.equal((await request('/healthz','localhost')).status,204);
+
+  const release = await request('/flowpay-version.json');
+  assert.equal(release.status,200);
+  assert.equal(release.headers['cache-control'],'no-store');
+  const marker=page.body.match(/<meta name="flowpay-build" content="([a-f0-9]{64})">/)[1];
+  assert.deepEqual(JSON.parse(release.body),{version:marker});
+  assert.equal((await request('/flowpay-version.json','guest.example')).status,404);
+  assert.equal((await request('/flowpay-version.json',host,'POST')).status,404);
+
   for (const file of ['/private-banking.js','/private-banking-model.js','/private-assets/chart.js','/private-assets/supabase.js',
     '/private-assets/css/tailwind.css','/private-assets/css/icons.css','/private-assets/webfonts/fa-solid-900.woff2']) {
     const response = await request(file);

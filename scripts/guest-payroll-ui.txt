@@ -314,7 +314,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       $('guest-paycheck-totals').hidden=false;
       preview.dataset.result=result.net>0?'positive':result.net<0?'negative':'zero';
       breakdown.hidden=false;
-      submit.disabled=result.net<=0;
+      submit.disabled=result.net<=0||form.dataset.paycheckSaving==='true';
       const filing=fields.filing.selectedOptions[0].textContent.toLowerCase();
       const assumptions=[
         year+' withholding · '+model.periods[input.frequency]+' pay periods per year.',

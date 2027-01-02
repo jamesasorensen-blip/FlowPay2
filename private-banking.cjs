@@ -1,6 +1,6 @@
 'use strict';
 const {readFileSync} = require('node:fs');
-const {randomBytes} = require('node:crypto');
+const {randomBytes,createHash} = require('node:crypto');
 const path = require('node:path');
 
 function configurePrivateBanking(env) {
@@ -231,9 +231,15 @@ function configurePrivateBanking(env) {
   shortcut('Tax Center', taxIcon);
   shortcut('2026 Refund Estimate', refundIcon);
   shortcut('Open Future Paycheck Calculator', '<i class="fa-solid fa-calculator" aria-hidden="true"></i>');
+  const buildVersion=createHash('sha256').update(html)
+    .update(readFileSync(path.join(__dirname,'scripts/private-banking.js')))
+    .update(readFileSync(path.join(__dirname,'scripts/private-banking-model.js')))
+    .update(readFileSync(path.join(__dirname,'server.js'))).digest('hex');
+  html=html.replace(/(<meta name="flowpay-build" content=")[a-f0-9]{64}(")/,(_,a,b)=>a+buildVersion+b);
   return {
     frontend,
     html,
+    buildVersion,
     document() {
       const nonce = randomBytes(18).toString('base64');
       return {
@@ -246,7 +252,7 @@ function configurePrivateBanking(env) {
           "img-src 'self' data:",
           "manifest-src 'self'",
           "frame-src https://cdn.plaid.com",
-          `connect-src ${api} ${auth} https://production.plaid.com`,
+          `connect-src ${api} ${auth} https://production.plaid.com ${frontend}/flowpay-version.json`,
           "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'", "object-src 'none'"
         ].join('; ')
       };

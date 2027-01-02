@@ -35,9 +35,11 @@ test('private UI is explicitly staging-only and compiled separately from the gue
   const page = configure(config);
   const {html,csp} = page.document();
   assert.match(csp,/connect-src https:\/\/worker\.example https:\/\/staging\.supabase\.co https:\/\/production\.plaid\.com/);
+  assert.match(csp,/connect-src [^;]+ https:\/\/guest-staging\.example\/flowpay-version\.json;/);
   assert.match(csp,/script-src 'self' 'nonce-[^']+' https:\/\/cdn\.plaid\.com\/link\/v2\/stable\/link-initialize\.js;/);
   assert.match(csp,/frame-src https:\/\/cdn\.plaid\.com;/);
   assert.match(csp,/frame-ancestors 'none'/);
+  assert.doesNotMatch(csp,/connect-src[^;]*'self'/);
   assert.doesNotMatch(csp,/unsafe-eval|\*\.plaid\.com|script-src[^;]*unsafe-inline/);
   assert.notEqual(page.document().csp,csp);
   assert.doesNotMatch(html,/http-equiv="Content-Security-Policy"|guest-fuel-averages\.html|tailwind\.config/);

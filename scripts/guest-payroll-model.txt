@@ -20,6 +20,24 @@ const guestPayroll = (() => {
     additionalMedicareThreshold:20000000, additionalMedicareRate:.009,
     supplementalThreshold:100000000, supplementalRate:.22, excessSupplementalRate:.37,
     states:{NC:{rate:.0409,standard:1275000,head:1912500,allowance:250000}}
+  },2027:{
+    // IRS Pub. 15-T (2027), Worksheet 1A and page 12; SSA 2027 taxable maximum;
+    // NC-30 (2027), annualized withholding method (3.59%, not the income tax rate).
+    offsets:{joint:12900,single:8600,head:8600},
+    standard:{
+      joint:[[0,0,0],[20300,0,.10],[45900,2560,.12],[124350,11974,.22],[238550,37098,.24],[436950,84714,.32],[549400,120698,.35],[813950,213290.50,.37]],
+      single:[[0,0,0],[8000,0,.10],[20800,1280,.12],[60025,5987,.22],[117125,18549,.24],[216325,42357,.32],[272550,60349,.35],[669375,199237.75,.37]],
+      head:[[0,0,0],[16325,0,.10],[34575,1825,.12],[85975,7993,.22],[125425,16672,.24],[224625,40480,.32],[280875,58480,.35],[677675,197360,.37]]
+    },
+    multiple:{
+      joint:[[0,0,0],[16600,0,.10],[29400,1280,.12],[68625,5987,.22],[125725,18549,.24],[224925,42357,.32],[281150,60349,.35],[413425,106645.25,.37]],
+      single:[[0,0,0],[8300,0,.10],[14700,640,.12],[34313,2993.50,.22],[62863,9274.50,.24],[112463,21178.50,.32],[140575,30174.50,.35],[338988,99618.88,.37]],
+      head:[[0,0,0],[12463,0,.10],[21588,912.50,.12],[47288,3996.50,.22],[67013,8336,.24],[116613,20240,.32],[144738,29240,.35],[343138,98680,.37]]
+    },
+    socialSecurityLimit:19230000,socialSecurityRate:.062,medicareRate:.0145,
+    additionalMedicareThreshold:20000000,additionalMedicareRate:.009,
+    supplementalThreshold:100000000,supplementalRate:.22,excessSupplementalRate:.37,
+    states:{NC:{rate:.0359,standard:1275000,head:1912500,allowance:250000}}
   }};
   const round = value => Math.round(value+Number.EPSILON*Math.max(1,Math.abs(value)));
   const cents = dollars => round(dollars*100);
@@ -98,7 +116,7 @@ const guestPayroll = (() => {
   }
   function calculate(input) {
     const rules=yearRules[input.year],count=periods[input.frequency];
-    if(!Object.hasOwn(yearRules,input.year))throw Error('Official withholding is available for 2026 pay dates only.');
+    if(!Object.hasOwn(yearRules,input.year))throw Error('Withholding estimates support 2026 and 2027 pay dates. For other years, enter known take-home pay using Add Paycheck.');
     if(!Object.hasOwn(periods,input.frequency))throw Error('Choose a pay frequency.');
     const regular=dollars(input.regular,'regular wages'),supplemental=dollars(input.supplemental??0,'supplemental wages');
     const gross=regular+supplemental;

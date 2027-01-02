@@ -1,0 +1,60 @@
+// Only release metadata is loaded. Guest financial records never leave this browser.
+document.addEventListener('DOMContentLoaded',()=>{
+  const current=document.querySelector('meta[name="flowpay-build"]')?.content;
+  const host=document.getElementById('fp-toolbar')||document.getElementById('view-dashboard');
+  if(!host||!current)return;
+  const button=document.createElement('button');
+  button.id='flowpay-update';button.type='button';button.className='fp-ui-btn';
+  button.innerHTML='<i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> <span>Check for updates</span>';
+  const status=document.createElement('span');status.id='flowpay-update-status';status.setAttribute('role','status');
+  status.className='text-xs';status.style.maxWidth='270px';
+  host.append(button,status);
+  let available=null;
+  function readGuestVersion(){
+    return new Promise((resolve,reject)=>{
+      const frame=document.createElement('iframe');
+      frame.hidden=true;frame.setAttribute('sandbox','allow-same-origin');frame.referrerPolicy='no-referrer';
+      let timer;
+      const finish=(error,value)=>{clearTimeout(timer);frame.remove();error?reject(error):resolve(value)};
+      frame.onload=()=>{try{
+        const doc=frame.contentDocument;
+        const version=doc?.querySelector('meta[name="flowpay-build"]')?.content;
+        if(!/^[a-f0-9]{64}$/.test(version||''))throw Error('Version unavailable');
+        finish(null,version);
+      }catch(e){finish(e)}};
+      frame.onerror=()=>finish(Error('Version unavailable'));
+      timer=setTimeout(()=>finish(Error('Version check timed out')),8000);
+      frame.src='/flowpay-version.html?check='+Date.now();document.body.append(frame);
+    });
+  }
+  const readVersion=()=>window.privateReadUpdate?window.privateReadUpdate():readGuestVersion();
+  async function prepareUpdate(){
+    if(window.privatePrepareUpdate)return await window.privatePrepareUpdate();
+    if(guestBudgetBlocked||!guestBudgetRead)throw Error('Saved workspace needs recovery. Open Data Protection & Recovery first.');
+    const records=guestRecovery.capture(localStorage);
+    if(records.budget!==guestBudgetRaw)throw Error('Budget changed in another tab. Close other FlowPay tabs and review the latest saved data first.');
+    guestRecovery.checkpoint(localStorage,'Before app update',records);
+    return true;
+  }
+  button.addEventListener('click',async()=>{
+    button.disabled=true;
+    try{
+      if(!available){
+        status.textContent='Checking…';
+        const next=await readVersion();
+        if(!/^[a-f0-9]{64}$/.test(next||''))throw Error('Version unavailable');
+        if(next===current){status.textContent='You’re up to date.';return}
+        available=next;button.querySelector('span').textContent='Install update';
+        status.textContent='Update available. Your saved workspace will be kept.';return;
+      }
+      const message='Install the update and reload FlowPay? Finish editing before continuing.';
+      if(!(typeof flowpayConfirm==='function'?await flowpayConfirm(message):window.confirm(message)))return;
+      status.textContent='Protecting your saved workspace…';
+      if(!await prepareUpdate())throw Error('Changes are not fully saved. Complete or retry saving before updating.');
+      status.textContent='Saved. Loading update…';
+      location.reload();
+    }catch(error){
+      status.textContent=available?'Update paused: '+error.message:'Could not check for updates. Please try again.';
+    }finally{button.disabled=false}
+  });
+},{once:true});

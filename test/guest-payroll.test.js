@@ -124,8 +124,8 @@ test('zero income, invalid amounts and tax-year transitions do not invent taxes 
   assert.equal(zero.withholding,0);
   assert.equal(zero.rate,null);
   assert.throws(()=>model.calculate({...data,regular:123.456}),/decimal/);
-  assert.throws(()=>model.calculate({...data,year:2027}),/2026 pay dates only/);
-  assert.throws(()=>model.calculate({...data,year:2025}),/2026 pay dates only/);
+  assert.throws(()=>model.calculate({...data,year:2028}),/support 2026 and 2027/);
+  assert.throws(()=>model.calculate({...data,year:2025}),/support 2026 and 2027/);
   assert.throws(()=>model.calculate({...data,preTax:[{amount:1100,federal:true}]}),/fit the wages/);
 });
 
@@ -198,5 +198,25 @@ test('the guest build includes ten opt-in paycheck definitions and retains the s
   assert.match(html,/taxBreakdown:stateOmitted\?null:/);
   const valid=model.calculate({...data,year:Number('2026-12-31'.slice(0,4))});
   assert.equal(valid.net,81442);
-  assert.throws(()=>model.calculate({...data,year:Number('2027-01-01'.slice(0,4))}),/2026 pay dates only/);
+  assert.equal(model.calculate({...data,year:Number('2027-01-01'.slice(0,4))}).net,81973);
+});
+
+test('2027 federal Worksheet 1A, NC-30 and Social Security wage cap',()=>{
+ const input={...data,year:2027};
+ const result=model.calculate(input);
+ assert.equal(result.federal,7677);
+ assert.equal(result.state,2700);
+ assert.equal(result.socialSecurity,6200);
+ assert.equal(result.medicare,1450);
+ assert.equal(result.net,81973);
+ assert.equal(model.calculate({...input,regular:450,state:{code:'NC',allowances:2}}).state,400);
+ assert.equal(model.calculate({...input,ytd:{socialSecurity:192000}}).socialSecurity,1860);
+ for(const [filing,annual,base] of [['joint',137250,11974],['single',68625,5987],['head',94575,7993]]){
+   const check=model.calculate({...input,frequency:'monthly',regular:annual/12,federal:{filing},state:{code:'TX'}});
+   assert.equal(check.federal,Math.round(base*100/12),filing);
+ }
+ for(const [filing,annual,base] of [['joint',29400,1280],['single',14700,640],['head',47288,3996.50]]){
+   const check=model.calculate({...input,frequency:'monthly',regular:Math.round(annual/12*100)/100,federal:{filing,multiple:true},state:{code:'TX'}});
+   assert.ok(Math.abs(check.federal-Math.round(base*100/12))<=1,filing);
+ }
 });

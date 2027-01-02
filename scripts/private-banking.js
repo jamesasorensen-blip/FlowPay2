@@ -354,6 +354,16 @@
     void saveQueue.flush();
   };
   window.privateConfirmSave=()=>saveQueue?.flush()??Promise.resolve(false);
+  window.privateReadUpdate=async()=>{
+    const response=await fetch('/flowpay-version.json',{cache:'no-store',credentials:'same-origin'});
+    if(!response.ok)throw Error('Version unavailable');
+    return (await response.json()).version;
+  };
+  window.privatePrepareUpdate=async()=>{
+    if(!ready||drafts.size||financeSaving)return false;
+    if(!await window.privateConfirmSave())return false;
+    return !unsaved()&&!saveQueue?.status().error&&!financeError;
+  };
   const retries=btn(root,'Retry saving',()=>void window.privateConfirmSave());
   retries.hidden=true;
   document.addEventListener('visibilitychange',()=>{

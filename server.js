@@ -62,6 +62,7 @@ if (privateBanking) {
     router.get('/private-icon-'+size+'.png', (_req, res) =>
       res.sendFile(path.join(__dirname,'icon-'+size+'.png')));
   }
+  router.get('/flowpay-version.json',(_req,res)=>res.json({version:privateBanking.buildVersion}));
   router.get('/private-banking', (_req, res) => {
     const {html, csp} = privateBanking.document();
     res.set('Content-Security-Policy', csp).type('html').send(html);
