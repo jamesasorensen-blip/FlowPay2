@@ -182,18 +182,18 @@ test('payroll preferences survive a full workspace backup alongside preserved bu
   records.budget=JSON.stringify({balance:620.21,
     bills:[{id:'bill',name:'Rent',amount:500,dueDate:'2026-12-15',frequency:'monthly'}],
     paychecks:[{id:'legacy',name:'Job',amount:995.55,date:'2026-12-04',status:'received'}],
-    payrollPreferences:{tax:{filing:'single'},employers:[{name:'Job',settings:{state:'NC',frequency:'biweekly'}}],lastEmployer:'Job'}
+    payrollPreferences:{tax:{filing:'single'},employers:[{name:'Job',settings:{state:'NC',frequency:'biweekly'}}],lastEmployer:'Job',defaultState:'VA'}
   });
   const decoded=await recovery.decode(await recovery.encode(records,'','1.0.0'));
   assert.equal(decoded.records.budget,records.budget);
 });
 
-test('the guest build includes ten opt-in paycheck definitions and retains the supported tax year boundary',()=>{
+test('the guest build includes ten paycheck definitions and retains the supported tax year boundary',()=>{
   const html=readFileSync(path.join(__dirname,'..','guest-demo.html'),'utf8');
   const definitions=runInNewContext(script('guest-financial-definitions.txt')+'\nguestFinancialDefinitions');
   assert.equal(Object.keys(definitions).length,10);
   assert.match(html,/className='text-sm';\s+const summary=document.createElement\('summary'\)/);
-  assert.match(html,/section\('Paycheck terms'\)/);
+  assert.match(html,/section\('Paycheck terms','terms','Paycheck terms'/);
   assert.match(html,/Number\(date\.value\.slice\(0,4\)\)/);
   assert.match(html,/taxBreakdown:stateOmitted\?null:/);
   const valid=model.calculate({...data,year:Number('2026-12-31'.slice(0,4))});
@@ -219,4 +219,26 @@ test('2027 federal Worksheet 1A, NC-30 and Social Security wage cap',()=>{
    const check=model.calculate({...input,frequency:'monthly',regular:Math.round(annual/12*100)/100,federal:{filing,multiple:true},state:{code:'TX'}});
    assert.ok(Math.abs(check.federal-Math.round(base*100/12))<=1,filing);
  }
+});
+
+
+test('residence default is opt-in, validates states, and preserves explicit employer settings',()=>{
+  const preferences=runInNewContext(script('guest-payroll-preferences.txt')+'\nguestPayrollPreferences');
+  const budget={bills:[{id:'rent',amount:500}],paychecks:[{id:'existing',amount:123,state:'TX'}]};
+  const original=structuredClone(budget);
+  assert.equal(preferences.employmentState(budget,null),'');
+  budget.payrollPreferences=preferences.saveDefaultState(budget,'NC');
+  assert.equal(preferences.employmentState(budget,null),'NC');
+  budget.payrollPreferences=preferences.save(budget,'employer',{state:'VA',rate:'25'},'Job');
+  assert.equal(preferences.read(budget).defaultState,'NC');
+  assert.equal(preferences.employmentState(budget,preferences.read(budget).employers[0]),'VA');
+  budget.payrollPreferences=preferences.save(budget,'tax',{filing:'joint'});
+  assert.equal(preferences.read(JSON.parse(JSON.stringify(budget))).defaultState,'NC');
+  assert.equal(preferences.employmentState(budget,{settings:{state:'invalid'}}),'NC');
+  assert.throws(()=>preferences.saveDefaultState(budget,'not-a-state'));
+  budget.payrollPreferences=preferences.saveDefaultState(budget,'');
+  assert.equal(preferences.employmentState(budget,null),'');
+  assert.equal(preferences.employmentState(budget,preferences.read(budget).employers[0]),'VA');
+  delete budget.payrollPreferences;
+  assert.deepEqual(budget,original);
 });

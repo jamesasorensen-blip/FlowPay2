@@ -931,3 +931,33 @@ body #fp-dock {
  #view-money-map .fp-mm-tab{font-size:.75rem;}
 }
 @media(max-width:370px){#view-money-map .fp-mm-panel{padding:.65rem;}#view-money-map .fp-mm-legend{gap:.6rem;}}
+
+/* Paycheck tools: responsive tabs and saved residence preference, including the dashboard drawer. */
+#form-paycheck-calc .fp-pay-tools {display:grid;gap:.75rem;min-width:0;}
+#form-paycheck-calc .fp-pay-tools-title {font-size:1.1rem;font-weight:750;color:var(--guest-ink);margin:0;}
+#form-paycheck-calc .fp-pay-tabs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem;}
+#form-paycheck-calc .fp-pay-tab {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.45rem;min-height:76px;min-width:0;padding:.65rem .35rem;border:1px solid var(--guest-divider);border-radius:.75rem;background:var(--guest-surface);color:var(--guest-muted);font-weight:650;font-size:.83rem;line-height:1.25;text-align:center;white-space:normal;box-shadow:none;}
+#form-paycheck-calc .fp-pay-tab i {font-size:1.2rem;margin:0;color:inherit;}
+#form-paycheck-calc .fp-pay-tab:hover,#form-paycheck-calc .fp-pay-tab[aria-selected=true] {color:var(--guest-focus);border-color:var(--guest-focus);background:var(--guest-action-surface);}
+#form-paycheck-calc .fp-pay-tab:focus-visible {outline:2px solid var(--guest-focus);outline-offset:2px;}
+#form-paycheck-calc .fp-pay-tab[hidden],#form-paycheck-calc .fp-pay-panel[hidden],#form-paycheck-calc .fp-pay-residence [hidden] {display:none!important;}
+#form-paycheck-calc .fp-pay-panel {background:var(--guest-surface);color:var(--guest-ink);border:1px solid var(--guest-divider);border-radius:.9rem;padding:1.1rem;min-width:0;overflow-wrap:anywhere;}
+#form-paycheck-calc .fp-pay-panel-title {font-size:1.05rem;font-weight:720;line-height:1.35;margin:0 0 .25rem;}
+#form-paycheck-calc .fp-pay-panel h3:not(.fp-pay-panel-title) {font-weight:700;color:var(--guest-focus);padding-top:.65rem;border-top:1px solid var(--guest-divider);}
+#form-paycheck-calc .fp-pay-residence {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.55rem .8rem;align-items:center;padding:.85rem 1rem;border:1px solid var(--guest-divider);border-radius:.8rem;background:var(--guest-surface);color:var(--guest-ink);}
+#form-paycheck-calc .fp-pay-residence-label {grid-column:1/-1;font-weight:700;}
+#form-paycheck-calc .fp-pay-residence-actions {display:flex;flex-wrap:wrap;gap:.45rem;min-width:0;}
+#form-paycheck-calc .fp-pay-save-default {color:var(--guest-focus);border-color:var(--guest-focus);white-space:normal;}
+#form-paycheck-calc .fp-pay-residence-status {grid-column:1/-1;margin:0;font-size:.85rem;font-weight:650;color:var(--guest-positive);}
+#form-paycheck-calc .fp-pay-muted {grid-column:1/-1;color:var(--guest-muted);font-size:.85rem;margin:0;}
+#form-paycheck-calc .fp-pay-definitions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;}
+#form-paycheck-calc .fp-pay-definition {padding:.75rem;border:1px solid var(--guest-divider);border-radius:.65rem;min-width:0;}
+#form-paycheck-calc .fp-pay-definition dt {font-weight:700;margin-bottom:.25rem;}
+#form-paycheck-calc .fp-pay-definition dd {color:var(--guest-muted);margin:0;line-height:1.5;}
+@media(max-width:600px) {
+ #form-paycheck-calc .fp-pay-tabs {grid-template-columns:repeat(2,minmax(0,1fr));}
+ #form-paycheck-calc .fp-pay-tab {min-height:66px;font-size:.8rem;}
+ #form-paycheck-calc .fp-pay-panel {padding:.8rem;}
+ #form-paycheck-calc .fp-pay-residence {grid-template-columns:1fr;padding:.75rem;}
+ #form-paycheck-calc .fp-pay-definitions {grid-template-columns:1fr;}
+}
