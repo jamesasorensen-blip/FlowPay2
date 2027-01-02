@@ -70,6 +70,7 @@ test('Docker context keeps private settings out and includes the locked asset bu
   assert.match(dockerfile,/COPY package\.json package-lock\.json/);
   assert.match(dockerfile,/npm ci/);
   assert.match(dockerfile,/npm run build:private-assets/);
+  assert.match(dockerfile,/COPY scripts\/guest-update\.txt \.\/scripts\//);
 });
 
 test('only unique same-account posted purchases with matching direction, amount and description reconcile automatically', () => {
