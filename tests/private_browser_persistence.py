@@ -205,20 +205,20 @@ def planning_roundtrip(page, width, legacy):
     expect(label).to_have_count(0)
     money.get_by_label("Planning period").evaluate("(s)=>{s.value='month';s.dispatchEvent(new Event('change'))}")
     expect(label).to_contain_text(period)
-    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$1,800.00")
+    expect(money.locator(".fp-mm-details strong").first).to_have_text("$1,800.00")
     # Change the in-memory manual amount only. The fixture has $1,800 cached.
     page.evaluate("state.balance = 2050")
     show("money-map")
     assert page.evaluate("[state.balance, effectiveBalance()]") == [2050, 2050 if FINANCIAL and not legacy else 1800]
-    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$2,050.00" if FINANCIAL and not legacy else "$1,800.00")
+    expect(money.locator(".fp-mm-details strong").first).to_have_text("$2,050.00" if FINANCIAL and not legacy else "$1,800.00")
     page.evaluate("state.bankBalanceMode = 'manual'")
     show("money-map")
-    expect(money.locator(".guest-plan-stats strong").first).to_have_text("$2,050.00")
+    expect(money.locator(".fp-mm-details strong").first).to_have_text("$2,050.00")
     page.reload(wait_until="domcontentloaded")
     wait_ready(page)
     show("money-map")
     capture(money, "money-map")
-    money.get_by_text("Saved scenarios", exact=True).click()
+    money.locator("#fp-mm-tab-saved").click()
     money.get_by_label("Scenario name").fill("Baseline")
     click(money, "Save scenario")
     if legacy and os.environ.get("FLOWPAY_BROWSER_SCALE") == "4500":
@@ -233,13 +233,14 @@ def planning_roundtrip(page, width, legacy):
         print("Oversized legacy save rejected", width, flush=True)
         return
     saved()
+    money.locator("#fp-mm-tab-goals").click()
     form(money, "Add or edit goal", {"Goal name":"Bike", "Target ($)":"600", "Monthly contribution ($)":"100"})
     goal = money.locator("article").filter(has_text="Bike")
-    goal.first.get_by_text("Goal actions").click()
+    money.locator("#fp-mm-tab-goals").click()
     click(goal, "Propose reserve")
     saved()
     assert page.evaluate("safeBreakdown().safe") == 1525
-    money.get_by_text("Safe to Spend reserves", exact=True).click()
+    money.locator("#fp-mm-tab-reserves").click()
     click(money, "Approve")
     confirm()
     data = reload()
@@ -247,7 +248,7 @@ def planning_roundtrip(page, width, legacy):
     assert data["goals"][-1]["target"] == 60000
     assert page.evaluate("safeBreakdown().safe") == 1425
     show("money-map")
-    goal.first.get_by_text("Goal actions").click()
+    money.locator("#fp-mm-tab-goals").click()
     click(goal.first, "Edit")
     money.get_by_label("Target ($)", exact=True).fill("700")
     click(money.locator("form").filter(has=page.get_by_label("Goal name")), "Save")
@@ -255,7 +256,7 @@ def planning_roundtrip(page, width, legacy):
     assert data["goals"][-1]["target"] == 70000 and not data["reserves"][0]["approved"]
     assert page.evaluate("safeBreakdown().safe") == 1525
     show("money-map")
-    goal.first.get_by_text("Goal actions").click()
+    money.locator("#fp-mm-tab-goals").click()
     click(goal.first, "Remove")
     confirm()
     data = reload()
@@ -486,6 +487,7 @@ def run():
             assert [(purchase["name"],purchase["price"]) for purchase in saved_returns["purchases"]] == [("Synthetic backpack",5321)]
             page.evaluate("switchPage('money-map')")
             planning = page.locator("#view-money-map")
+            planning.locator("#fp-mm-tab-goals").click()
             planning.get_by_text("Add or edit goal",exact=True).click()
             goal = planning.locator("form").filter(has=page.get_by_label("Goal name",exact=True))
             goal.get_by_label("Goal name").fill("Synthetic appliance reserve")
