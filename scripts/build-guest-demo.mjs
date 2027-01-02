@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {mkdirSync, readFileSync, readdirSync, copyFileSync, writeFileSync} from 'node:fs';
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 function replaceOnce(text, from, to) {
@@ -323,7 +324,8 @@ const payPreviewEnd=html.indexOf('\n',payPreviewStart);
 if(payPreviewStart<0||payPreviewEnd<0)throw Error('Paycheck preview boundary changed');
 html=html.slice(0,payPreviewStart)+'function calcPreview(){return typeof guestPreviewPaycheck==="function"?guestPreviewPaycheck():{gross:null,net:null}}'+html.slice(payPreviewEnd);
 html=replaceOnce(html,"const p=calcPreview();if(p.net<=0){toast('Calculated net pay must be positive.',true);return}state.paychecks.push({id:uid(),name:$('calc-source-name').value.trim(),date:$('calc-pay-date').value,amount:p.net,status:calcType});log('Paycheck saved');change();toast('Paycheck saved');switchPage('dashboard')",
-  "const p=calcPreview(),name=$('calc-source-name').value.trim(),date=$('calc-pay-date').value;if(!name||!date||!Number.isFinite(p.net)||p.net<=0){toast('Enter valid paycheck details and positive estimated net pay.',true);return}const sameName=value=>String(value).trim().replace(/\\s+/g,' ').toLowerCase()===name.replace(/\\s+/g,' ').toLowerCase();if(state.paychecks.some(row=>!row.taxOnly&&row.date===date&&sameName(row.name))||guestMatchingDeposit(state,name,p.net,date)){toast('This paycheck or deposit is already recorded. Review Upcoming Paychecks or Transactions.',true);return}const before=structuredClone(state);state.paychecks.push({id:uid(),name,date,amount:p.net,status:calcType,taxBreakdown:p.taxBreakdown,withholding:p.withholding});log('Paycheck saved');if(!guestPersistPayChange(before))return;render();toast('Paycheck saved');switchPage('dashboard')");
+  "const p=calcPreview(),name=$('calc-source-name').value.trim(),date=$('calc-pay-date').value;if(!name||!date||!Number.isFinite(p.net)||p.net<=0){toast('Enter valid paycheck details and positive estimated net pay.',true);return}const sameName=value=>String(value).trim().replace(/\\s+/g,' ').toLowerCase()===name.replace(/\\s+/g,' ').toLowerCase();if(state.paychecks.some(row=>!row.taxOnly&&row.date===date&&sameName(row.name))||guestMatchingDeposit(state,name,p.net,date)){toast('This paycheck or deposit is already recorded. Review Upcoming Paychecks or Transactions.',true);return}const before=structuredClone(state);state.paychecks.push({id:uid(),name,date,amount:p.net,status:calcType,taxBreakdown:p.taxBreakdown,withholding:p.withholding});log('Paycheck saved');if(!guestPersistPayChange(before))return;render();if(window.privateConfirmSave){const form=$('form-paycheck-calc');form.dataset.paycheckSaving='true';$('btn-submit-paycheck').disabled=true;try{if(!await window.privateConfirmSave()){toast('Paycheck is pending. Retry saving before refreshing.',true);return}}finally{delete form.dataset.paycheckSaving;calcPreview()}}toast('Paycheck saved');$('form-paycheck-calc').dispatchEvent(new Event('flowpay-paycheck-saved'));switchPage('dashboard')");
+html=replaceOnce(html,"bind('form-paycheck-calc','submit',e=>{e.preventDefault();","bind('form-paycheck-calc','submit',async e=>{e.preventDefault();if(e.currentTarget.dataset.paycheckSaving)return;");
 html=replaceOnce(html,'</body>',()=>'<script id="guest-payroll-script">\n'+financialDefinitions+'\n'+payrollPreferences+'\n'+payrollUI+'\n</script>\n</body>');
 html=replaceOnce(html,"equation.append(document.createTextNode(') ='));",`if(safeParts.travelTotal)equation.append(document.createTextNode(' − '),term(safeParts.travelTotal,'Planned travel','inherit'));equation.append(document.createTextNode(') ='));`);
 for(const [oldValue,newValue] of [
@@ -500,6 +502,13 @@ for(const id of decimalEntryFields){
 const statementRuntime=['guest-statement-model','guest-statement-ui'].map(name=>readFileSync(new URL('./'+name+'.txt',import.meta.url),'utf8')).join('\n');
 html=html.replace('</head>',()=>'<style>'+readFileSync(new URL('./guest-statement.css',import.meta.url),'utf8')+'</style></head>');
 html=html.replace('</body>',()=>'<script id="guest-statement-script">\n'+statementRuntime+'\n</script></body>');
+const updateRuntime=readFileSync(new URL('./guest-update.txt',import.meta.url),'utf8');
+html=replaceOnce(html,'</body>',()=>'<script id="flowpay-update-script">\n'+updateRuntime+'\n</script></body>');
+const updateVersion=createHash('sha256').update(html).digest('hex');
+html=replaceOnce(html,'<head>',()=>'<head><meta name="flowpay-build" content="'+updateVersion+'">');
+mkdirSync(new URL('../guest-preview/',import.meta.url),{recursive:true});
+writeFileSync(new URL('../guest-preview/flowpay-version.html',import.meta.url),
+ '<!doctype html><html><head><meta charset="utf-8"><meta name="flowpay-build" content="'+updateVersion+'"></head><body></body></html>');
 writeFileSync(new URL('../guest-demo.html',import.meta.url),html);
 mkdirSync(new URL('../guest-preview/notification-test/',import.meta.url),{recursive:true});
 for(const file of ['index.html','style.css','notify.js','worker.js','alerts.js']){

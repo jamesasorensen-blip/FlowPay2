@@ -59,7 +59,7 @@ function initGuestDashboardShortcuts(){
  function openCalculator(event){if(drawer.open)return;opener=event.currentTarget;while(source.firstChild)host.append(source.firstChild);drawer.showModal();guestRememberCalculator(true);calcPreview();$('calc-source-name').focus()}
  drawer.addEventListener('close',()=>{if(drawer.open)return;guestRememberCalculator(false);while(host.firstChild)source.append(host.firstChild);const target=opener?.isConnected?opener:$('guest-calculator-open');target?.focus()});
  $('guest-calculator-close').addEventListener('click',()=>drawer.close());
- $('form-paycheck-calc').addEventListener('submit',()=>{const count=state.paychecks.length;queueMicrotask(()=>{if(drawer.open&&state.paychecks.length>count)drawer.close()})},true);
+ $('form-paycheck-calc').addEventListener('flowpay-paycheck-saved',()=>{if(drawer.open)drawer.close()});
 
  const outlook=document.createElement('div');
  outlook.className='guest-tool mt-4 grid gap-3 lg:grid-cols-2';

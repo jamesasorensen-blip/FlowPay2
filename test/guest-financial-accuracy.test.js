@@ -121,3 +121,15 @@ test('expected Safe to Spend uses projected obligations at payday and formats al
  assert.match(run(c,"guestExpectedCashClass(.01)"),/emerald/);
  assert.equal(run(c,"state.paychecks=[];state.bills=[];state.balance=-.001;Object.is(guestExpectedCashSummary(day(),'2028-03-31').amount,-0)"),false);
 });
+
+test('monthly Safe to Spend excludes next month unless individually selected, without counting unreceived income',()=>{
+ const c=guest();
+ run(c,`state.balance=1000;state.essentialSpending=0;state.pendingTransactions=0;state.emergencyBuffer=0;
+ state.bills=[{id:'current',frequency:'monthly',dueDate:'2028-03-15',endDate:'2028-03-15',amount:500},{id:'rent',frequency:'monthly',dueDate:'2028-04-01',amount:400},{id:'later',frequency:'monthly',dueDate:'2028-04-10',endDate:'2028-04-10',amount:80}];
+ state.paychecks=[{date:'2028-04-15',status:'actual',amount:900}];state.includedNextMonthBillIds=[];`);
+ assert.equal(run(c,'safeBreakdown().safe'),500);
+ assert.equal(run(c,"state.includedNextMonthBillIds=['rent'];safeBreakdown().safe"),100);
+ assert.equal(run(c,"state.paidOccurrences=['rent|2028-04-01'];safeBreakdown().safe"),500);
+ assert.equal(run(c,"state.includedNextMonthBillIds=[];state.paychecks=[{date:'2028-03-10',status:'actual',amount:900}];safeBreakdown().safe"),1000);
+ assert.equal(run(c,"state.paychecks=[];safeBreakdown('2028-03-20').safe"),500);
+});
