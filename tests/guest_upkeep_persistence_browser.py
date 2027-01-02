@@ -47,7 +47,7 @@ with sync_playwright() as p:
     view.locator('.fp-up-task-row').get_by_role('button',name='Propose reserve').click()
     mm=page.locator('#view-money-map')
     expect(mm).to_be_visible()
-    mm.locator('summary').filter(has_text='Safe to Spend reserves').click()
+    expect(mm.locator('#fp-mm-pane-reserves')).to_be_visible()
     expect(mm.get_by_role('button',name='Approve',exact=True)).to_be_visible()
     assert page.evaluate('safeBreakdown().safe')==safe_before
     mm.get_by_role('button',name='Approve',exact=True).click()
@@ -62,6 +62,21 @@ with sync_playwright() as p:
     assert page.evaluate('state.moneyPlanning.reserves[0].approved')
     assert page.evaluate('safeBreakdown().safe')==safe_before-40
     page.evaluate("guestRecovery.validate(guestRecovery.capture(localStorage))")
+    page.evaluate("switchPage('money-map')")
+    mm.locator('#fp-mm-tab-saved').click()
+    mm.get_by_label('Scenario name',exact=True).fill('Synthetic baseline')
+    mm.get_by_role('button',name='Save scenario',exact=True).click()
+    expect(mm.locator('#fp-mm-pane-saved')).to_contain_text('Synthetic baseline')
+    mm.locator('#fp-mm-tab-goals').click()
+    mm.get_by_role('button',name='Add goal',exact=True).click()
+    mm.get_by_label('Goal name',exact=True).fill('Synthetic goal')
+    mm.get_by_label('Target ($)',exact=True).fill('150')
+    mm.locator('#fp-mm-pane-goals form').get_by_role('button',name='Save',exact=True).click()
+    expect(mm.locator('#fp-mm-pane-goals')).to_contain_text('Synthetic goal')
+    page.reload(wait_until='domcontentloaded')
+    assert page.evaluate('state.moneyPlanning.scenarios[0].name')=='Synthetic baseline'
+    assert page.evaluate('state.moneyPlanning.goals[0].target')==15000
+    assert page.evaluate('JSON.stringify([state.balance,state.bills,state.paychecks,state.paidOccurrences,state.manualTransactions])')==before
     page.evaluate("switchPage('upkeep')")
     expect(view.locator('.fp-up-hero')).to_contain_text('$40.00')
     view.locator('#fp-up-tab-maintenance').click()

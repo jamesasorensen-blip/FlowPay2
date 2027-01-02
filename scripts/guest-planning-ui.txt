@@ -78,16 +78,63 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const [key,input] of Object.entries(fields))if(Object.hasOwn(values,key))input.value=currency.includes(key)?values[key]/100:values[key];
   Object.values(fields)[0].closest('details').open=true;Object.values(fields)[0].focus();
  }
- const metrics=make('div','','guest-plan-stats'), chart=make('canvas','','guest-money-chart'), tooltip=make('p','','guest-plan-tooltip');
+ const metrics=make('div','','fp-mm-hero'), chart=make('canvas','','guest-money-chart'), tooltip=make('p','','guest-plan-tooltip');
  const diagram=make('div','','guest-plan-diagram'), flowLabels=make('ul','','guest-plan-flow-labels');
  chart.setAttribute('aria-hidden','true');
  flowLabels.setAttribute('aria-label','Money allocation flows');
  diagram.append(chart,flowLabels);
- map.view.append(metrics,diagram,tooltip);
+ const mmHead=make('div','','fp-mm-head');
+ const mmTitle=map.view.querySelector('h2'), mmCaption=mmTitle.nextElementSibling, mmCopy=make('div');
+ mmCopy.append(mmTitle,mmCaption);
+ const mmHelp=button('How it works',()=>{help.hidden=!help.hidden;mmHelp.setAttribute('aria-expanded',String(!help.hidden));});
+ mmHelp.prepend(icon('fa-circle-question'));mmHelp.classList.add('fp-mm-help');mmHelp.setAttribute('aria-expanded','false');mmHelp.setAttribute('aria-controls','fp-mm-help');
+ mmHead.append(mmCopy,mmHelp);map.view.prepend(mmHead);
+ map.view.append(metrics);
  const perspective=make('div','','guest-plan-segment'), focusEditor=make('div','','guest-plan-focus');
  perspective.setAttribute('role','group');perspective.setAttribute('aria-label','Money to visualize');
- map.view.insertBefore(perspective,metrics);map.view.insertBefore(focusEditor,tooltip);
- const breakdown=section(map.view,'All allocations'), controls=section(map.view,'Scenarios and purchase comparisons');
+ map.view.insertBefore(perspective,metrics);
+ const mmTabs=make('nav','','fp-mm-tabs');mmTabs.setAttribute('role','tablist');mmTabs.setAttribute('aria-label','Money Map sections');
+ map.view.append(mmTabs);
+ const mmPanels={}, mmButtons={};
+ function showMoney(key,focus=false){
+  if(!mmPanels[key])return;
+  for(const [k,p] of Object.entries(mmPanels)){
+   p.hidden=k!==key;mmButtons[k].setAttribute('aria-selected',String(k===key));mmButtons[k].tabIndex=k===key?0:-1;
+  }
+  if(focus)mmButtons[key].focus();
+  if(key==='allocations'&&lastMap)requestAnimationFrame(()=>paint(lastMap));
+ }
+ const mmSections=[['overview','Overview','fa-table-columns'],['allocations','Allocations','fa-chart-pie'],['scenarios','What-if planner','fa-calculator'],['saved','Saved scenarios','fa-bookmark'],['goals','Savings goals','fa-bullseye'],['reserves','Reserves','fa-shield-halved']];
+ for(const [key,label,symbol] of mmSections){
+  const b=button(label,()=>showMoney(key));b.classList.add('fp-mm-tab');b.prepend(icon(symbol));b.id='fp-mm-tab-'+key;b.setAttribute('role','tab');b.setAttribute('aria-controls','fp-mm-pane-'+key);mmTabs.append(b);mmButtons[key]=b;
+  const p=make('section','','fp-mm-panel');p.id='fp-mm-pane-'+key;p.setAttribute('role','tabpanel');p.setAttribute('aria-labelledby',b.id);map.view.append(p);mmPanels[key]=p;
+  b.onkeydown=e=>{const keys=mmSections.map(row=>row[0]), i=keys.indexOf(key);let next;
+   if(e.key==='ArrowRight'||e.key==='ArrowDown')next=keys[(i+1)%keys.length];
+   if(e.key==='ArrowLeft'||e.key==='ArrowUp')next=keys[(i+keys.length-1)%keys.length];
+   if(e.key==='Home')next=keys[0];if(e.key==='End')next=keys[keys.length-1];
+   if(next){e.preventDefault();showMoney(next,true);}
+  };
+ }
+ // Initial selection before any chart has been calculated.
+ for(const [key,p] of Object.entries(mmPanels)){p.hidden=key!=='overview';mmButtons[key].setAttribute('aria-selected',String(key==='overview'));mmButtons[key].tabIndex=key==='overview'?0:-1;}
+ function mmHeading(host,title,action,go){
+  const h=make('div','','fp-mm-section-head');h.append(make('h3',title));
+  if(action){const b=button(action,go);b.classList.add('fp-mm-link');b.append(icon('fa-arrow-right'));h.append(b);}host.append(h);return h;
+ }
+ const mmOverview=mmPanels.overview, mmBar=make('div','','fp-mm-bar'), mmLegend=make('div','','fp-mm-legend'), mmTools=make('div','','fp-mm-tools');
+ mmBar.setAttribute('role','img');mmHeading(mmOverview,'Where your money goes','View breakdown',()=>showMoney('allocations'));
+ mmOverview.append(mmBar,mmLegend,mmTools);
+ function mmTool(key,symbol,title,description){
+  const b=button('',()=>showMoney(key));b.classList.add('fp-mm-tool');
+  const graphic=make('span','','fp-mm-tool-icon');graphic.append(icon(symbol));
+  const caption=make('p',description,'guest-plan-muted');b.append(graphic,make('strong',title),caption);mmTools.append(b);return caption;
+ }
+ mmTool('scenarios','fa-calculator','Test a purchase','See how it affects your plan.');
+ const mmGoalHint=mmTool('goals','fa-bullseye','Savings goals','Create a goal.');
+ const mmReserveHint=mmTool('reserves','fa-shield-halved','Safe to Spend reserves','Review money set aside.');
+ const breakdown=mmPanels.allocations,controls=mmPanels.scenarios;
+ mmHeading(breakdown,'All allocations');breakdown.append(diagram,focusEditor,tooltip);
+ mmHeading(controls,'Scenarios and purchase comparisons','Save or view scenarios',()=>showMoney('saved'));
  const scenarioFields=make('div','','guest-plan-fields');controls.append(scenarioFields);
  const period=field(scenarioFields,'Planning period','select',[['month','Today to month-end'],['custom','Custom dates']]);
  const from=field(scenarioFields,'From','date'), to=field(scenarioFields,'Through','date');
@@ -95,14 +142,14 @@ document.addEventListener('DOMContentLoaded',()=>{
  const lost=field(scenarioFields,'Income interruption ($)','number'), surprise=field(scenarioFields,'Unexpected expense ($)','number');
  const hourly=field(scenarioFields,'Take-home hourly pay ($)','number'), purchase=field(scenarioFields,'Purchase to compare ($)','number');
  const impact=make('p','','guest-plan-impact');controls.append(impact);
- const saved=section(map.view,'Saved scenarios'), scenarioName=field(saved,'Scenario name'), scenarioRows=make('div');
+ const saved=mmPanels.saved;mmHeading(saved,'Saved scenarios','New scenario',()=>showMoney('scenarios'));const scenarioName=field(saved,'Scenario name'), scenarioRows=make('div','','fp-mm-records');
  const allocations={}, labels={};
  let override=false, fictional=false, bands=[], lastMap, basis='projected', selectedCategory='', painted=[], frame, motionKey='';
  const modes=[['cash','Available now'],['projected','Projected'],['scenario','What-if']];
  for(const [key,label] of modes){
   const control=button(label,()=>{
    basis=key;drawMap();
-   if(key==='scenario')controls.closest('details').open=true;
+   if(key==='scenario')showMoney('scenarios');
   });
   control.classList.remove('fp-ui-btn');control.dataset.basis=key;perspective.append(control);
  }
@@ -124,7 +171,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  function setPeriod(){from.value=day();to.value=plusDays(plusMonths(day().slice(0,7)+'-01',1),-1);}
  setPeriod();
  for(const [title,start,end] of [['Obligations and necessities',0,4],['Savings and reserves',4,10],['Purchases and discretionary',10,15]]){
-  const group=section(breakdown,title,start===0);
+  const group=make('div','','fp-mm-allocation-group');group.append(make('h4',title));breakdown.append(group);
   for(const [key,label,color] of model.categories.slice(start,end)){
    const line=make('div','','guest-plan-allocation'),dot=make('span','','guest-plan-dot');dot.style.backgroundColor=color;
    line.append(dot);allocations[key]=field(line,label+' ($)','number');labels[key]=make('span','','guest-plan-muted');
@@ -141,7 +188,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   basis='scenario';period.value='custom';from.value=row.from;to.value=row.to;scenarioName.value=row.name;fictional=!!row.fictional;override=true;
   for(const [key,input] of Object.entries({other,hypothetical,lost,surprise,hourly,purchase}))input.value=(row[key]??0)/100;
   for(const [key,input] of Object.entries(allocations))input.value=(row.allocations[key]??0)/100;
-  drawMap();
+  drawMap();showMoney('scenarios');
  }
  saved.append(button('Save scenario',()=>{
   if(fictional&&!model.samplesAllowed())return;
@@ -161,7 +208,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   allocations:{bills:145000,necessities:65000,emergency:40000,goals:35000,upkeep:20000}
   });
  }));
- section(map.view,'How this plan works').append(make('p','The map funds obligations and necessities first. Expected and hypothetical income help you compare plans. Only an explicitly approved reserve changes Safe to Spend.'));
+ const help=make('section','','fp-mm-panel fp-mm-help-panel');help.id='fp-mm-help';help.hidden=true;map.view.insertBefore(help,mmTabs);
+ mmHeading(help,'How this plan works');
+ help.append(make('p','The map funds obligations and necessities first. Expected and hypothetical income help you compare plans. Only an explicitly approved reserve changes Safe to Spend.'));
+ for(const [label,copy] of [['Available now','Uses the current available balance.'],['Projected','Includes expected income and planned obligations.'],['What-if','Compare scenarios without changing actual cash balances.']]){
+  const row=make('div','','fp-mm-help-row');row.append(make('strong',label),make('p',copy,'guest-plan-muted'));help.append(row);
+ }
 
  function fundedFlows(result){
   const flows=result.lines.filter(line=>line.funded>0).map(line=>[line.name,line.funded,line.id]);
@@ -268,11 +320,19 @@ document.addEventListener('DOMContentLoaded',()=>{
    const field=focusEditor.querySelector('input');if(field)field.value=allocations[selectedCategory].value;
   }
   lastMap=result;tooltip.textContent='';
-  stats(metrics,[[preview&&fictional?'Fictional planning funds':'Currently available',dollars(result.current)],
+  const flexibleLabel=result.flexible<0?'Planning shortfall':basis==='cash'?'Flexible now':preview?'What-if flexible money':'Projected flexible money';
+  const heroPrimary=make('div','','fp-mm-primary'), heroMode=make('span',basis==='cash'?'Available now':preview?'What-if':'Projected','fp-mm-mode');
+  const heroValue=make('strong',dollars(Math.abs(result.flexible)),'fp-mm-value');
+  heroPrimary.classList.toggle('fp-mm-shortfall',result.flexible<0);
+  heroPrimary.append(heroMode,make('span',flexibleLabel,'fp-mm-label'),heroValue,make('p',result.flexible<0?'Planned costs exceed available funds.':'After planned allocations.','fp-mm-hero-caption'));
+  const heroDetails=make('div','','fp-mm-details');
+  const billsLine=result.lines.find(line=>line.id==='bills');
+  for(const [label,val] of [[preview&&fictional?'Fictional planning funds':'Currently available',dollars(result.current)],
    ['Expected paychecks',dollars(projected)+(projected&&expectedChecks.some(p=>p.withholding?.stateWithholdingOmitted)&&!fictional?' · provisional':'')],
-   ['Other expected / hypothetical',dollars(working.other)+' / '+dollars(working.hypothetical)],
-   [result.flexible<0?'Planning shortfall':basis==='cash'?'Flexible now':preview?'What-if flexible money':'Projected flexible money',dollars(Math.abs(result.flexible))]]);
-  metrics.lastElementChild.classList.toggle('guest-plan-shortfall',result.flexible<0);
+   ['Monthly bills',dollars(billsLine?.planned??0)],['Other expected / hypothetical',dollars(working.other)+' / '+dollars(working.hypothetical)]]){
+   const block=make('div');block.append(make('span',label,'fp-mm-label'),make('strong',val));heroDetails.append(block);
+  }
+  metrics.replaceChildren(heroPrimary,heroDetails);
   for(const line of result.lines)labels[line.id].textContent=line.planned
    ?dollars(line.funded)+' funded'+(line.funded<line.planned?' · '+dollars(line.planned-line.funded)+' short':''):'';
   impact.textContent=input.purchase?'After this purchase: '+dollars(result.flexible-input.purchase)+' flexible money'+
@@ -280,6 +340,14 @@ document.addEventListener('DOMContentLoaded',()=>{
   const goal=data.goals.find(row=>row.monthly>0&&row.saved<row.target);
   if(goal&&input.purchase)impact.textContent+=' That purchase equals '+(input.purchase/goal.monthly).toFixed(1)+' months of planned contributions toward '+goal.name+'.';
   const flows=fundedFlows(result), total=flows.reduce((sum,flow)=>sum+flow[1],0);
+  mmBar.replaceChildren();mmLegend.replaceChildren();
+  mmBar.hidden=!total;mmBar.setAttribute('aria-label',total?flows.map(([name,amount])=>name+' '+dollars(amount)).join(', '):'No funds to allocate');
+  for(const [name,amount,key] of flows){
+   const color=chartColor(categoryTone[key]);const segment=make('span');segment.style.flexGrow=String(amount);segment.style.backgroundColor=color;segment.title=name+' '+dollars(amount);mmBar.append(segment);
+   const legend=make('div','','fp-mm-legend-item'), swatch=make('span','','fp-mm-swatch'), copy=make('div');
+   swatch.style.backgroundColor=color;copy.append(make('span',name+' · '+(amount/total*100).toFixed(1)+'%','guest-plan-muted'),make('strong',dollars(amount)));legend.append(swatch,copy);mmLegend.append(legend);
+  }
+  if(!total)mmLegend.append(make('p','No funds to allocate for this period.','guest-plan-muted'));
   diagram.hidden=!total;
   if(!total)tooltip.textContent='No funds to allocate for this period.';
   flowLabels.replaceChildren(...flows.map(([name,value,key])=>{
@@ -303,7 +371,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   try{return save(model.upsertReserve(db(),{id:id(),kind,sourceId,name,amount,date,expenseId:'',approved:false}),map.status,'Reserve added for review.');}
   catch(error){map.status.textContent=error.message;return false;}
  }
- const goals=section(map.view,'Savings goals',true), goalRows=make('div');goals.append(goalRows);
+ const goals=mmPanels.goals, goalRows=make('div','','fp-mm-records');mmHeading(goals,'Savings goals');goals.append(goalRows);
  let goalId;
  const goalFields=editor(goals,'Add or edit goal',[
   ['name','Goal name','text',[],true],['target','Target ($)','number'],['saved','Already saved ($)','number'],['monthly','Monthly contribution ($)','number']
@@ -313,7 +381,10 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(!save({...data,goals:[...data.goals.filter(g=>g.id!==row.id),row],reserves},map.status,'Goal saved. Review any related reserve.'))return false;
   goalId=null;return true;
  });
- const reserves=section(map.view,'Safe to Spend reserves'), reserveRows=make('div');
+ const goalEditor=Object.values(goalFields)[0].closest('details');goalEditor.classList.add('fp-mm-editor');
+ const goalAdd=button('Add goal',()=>{goalId=null;goalEditor.querySelector('form').reset();goalEditor.open=true;goalFields.name.focus();});
+ goalAdd.prepend(icon('fa-plus'));goalAdd.classList.add('fp-primary');goals.querySelector('.fp-mm-section-head').append(goalAdd);
+ const reserves=mmPanels.reserves, reserveRows=make('div','','fp-mm-records');mmHeading(reserves,'Safe to Spend reserves');
  reserves.append(make('p','Approve money to set aside this month. Use existing bill and debt records for amounts already scheduled.'),reserveRows);
  const direct=model.categories.filter(([key])=>!['bills','necessities','minimumDebt','goals','upkeep'].includes(key));
  editor(reserves,'Add allocation reserve',[
@@ -600,9 +671,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    const progress=make('progress','','guest-plan-goal-progress');
    progress.max=Math.max(1,g.target);progress.value=Math.min(g.target,g.saved);
    progress.setAttribute('aria-label',g.name+' savings progress');
-   const controls=row.children[1], menu=make('details','','guest-plan-menu');
-   menu.append(make('summary','Goal actions'),...controls.children);
-   controls.append(menu);row.append(progress);return row;
+   row.classList.add('fp-mm-goal-row');row.append(progress);return row;
   },'No savings goals yet.');
   list(reserveRows,data.reserves,r=>{
    const actions=[], complete=r.kind==='upkeep'&&data.tasks.find(t=>t.id===r.sourceId)?.complete;
@@ -613,7 +682,7 @@ document.addEventListener('DOMContentLoaded',()=>{
      if(!r.approved&&!(await planConfirm('Set aside '+dollars(r.amount)+' for '+r.name+'? Confirm it is not already included in a bill or other reserve.')))return;
      changeReserve(r,{approved:!r.approved},r.approved?'Reserve released.':'Reserve approved.');
     }));
-    const edit=make('details');edit.append(make('summary','Change or postpone'));
+    const edit=make('details','','fp-mm-record-action');edit.append(make('summary','Change or postpone'));
     const when=field(edit,'Reserve date','date'), amount=field(edit,'Reserve ($)','number');
     when.value=r.date;amount.value=r.amount/100;
     edit.append(button('Save change',()=>changeReserve(r,{date:value(when),amount:cents(amount),approved:false},'Reserve changed. Approve it again to apply it.')));
@@ -621,7 +690,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     const matches=(state.manualTransactions??[]).filter(tx=>tx.type==='expense'&&tx.affectsBalance!==false&&
      !tx.billKey&&!data.reserves.some(x=>x.expenseId===String(tx.id)));
     if(matches.length){
-     const link=make('details');link.append(make('summary','Match expense'));
+     const link=make('details','','fp-mm-record-action');link.append(make('summary','Match expense'));
      const select=field(link,'Recorded expense','select',[['','Choose an expense'],...matches.map(tx=>[String(tx.id),guestFormatDate(tx.date)+' · '+tx.name+' · '+money(tx.amount)])]);
      link.append(button('Link expense',()=>{if(select.value)changeReserve(r,{expenseId:select.value,approved:false},'Expense matched. Reserve released.');}));
      actions.push(link);
@@ -631,6 +700,8 @@ document.addEventListener('DOMContentLoaded',()=>{
    return item(r.name,dollars(r.amount)+' · '+guestFormatDate(r.date)+' · '+(r.expenseId?'Matched expense':complete?'Maintenance complete':r.approved?'Approved':'Draft'),actions);
   },'No reserve allocations yet.');
 
+  mmGoalHint.textContent=data.goals.length?data.goals.length+' savings '+(data.goals.length===1?'goal':'goals'):'No goals yet · Create a goal';
+  mmReserveHint.textContent=data.reserves.length?data.reserves.length+' reserve '+(data.reserves.length===1?'allocation':'allocations'):'Review money set aside';
   const open=data.tasks.filter(t=>!t.complete);
   const planned=data.reserves.filter(r=>r.kind==='upkeep'&&!r.expenseId&&r.date.slice(0,7)===day().slice(0,7)&&open.some(t=>t.id===r.sourceId));
   const today=day(), soon=plusDays(today,30);
@@ -706,7 +777,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(!a.replacement){upkeep.status.textContent='Add an estimated replacement cost first.';return;}
     const goal={id:'asset-goal-'+a.id,name:a.name+' replacement',target:a.replacement,saved:0,monthly:0};
     if(!db().goals.some(g=>g.id===goal.id))save({...db(),goals:[...db().goals,goal]},upkeep.status,'Replacement goal added.');
-    switchPage('money-map');
+    switchPage('money-map');showMoney('goals');
    }),
    button('Remove',async ()=>{if((await planConfirm('Remove this asset and its records?'))){selectedAsset='';save(model.removeAsset(db(),a.id),upkeep.status,'Asset removed.');}})
 ]));
@@ -716,7 +787,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    const periodic=model.monthlyReserve(t.cost,day(),t.due);
    const actions=[button('Edit',()=>{taskId=t.id;fill(taskFields,t,['cost']);})];
    if(!t.complete&&t.cost)actions.push(button('Propose reserve',()=>{
-    if(propose('upkeep',t.id,asset.name+' — '+t.name,periodic))switchPage('money-map');
+    if(propose('upkeep',t.id,asset.name+' — '+t.name,periodic)){switchPage('money-map');showMoney('reserves');}
    }));
    if(!t.complete)actions.push(button('Record service',()=>{showUpkeep('history');fill(serviceFields,{assetId:t.assetId,name:t.name,taskId:t.id,date:day(),usage:asset.usage});}));
    actions.push(button('Remove',async ()=>{if((await planConfirm('Remove this schedule and its reserves?')))save({...db(),tasks:db().tasks.filter(x=>x.id!==t.id),
