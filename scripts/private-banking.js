@@ -582,24 +582,40 @@
   // Reads FlowPay's database only, so an open dashboard can reflect new webhook imports.
   setInterval(refreshStored, 120_000);
 
-  function saveDecision(entry,mutate) { return appendDecisions([entry],mutate); }
-  function appendDecisions(entries,mutate) {
-    const before = structuredClone(state);
-    const previous=model.latest(state.bankDecisions), affected=new Map();
-    for(const entry of entries){
-      const old=previous.get(entry.bankId);
-      if(old?.kind==='bill'&&old.complete===true)affected.set(model.billId(old.target),false);
-      if(entry.kind==='bill'&&entry.complete===true)affected.set(model.billId(entry.target),true);
-    }
-    const at = new Date().toISOString();
+  function saveDecision(entry,mutate) { return appendDecisions([entry],mutate,true); }
+  function appendDecisions(entries,mutate,learn=false) {
+    const before=structuredClone(state), affected=new Map(), at=new Date().toISOString();
+    const mark=(id,apply)=>affected.set(id,Boolean(affected.get(id))||apply);
     mutate?.(state);
-    state.bankDecisions = [...(state.bankDecisions || []), ...entries.map(entry => ({...entry, at}))];
-    if(entries.some(entry=>entry.kind==='purchase'&&model.rememberedPurchase(transactions.get(entry.bankId),state))){
-      const remembered=model.automaticMatches(state,[...transactions.values()]).filter(entry=>entry.kind==='purchase');
-      state.bankDecisions.push(...remembered.map(entry=>({...entry,at})));
+    state.bankDecisions=[...(state.bankDecisions||[])];
+    function append(batch){
+      const previous=model.latest(state.bankDecisions);
+      for(const entry of batch){
+        const old=previous.get(entry.bankId);
+        // Only an explicit undo or replacement rolls back a learned forecast. A temporarily
+        // missing/changed bank record must not replace the last displayed recurring amount.
+        if(old?.kind==='bill'&&old.complete===true&&entry.kind!=='review'&&
+          !(entry.kind==='bill'&&entry.complete===true&&model.billId(entry.target)===model.billId(old.target))){
+          const id=model.billId(old.target), bill=state.bills?.find(b=>String(b.id)===id);
+          // Undoing an older match must not roll back a newer bank-confirmed estimate.
+          if(bill?.bankAmountSource?.bankId===entry.bankId)mark(id,false);
+        }
+        if(entry.kind==='bill'&&entry.complete===true)mark(model.billId(entry.target),true);
+      }
+      state.bankDecisions.push(...batch.map(entry=>({...entry,at})));
+    }
+    append(entries);
+    if(learn&&!financialOnly){
+      const bill=entries.some(entry=>entry.kind==='bill'&&entry.complete===true);
+      const purchase=entries.some(entry=>entry.kind==='purchase'&&model.rememberedPurchase(transactions.get(entry.bankId),state));
+      if(bill||purchase){
+        const additional=model.automaticMatches(state,[...transactions.values()]).filter(entry=>
+          (bill&&entry.kind==='bill')||(purchase&&entry.kind==='purchase'));
+        append(additional);
+      }
     }
     for(const [id,newMatch] of affected)model.updateRecurringBillAmount(state,transactions,id,newMatch);
-    if (!change()) { state = before; render(); drawBank(); return false; }
+    if(!change()){state=before;render();drawBank();return false;}
     drawBank();
     return true;
   }
@@ -657,10 +673,11 @@
   window.privateReceivedPaycheck = p => [...activeDecisions()].find(([entry]) =>
     entry.kind === 'paycheck' && entry.target === String(p.id))?.[1];
   window.privateMatchedBillAmount = occurrence => model.fullBillAmount(state,transactions,occurrence);
+  window.privateHistoricalBillOccurrences = (bill,start,end) => model.historicalBillOccurrences(state,transactions,bill,start,end);
   window.privateBillAllocations = (exact, months, budget) => {
     for (const [entry, tx] of activeDecisions(budget)) {
       if (entry.kind !== 'bill') continue;
-      const cycle = entry.target.slice(0,-3), amount = model.cents(tx.amount);
+      const cycle = model.billId(entry.target)+'|'+model.occurrenceDate(entry.target).slice(0,7), amount = model.cents(tx.amount);
       exact.set(entry.target,(exact.get(entry.target) || 0) + amount);
       months.set(cycle,(months.get(cycle) || 0) + amount);
     }
@@ -843,7 +860,7 @@
       const tx = transactions.get(entry.bankId);
       line(history, guestFormatTimestamp(entry.at) + ' · ' +
         (tx?.merchant_name || tx?.description || 'Bank transaction') + ' · ' +
-        ({manual:'Matched to manual entry',paycheck:'Matched to paycheck',bill:'Matched to bill',
+        ({manual:'Matched to manual entry',paycheck:'Matched to paycheck',bill:entry.correctedPosting?'Corrected to posted bank date or amount':entry.automatic?'Automatically matched recurring bill':'Matched to bill',
           separate:'Kept separate',purchase:'Purchase (not a bill)',undo:'Match undone',review:'Returned to review'}[entry.kind] || 'Reviewed'));
     }
     if (!history.childElementCount) line(history,'No transaction match history yet.');
@@ -1010,14 +1027,27 @@
         const bill=entry.kind==='bill'?state.bills?.find(b=>String(b.id)===entry.target.split('|')[0]):null;
         const message=entry.kind==='purchase'?'✓ Purchase · not a bill'+(entry.automatic?' (remembered)':''):
           entry.kind==='separate'?'Kept separate':
-          entry.kind==='bill'&&entry.complete===true?'✓ '+(bill?.name||'Bill')+' paid · '+money(tx.amount)+' posted':
+          entry.kind==='bill'&&entry.complete===true?'✓ '+(bill?.name||'Bill')+' paid · '+money(tx.amount)+' posted'+(entry.automatic?' · Auto-matched':''):
           '✓ Matched to '+(bill?.name||entry.kind);
         line(row,message).className='private-match-status';
+        if(entry.kind==='bill'&&model.validDay(model.occurrenceDate(entry.target)))
+          line(row,(entry.historical?'Historical payment posted ':'Applies to bill due ')+guestFormatDate(model.occurrenceDate(entry.target))).className='private-bank-muted';
         if(entry.kind==='bill'&&entry.complete===true&&bill?.bankAmountSource?.bankId===tx.id&&model.cents(bill.amount)===bill.bankAmountSource.amountCents)
           line(row,'Recurring amount updated to '+money(bill.amount)).className='private-bank-muted';
         btn(row,entry.kind==='purchase'?'Review again':'Undo match', () => saveDecision({bankId:tx.id,kind:'undo'}));
+        if(entry.kind==='bill'&&entry.complete===true&&model.recurringBill(bill)){
+          const disabled=model.autoBillDisabled(state,bill), id=String(bill.id);
+          btn(row,disabled?'Enable automatic matching':'Stop automatic matching',()=>{
+            if(appendDecisions([],budget=>{
+              const off=(budget.bankAutoBillMatchingDisabled||[]).filter(x=>String(x)!==id);
+              if(!disabled)off.push(id);
+              budget.bankAutoBillMatchingDisabled=off;
+            }))status(disabled?'Automatic matching enabled for future posted payments.':'Future payments for this bill will need review.');
+          });
+        }
       } else if (!tx.pending && tx.currency === 'USD' && tx.account_id === state.bankAccountId) {
-        if (entry && entry.kind !== 'undo') line(row,'Transaction changed. Review this match again.');
+        if(entry && entry.kind!=='undo')line(row,entry.kind==='bill'&&!model.postedPeriodMatches(entry.target,tx.transaction_date)?
+          'The previous match was for a different posting month. Select a bill from this transaction’s posted month.':'Transaction changed. Review this match again.');
         const controls = document.createElement('details');
         const summary = document.createElement('summary');
         summary.textContent = 'Review transaction';
@@ -1061,11 +1091,16 @@
         option('paycheck',p.id,p.name+' · '+guestFormatDate(p.date)+' · '+money(p.amount)+' paycheck');
       }
     } else {
-      for (const o of billsBetween(plusDays(tx.transaction_date,-31),plusDays(tx.transaction_date,31))) {
+      const range=model.postedMonthRange(tx.transaction_date);
+      const scheduled=range?billsBetween(range.start,range.end):[], keys=new Set(scheduled.map(o=>o.key));
+      const historical=(state.bills||[]).flatMap(b=>model.postedBillOccurrences(b,tx.transaction_date).filter(o=>o.historical&&!keys.has(o.key)));
+      const occurrences=[...scheduled,...historical].sort((a,b)=>
+        Math.abs(Date.parse(a.date)-Date.parse(tx.transaction_date))-Math.abs(Date.parse(b.date)-Date.parse(tx.transaction_date))||a.date.localeCompare(b.date));
+      for (const o of occurrences) {
         const matches=model.billOccurrenceMatches(state,transactions,o);
-        if(matches.some(({entry})=>entry.complete===true)||(matches.length&&isPaid(o)))continue;
+        if(matches.some(({entry})=>entry.complete===true)||(matches.length&&(isPaid(o)||o.historical)))continue;
         candidateBills.set(o.key,o);
-        option('bill',o.key,o.bill.name+' · '+guestFormatDate(o.date)+' · '+money(o.bill.amount)+(isPaid(o)?' · manually paid':' scheduled'));
+        option('bill',o.key,o.bill.name+' · '+guestFormatDate(o.date)+' · '+money(o.bill.amount)+(o.historical?' · historical payment':isPaid(o)?' · manually paid':' scheduled'));
       }
     }
     const selectTarget=()=>form.elements.target.value.split(/:(.*)/s);
@@ -1079,11 +1114,14 @@
       }else if(kind==='bill'&&o){
         const priorPayments=model.billOccurrenceMatches(state,transactions,o);
         billMode.options[0].disabled=priorPayments.length>0;
-        if(priorPayments.length)billMode.value='partial';
+        billMode.options[1].disabled=!!o.historical;
+        if(o.historical)billMode.value='full';
+        else if(priorPayments.length)billMode.value='partial';
         note.textContent=billMode.value==='partial'? 'Apply only this payment to the selected bill. Its recurring amount stays unchanged.':
-          'Mark this occurrence paid using '+money(tx.amount)+' posted '+guestFormatDate(tx.transaction_date)+
-          '. '+(model.cents(o.bill.amount)!==model.cents(tx.amount)?'Update the recurring estimate from '+money(o.bill.amount)+' to '+money(tx.amount)+' when this is the newest matched occurrence. ':'')+'The scheduled due date stays unchanged.';
-      }else note.textContent='';
+          (o.historical?'Record this historical bill payment using ':'Mark the bill due '+guestFormatDate(o.date)+' paid using ')+money(tx.amount)+' posted '+guestFormatDate(tx.transaction_date)+
+          '. '+(model.cents(o.bill.amount)!==model.cents(tx.amount)?'Update the recurring estimate from '+money(o.bill.amount)+' to '+money(tx.amount)+' when this is the newest posted payment. ':'')+'The scheduled due date stays unchanged.'+
+          (model.autoBillDisabled(state,o.bill)?' Automatic matching for future payments is disabled.':' Future unambiguous payments from this merchant may be matched automatically.');
+      }else note.textContent=tx.amount>0?(candidateBills.size?'Bill choices use the transaction’s posted month.':'No eligible unpaid or manually paid bill occurs in the transaction’s posted month. Check its first due date.'):'';
     }
     form.elements.target.addEventListener('change',()=>{billMode.value='full';describe()});
     billMode.addEventListener('change',describe);describe();
@@ -1097,8 +1135,9 @@
       const complete=kind==='bill'&&billMode.value==='full';
       if(kind==='bill'){
         const selected=candidateBills.get(target);
-        const o=selected&&billsBetween(selected.date,selected.date).find(row=>row.key===target);
-        if(!o||model.billOccurrenceMatches(state,transactions,o).some(({entry})=>entry.complete===true)||
+        const o=selected&&(billsBetween(selected.date,selected.date).find(row=>row.key===target)||
+          (selected.historical&&model.postedBillOccurrences(state.bills.find(b=>String(b.id)===String(selected.bill.id)),current.transaction_date).find(row=>row.key===target&&row.historical)));
+        if(!o||!model.postedPeriodMatches(target,current.transaction_date)||model.billOccurrenceMatches(state,transactions,o).some(({entry})=>entry.complete===true)||
           (complete&&model.billOccurrenceMatches(state,transactions,o).length)){
           status('This bill payment changed. Review the current bill before matching.');drawTransactions(model.latest(state.bankDecisions));return;
         }
@@ -1109,7 +1148,7 @@
       if(kind==='paycheck'&&state.paychecks.some(p=>String(p.id)===target&&p.status==='received'))cash='included';
       const manualSignature=manual?model.manualSignature({...manual,bankAccountId:tx.account_id}):null;
       const saved=saveDecision({bankId:tx.id,signature:model.signature(tx),kind,target,cash,amount:tx.amount,
-        ...(kind==='bill'?{complete}:{}),...(manual?{manualSignature}:{})},budget=>{
+        ...(kind==='bill'?{complete,historical:!!candidateBills.get(target)?.historical}:{}),...(manual?{manualSignature}:{})},budget=>{
         if(manual)manual.bankAccountId=tx.account_id;
         if(kind==='purchase'&&remember.checked)model.setPurchaseRule(budget,tx,true);
       });

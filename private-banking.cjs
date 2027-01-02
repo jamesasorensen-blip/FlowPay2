@@ -205,7 +205,7 @@ function configurePrivateBanking(env) {
   html = replace(html, "return {exact,months};", "window.privateBillAllocations?.(exact,months,budget);return {exact,months};");
   // Use a posted occurrence's own amount instead of today's recurring forecast for historical rows.
   html = replace(html, "function occurrences(b,start,end){",
-    "function occurrences(b,start,end){return privateBaseOccurrences(b,start,end).map(o=>{const amount=window.privateMatchedBillAmount?.(o);return Number.isFinite(amount)?{...o,bill:{...o.bill,amount}}:o})}function privateBaseOccurrences(b,start,end){");
+    "function occurrences(b,start,end){return [...privateBaseOccurrences(b,start,end),...(window.privateHistoricalBillOccurrences?.(b,start,end)||[])].map(o=>{const amount=window.privateMatchedBillAmount?.(o);return Number.isFinite(amount)?{...o,bill:{...o.bill,amount}}:o})}function privateBaseOccurrences(b,start,end){");
   html = replace(html, "state.balance=Math.round(balance*100)/100;",
     "state.balance=Math.round(balance*100)/100;window.privateObserveBalance?.();");
   html = replace(html, "state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;",

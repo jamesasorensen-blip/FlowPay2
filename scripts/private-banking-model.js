@@ -37,6 +37,51 @@
     budget.bankPurchaseRules=rules;
     return true;
   }
+  const recurringBill = bill => ['daily','weekly','monthly'].includes(bill?.frequency);
+  function validDay(value) {
+    if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+    const date=new Date(value+'T00:00:00Z');
+    return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+  }
+  function postedMonthRange(posted) {
+    if(!validDay(posted))return null;
+    const [y,m]=posted.split('-').map(Number), month=posted.slice(0,7);
+    const last=new Date(Date.UTC(y,m,0)).getUTCDate();
+    return {start:month+'-01',end:month+'-'+String(last).padStart(2,'0')};
+  }
+  function postedPeriodMatches(target,posted) {
+    const date=occurrenceDate(target);
+    return validDay(posted)&&(validDay(date)||/^\d{4}-(?:0[1-9]|1[0-2])$/.test(date))&&
+      date.slice(0,7)===posted.slice(0,7);
+  }
+  const iso=date=>date.toISOString().slice(0,10);
+  const addDays=(date,n)=>iso(new Date(Date.parse(date+'T00:00:00Z')+n*86400000));
+  function postedBillOccurrences(bill,posted) {
+    const range=postedMonthRange(posted);
+    if(!range||!validDay(bill?.dueDate))return [];
+    // A payment from before the first scheduled month may be linked as historical only.
+    // Never create unpaid backdated occurrences or modify the recurring start date.
+    if(bill.dueDate>range.end)return recurringBill(bill)?[{bill,date:posted,key:String(bill.id)+'|'+posted,historical:true}]:[];
+    const start=bill.dueDate>range.start?bill.dueDate:range.start;
+    const end=validDay(bill.endDate)&&bill.endDate<range.end?bill.endDate:range.end;
+    if(start>end)return [];
+    const result=[], add=date=>{if(date>=start&&date<=end)result.push({bill,date,key:String(bill.id)+'|'+date})};
+    if(bill.frequency==='monthly'){
+      const dueDay=Number(bill.dueDate.slice(-2)), lastDay=Number(range.end.slice(-2));
+      add(range.start.slice(0,8)+String(Math.min(dueDay,lastDay)).padStart(2,'0'));
+    } else if(bill.frequency==='weekly'){
+      const offset=daysBetween(start,bill.dueDate);
+      for(let date=addDays(start,(7-offset%7)%7);date<=end;date=addDays(date,7))add(date);
+    } else if(bill.frequency==='daily'){
+      for(let date=start;date<=end;date=addDays(date,1))add(date);
+    } else add(bill.dueDate);
+    return result;
+  }
+  function preferredPostedOccurrence(bill,posted) {
+    const choices=postedBillOccurrences(bill,posted).sort((a,b)=>daysBetween(a.date,posted)-daysBetween(b.date,posted)||a.date.localeCompare(b.date));
+    if(bill.frequency==='daily')return choices.find(o=>o.date===posted)||null;
+    return choices[0]||null;
+  }
   function sameBillOccurrence(a,b,bill) {
     if(a===b)return true;
     return bill.frequency==='monthly'&&billId(a)===billId(b)&&
@@ -54,7 +99,8 @@
       return bank.amount < 0 && budget.paychecks?.some(row => String(row.id) === entry.target && !row.taxOnly);
     }
     if (entry.kind === 'bill') {
-      return validDebit(bank,budget) && (entry.complete!==true || /^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate(entry.target))) &&
+      return validDebit(bank,budget) && postedPeriodMatches(entry.target,bank.transaction_date) &&
+        (entry.complete!==true || validDay(occurrenceDate(entry.target))) &&
         budget.bills?.some(row => String(row.id) === billId(entry.target));
     }
     if(entry.kind==='purchase')return validDebit(bank,budget)&&(!entry.automatic||rememberedPurchase(bank,budget));
@@ -73,20 +119,32 @@
     const full=billOccurrenceMatches(budget,banks,occurrence).filter(({entry})=>entry.complete===true);
     return full.length===1 ? cents(full[0].bank.amount)/100 : null;
   }
-  // The latest scheduled occurrence wins even when an older payment is matched later.
+  function historicalBillOccurrences(budget,banks,bill,start,end) {
+    if(!validDay(bill?.dueDate))return [];
+    return billMatches(budget,banks,bill).flatMap(({entry})=>{
+      const date=occurrenceDate(entry.target);
+      return entry.complete===true&&entry.historical===true&&validDay(date)&&date<bill.dueDate&&
+        date.slice(0,7)<bill.dueDate.slice(0,7)&&date>=start&&date<=end?
+        [{bill,date,key:entry.target,historical:true}]:[];
+    });
+  }
+  // The latest bank posting wins even when an older payment is matched or corrected later.
   // The original estimate is retained for Undo. Historical completed occurrences use their own bank amount.
   function updateRecurringBillAmount(budget,banks,id,newMatch=false) {
     const bill=budget.bills?.find(row=>String(row.id)===String(id));
-    if(!bill||!['daily','weekly','monthly'].includes(bill.frequency))return;
+    if(!recurringBill(bill))return;
     const source=bill.bankAmountSource;
     const changed=source&&cents(bill.amount)!==source.amountCents;
     if(changed&&!newMatch){delete bill.bankAmountSource;return;}
     if(!source&&!newMatch)return;
     const newest=billMatches(budget,banks,bill).filter(({entry})=>entry.complete===true)
-      .sort((a,b)=>occurrenceDate(b.entry.target).localeCompare(occurrenceDate(a.entry.target))||
-        b.bank.transaction_date.localeCompare(a.bank.transaction_date)||String(b.entry.at||'').localeCompare(String(a.entry.at||'')))[0];
+      .sort((a,b)=>b.bank.transaction_date.localeCompare(a.bank.transaction_date)||
+        occurrenceDate(b.entry.target).localeCompare(occurrenceDate(a.entry.target))||String(b.entry.at||'').localeCompare(String(a.entry.at||'')))[0];
+    // A newly imported historical payment must not replace a more recent confirmed estimate,
+    // even if the newer transaction is no longer present in the downloaded history.
+    if(newMatch&&source&&validDay(source.postedDate)&&(!newest||(newest.bank.id!==source.bankId&&newest.bank.transaction_date<source.postedDate)))return;
     if(!newest){
-      if(source&&!changed)bill.amount=source.baseCents/100;
+      if(source&&!changed&&Number.isSafeInteger(source.baseCents))bill.amount=source.baseCents/100;
       delete bill.bankAmountSource;
       return;
     }
@@ -121,14 +179,72 @@
       default:return true;
     }
   }
+  function originalBank(entry) {
+    try {
+      const [account_id,amount,currency,transaction_date,merchant_name,description,pending]=JSON.parse(entry.signature);
+      return {id:entry.bankId,account_id,amount,currency,transaction_date,merchant_name,description,pending};
+    } catch {return null;}
+  }
+  const reversal = bank => /\b(?:revers(?:al|ed)|returned payment|payment return|refund|chargeback)\b/.test(normalize([bank.merchant_name,bank.description].join(' ')));
+  const autoBillDisabled = (budget,bill) => (budget.bankAutoBillMatchingDisabled||[]).some(id=>String(id)===String(bill.id));
+  function billRules(budget,decisions) {
+    const rules=new Map(), bills=new Map((budget.bills||[]).map(b=>[String(b.id),b]));
+    // Keep a verified legacy seed usable after the first learned bank amount differs from the old estimate.
+    const learned=new Set([...decisions.values()].filter(e=>e.kind==='bill'&&e.complete===true&&e.automatic&&e.learnedFrom)
+      .map(e=>JSON.stringify([e.learnedFrom,billId(e.target)])));
+    for(const entry of decisions.values()){
+      if(entry.kind!=='bill'||entry.automatic||entry.complete===false)continue;
+      const bill=bills.get(billId(entry.target)), bank=originalBank(entry);
+      if(!recurringBill(bill)||!validDebit(bank,budget)||!postedPeriodMatches(entry.target,bank.transaction_date)||
+        reversal(bank)||(!entry.complete&&cents(bank.amount)!==cents(bill.amount)&&!learned.has(JSON.stringify([entry.bankId,String(bill.id)]))))continue;
+      const key=purchaseRuleKey(bank);
+      if(!key)continue;
+      if(!rules.has(key))rules.set(key,new Map());
+      const group=rules.get(key), prior=group.get(String(bill.id));
+      if(!prior||bank.transaction_date>prior.bank.transaction_date)group.set(String(bill.id),{bill,bank});
+    }
+    return rules;
+  }
+  function occurrenceOccupied(occupied,occurrence) {
+    return occupied.some(other=>sameBillOccurrence(other,occurrence.key,occurrence.bill));
+  }
   function automaticMatches(budget, banks) {
     const decisions = latest(budget.bankDecisions);
     const posted = banks.filter(bank => !bank.pending && usd(bank) && bank.account_id === budget.bankAccountId);
-    const manual = budget.manualTransactions || [];
-    const results = [];
+    const table=new Map(banks.map(bank=>[bank.id,bank]));
+    const bills=new Map((budget.bills||[]).map(b=>[String(b.id),b]));
+    const manual = budget.manualTransactions || [], results = [];
+    const occupied=[...decisions].filter(([id,entry])=>entry.kind==='bill'&&validDecision(entry,table.get(id),budget)).map(([,entry])=>entry.target);
+    // Repair a previously confirmed match assigned to the wrong month, or a changed posted
+    // amount on the same bank transaction, only when its identity and correct occurrence are unambiguous.
+    const corrections=[];
+    for(const bank of posted){
+      const prior=decisions.get(bank.id);
+      if(prior?.kind!=='bill'||validDecision(prior,bank,budget)||!validDebit(bank,budget)||reversal(bank))continue;
+      const original=originalBank(prior), bill=bills.get(billId(prior.target));
+      if(!bill||!original||!validDebit(original,budget)||
+        (prior.signature!==signature(bank)&&(!purchaseRuleKey(original)||purchaseRuleKey(original)!==purchaseRuleKey(bank))))continue;
+      const occurrence=preferredPostedOccurrence(bill,bank.transaction_date);
+      if(!occurrence||(occurrence.historical&&prior.complete!==true)||occurrenceOccupied(occupied,occurrence))continue;
+      corrections.push({occurrence,entry:{...prior,bankId:bank.id,signature:signature(bank),target:occurrence.key,
+        amount:bank.amount,historical:!!occurrence.historical,cashAt:prior.cashAt||prior.at,correctedFrom:prior.target,correctedPosting:true}});
+    }
+    for(const {occurrence,entry} of corrections){
+      if(corrections.filter(c=>sameBillOccurrence(c.occurrence.key,occurrence.key,occurrence.bill)).length!==1)continue;
+      results.push(entry);decisions.set(entry.bankId,entry);occupied.push(occurrence.key);
+    }
+    const rules=billRules(budget,decisions), proposed=[], purchaseHistory=new Map();
+    for(const entry of decisions.values()){
+      if(entry.kind!=='purchase'||entry.automatic)continue;
+      const bank=originalBank(entry), key=purchaseRuleKey(bank);
+      if(!key||!validDebit(bank,budget))continue;
+      if(!purchaseHistory.has(key))purchaseHistory.set(key,[]);
+      purchaseHistory.get(key).push(normalize(bank.description));
+    }
     for (const bank of posted) {
       const prior = decisions.get(bank.id);
-      // A remembered purchase is a review decision, never a balance debit or bill payment.
+      // Explicit bill and purchase decisions keep their own validity rules, not manual-entry matching rules.
+      if(prior?.kind==='bill')continue;
       if(prior?.kind==='purchase'){
         if(prior.automatic&&!validDecision(prior,bank,budget))results.push({bankId:bank.id,kind:'review'});
         continue;
@@ -142,9 +258,34 @@
           entry.target === String(found[0].id))) {
         results.push({bankId: bank.id, signature: signature(bank), kind:'manual', target:String(found[0].id),
           manualSignature:manualSignature(found[0]), automatic: true});
-      } else if(!found.length && rememberedPurchase(bank,budget)) {
-        results.push({bankId:bank.id,signature:signature(bank),kind:'purchase',cash:'included',automatic:true});
+      } else if(!found.length){
+        const group=rules.get(purchaseRuleKey(bank)), purchase=rememberedPurchase(bank,budget);
+        if(group?.size){
+          // A merchant that pays multiple bills, or is also remembered as a purchase, needs explicit review.
+          if(group.size!==1||purchase||!validDebit(bank,budget)||reversal(bank))continue;
+          const [{bill,bank:seed}]=group.values();
+          if(autoBillDisabled(budget,bill)||bank.transaction_date<=seed.transaction_date)continue;
+          const occurrence=preferredPostedOccurrence(bill,bank.transaction_date);
+          if(!occurrence||occurrenceOccupied(occupied,occurrence))continue;
+          // Stable bank descriptions can confirm early or late payments; changed descriptions need
+          // a plausible scheduled date or observed posting cadence. Never use the amount as a match requirement.
+          const sameDescription=!!normalize(seed.description)&&normalize(seed.description)===normalize(bank.description);
+          const knownPurchases=purchaseHistory.get(purchaseRuleKey(bank))||[];
+          // A mixed-use merchant requires a distinct, previously confirmed bill description.
+          if(knownPurchases.length&&(!sameDescription||knownPurchases.some(desc=>!desc||desc===normalize(bank.description))))continue;
+          const nearDue=daysBetween(occurrence.date,bank.transaction_date)<=(bill.frequency==='monthly'?10:3);
+          const nearObserved=bill.frequency==='monthly'&&Math.abs(Number(seed.transaction_date.slice(-2))-Number(bank.transaction_date.slice(-2)))<=7;
+          if(!sameDescription&&!nearDue&&!nearObserved)continue;
+          proposed.push({occurrence,entry:{bankId:bank.id,signature:signature(bank),kind:'bill',target:occurrence.key,
+            complete:true,historical:!!occurrence.historical,cash:'included',amount:bank.amount,automatic:true,learnedFrom:seed.id}});
+        } else if(purchase) {
+          results.push({bankId:bank.id,signature:signature(bank),kind:'purchase',cash:'included',automatic:true});
+        }
       }
+    }
+    // Two otherwise plausible debits in the same cycle are ambiguous: let the user choose.
+    for(const {occurrence,entry} of proposed){
+      if(proposed.filter(c=>sameBillOccurrence(c.occurrence.key,occurrence.key,occurrence.bill)).length===1)results.push(entry);
     }
     return results;
   }
@@ -155,7 +296,7 @@
     const asOf = anchor?.at || budget.manualBalanceAt;
     for (const [id, entry] of latest(budget.bankDecisions)) {
       const tx = banks.get(id);
-      if (!validDecision(entry, tx, budget) || entry.cash !== 'apply' || (asOf && entry.at <= asOf)) continue;
+      if (!validDecision(entry, tx, budget) || entry.cash !== 'apply' || (asOf && (entry.cashAt||entry.at) <= asOf)) continue;
       if (entry.kind === 'manual') continue;
       if (entry.kind === 'paycheck' && budget.paychecks.some(p => String(p.id) === entry.target && p.status === 'received')) continue;
       available -= cents(tx.amount);
@@ -476,7 +617,7 @@
     return {flush,status,report,fits,close(){closed=true;}};
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
-    billId, occurrenceDate, sameBillOccurrence, billOccurrenceMatches, fullBillAmount, updateRecurringBillAmount,
+    billId, occurrenceDate, recurringBill, validDay, postedMonthRange, postedPeriodMatches, postedBillOccurrences, preferredPostedOccurrence, sameBillOccurrence, billOccurrenceMatches, fullBillAmount, historicalBillOccurrences, updateRecurringBillAmount, autoBillDisabled,
     purchaseRuleKey, rememberedPurchase, setPurchaseRule,
     availableBalanceAccount, availableFunds, transactionMatchesFilter, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, readWorkspacePages, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
