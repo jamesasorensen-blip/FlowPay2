@@ -25,7 +25,7 @@ const dateRuntime=readFileSync(new URL('./guest-date-format.txt',import.meta.url
 const taxPlanningRuntime=readFileSync(new URL('./guest-tax-planning.txt',import.meta.url),'utf8');
 const financeRuntime=['model','ui'].map(name=>readFileSync(new URL('./guest-finance-'+name+'.txt',import.meta.url),'utf8')).join('\n');
 const insightsRuntime=readFileSync(new URL('./guest-financial-insights.txt',import.meta.url),'utf8').replace('/* finance */',()=>financeRuntime);
-const guestDesign=readFileSync(new URL('./guest-design.css',import.meta.url),'utf8');
+const guestDesign=readFileSync(new URL('./guest-design.css',import.meta.url),'utf8')+'\n'+readFileSync(new URL('./guest-planning.css',import.meta.url),'utf8');
 const insightsTheme=readFileSync(new URL('./guest-insights-theme.css',import.meta.url),'utf8');
 const insightsDetailRuntime=readFileSync(new URL('./guest-insights-detail.txt',import.meta.url),'utf8');
 let debtRuntime=readFileSync(new URL('./guest-credit-debt.txt',import.meta.url),'utf8');
@@ -269,7 +269,8 @@ html=replaceOnce(html,"if(!b.name||b.amount<=0||!b.dueDate)","if(!b.name||!Numbe
 html=replaceOnce(html,"{state.bills=state.bills.filter(x=>String(x.id)!==id);","{if(guestBillHasLinkedDebt(id)){toast('Unlink the debt account before deleting this bill.',true);return;}state.includedNextMonthBillIds=state.includedNextMonthBillIds.filter(value=>String(value)!==id);state.bills=state.bills.filter(x=>String(x.id)!==id);");
 html=replaceOnce(html,'<head>',()=>'<head><style>button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid #6366f1;outline-offset:2px}.dark :focus-visible{outline-color:#a5b4fc}#app-sidebar .nav-link{min-height:24px;white-space:normal;overflow-wrap:anywhere}@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}</style>');
 // Guest cash-flow uses the same expected-income and obligation rules on every page.
-const auditRuntime=readFileSync(new URL('./guest-financial-accuracy.txt',import.meta.url),'utf8');
+const planningModel=readFileSync(new URL('./guest-money-planning.txt',import.meta.url),'utf8');
+const auditRuntime=planningModel+'\n'+readFileSync(new URL('./guest-financial-accuracy.txt',import.meta.url),'utf8');
 const auditStart=html.indexOf('function projected(start,end)');
 const auditEnd=html.indexOf('function render(){',auditStart);
 if(auditStart<0||auditEnd<0)throw Error('Guest cash-flow boundaries changed');
@@ -319,6 +320,8 @@ html=replaceOnce(html,'</body>',()=>'<script id="guest-returns-script">\n'+retur
 html=replaceOnce(html,'</body>',()=>'<script id="guest-credit-debt-script">\n'+debtRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-smart-shopping-script">\n'+shoppingRuntime+'\n</script>\n</body>');
 html=replaceOnce(html,'</body>',()=>'<script id="guest-commute-script">\n'+commuteUI+'\n</script>\n</body>');
+const planningUI=readFileSync(new URL('./guest-planning-ui.txt',import.meta.url),'utf8');
+html=replaceOnce(html,'</body>',()=>'<script id="guest-planning-script">\n'+planningUI+'\n</script></body>');
 const payPreviewStart=html.indexOf('function calcPreview(){');
 const payPreviewEnd=html.indexOf('\n',payPreviewStart);
 if(payPreviewStart<0||payPreviewEnd<0)throw Error('Paycheck preview boundary changed');
@@ -327,7 +330,7 @@ html=replaceOnce(html,"const p=calcPreview();if(p.net<=0){toast('Calculated net 
   "const p=calcPreview(),name=$('calc-source-name').value.trim(),date=$('calc-pay-date').value;if(!name||!date||!Number.isFinite(p.net)||p.net<=0){toast('Enter valid paycheck details and positive estimated net pay.',true);return}const sameName=value=>String(value).trim().replace(/\\s+/g,' ').toLowerCase()===name.replace(/\\s+/g,' ').toLowerCase();if(state.paychecks.some(row=>!row.taxOnly&&row.date===date&&sameName(row.name))||guestMatchingDeposit(state,name,p.net,date)){toast('This paycheck or deposit is already recorded. Review Upcoming Paychecks or Transactions.',true);return}const before=structuredClone(state);state.paychecks.push({id:uid(),name,date,amount:p.net,status:calcType,taxBreakdown:p.taxBreakdown,withholding:p.withholding});log('Paycheck saved');if(!guestPersistPayChange(before))return;render();if(window.privateConfirmSave){const form=$('form-paycheck-calc');form.dataset.paycheckSaving='true';$('btn-submit-paycheck').disabled=true;try{if(!await window.privateConfirmSave()){toast('Paycheck is pending. Retry saving before refreshing.',true);return}}finally{delete form.dataset.paycheckSaving;calcPreview()}}toast('Paycheck saved');$('form-paycheck-calc').dispatchEvent(new Event('flowpay-paycheck-saved'));switchPage('dashboard')");
 html=replaceOnce(html,"bind('form-paycheck-calc','submit',e=>{e.preventDefault();","bind('form-paycheck-calc','submit',async e=>{e.preventDefault();if(e.currentTarget.dataset.paycheckSaving)return;");
 html=replaceOnce(html,'</body>',()=>'<script id="guest-payroll-script">\n'+financialDefinitions+'\n'+payrollPreferences+'\n'+payrollUI+'\n</script>\n</body>');
-html=replaceOnce(html,"equation.append(document.createTextNode(') ='));",`if(safeParts.travelTotal)equation.append(document.createTextNode(' − '),term(safeParts.travelTotal,'Planned travel','inherit'));equation.append(document.createTextNode(') ='));`);
+html=replaceOnce(html,"equation.append(document.createTextNode(') ='));",`if(safeParts.reserveTotal)equation.append(document.createTextNode(' − '),term(safeParts.reserveTotal,'Approved reserves','inherit'));if(safeParts.travelTotal)equation.append(document.createTextNode(' − '),term(safeParts.travelTotal,'Planned travel','inherit'));equation.append(document.createTextNode(') ='));`);
 for(const [oldValue,newValue] of [
   ['localStorage.setItem(annotationKey, data)','guestRecovery.write(localStorage,annotationKey,data,false,annotationsRaw)'],
   ['localStorage.setItem(key, data)','guestRecovery.write(localStorage,key,data,false,saved)'],
