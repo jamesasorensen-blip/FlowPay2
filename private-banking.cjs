@@ -132,6 +132,11 @@ function configurePrivateBanking(env) {
     #private-bank-dialog .private-bank-empty{text-align:center;padding:20px;color:#64748b}
     #private-bank-dialog form label{min-width:0;max-width:100%;flex:1 1 170px}
     #private-bank-dialog form select{display:block;max-width:100%;width:100%;margin-top:4px}
+    #private-bank-dialog form label[hidden]{display:none!important}
+    #private-bank-dialog form .private-purchase-remember{display:flex;align-items:center;gap:8px;flex:1 1 100%}
+    #private-bank-dialog form>p{flex:1 1 100%;margin:0}
+    #private-purchase-rules-panel{margin:8px 0 12px;padding:8px 10px;border:1px solid #94a3b866;border-radius:9px}
+    #private-purchase-rules>div{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:5px 0}
     html.dark #private-banking .private-match-link,html.dark #private-bank-dialog{background:#182235;color:#edf2ff;border-color:#354158}
     html.dark #private-bank-dialog .private-dialog-head,html.dark #private-bank-dialog .private-transaction-section,html.dark #private-bank-dialog .private-transaction-row{border-color:#354158}
     html.dark #private-bank-dialog .private-bank-muted,html.dark #private-banking .private-match-link p,html.dark #private-bank-dialog .private-bank-empty{color:#abb9cf}
@@ -198,6 +203,9 @@ function configurePrivateBanking(env) {
   html = replace(html, "function render(){theme();", "function render(){theme();window.privateUpdateEstimate?.();");
   html = replace(html, "function guestIncomeProjection(p){", "function guestIncomeProjection(p){if(window.privatePaycheckReceived?.(p))return false;");
   html = replace(html, "return {exact,months};", "window.privateBillAllocations?.(exact,months,budget);return {exact,months};");
+  // Use a posted occurrence's own amount instead of today's recurring forecast for historical rows.
+  html = replace(html, "function occurrences(b,start,end){",
+    "function occurrences(b,start,end){return privateBaseOccurrences(b,start,end).map(o=>{const amount=window.privateMatchedBillAmount?.(o);return Number.isFinite(amount)?{...o,bill:{...o.bill,amount}}:o})}function privateBaseOccurrences(b,start,end){");
   html = replace(html, "state.balance=Math.round(balance*100)/100;",
     "state.balance=Math.round(balance*100)/100;window.privateObserveBalance?.();");
   html = replace(html, "state.balance=(balanceCents+(type==='expense'?-cents:cents))/100;",

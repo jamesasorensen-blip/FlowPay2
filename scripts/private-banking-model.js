@@ -16,6 +16,32 @@
   function latest(history = []) {
     return new Map(history.map(entry => [entry.bankId, entry]));
   }
+  const billId = key => typeof key === 'string' ? key.slice(0,key.lastIndexOf('|')) : '';
+  const occurrenceDate = key => typeof key === 'string' ? key.slice(key.lastIndexOf('|')+1) : '';
+  const validDebit = (bank,budget) => !!bank && !bank.pending && usd(bank) &&
+    bank.account_id === budget.bankAccountId && Number.isSafeInteger(cents(bank.amount)) && cents(bank.amount)>0;
+  function purchaseRuleKey(bank) {
+    const merchant=normalize(bank?.merchant_name), description=normalize(bank?.description);
+    if(!bank?.account_id||(!merchant&&!description))return '';
+    return JSON.stringify([bank.account_id,merchant?'merchant':'description',merchant||description]);
+  }
+  function rememberedPurchase(bank,budget) {
+    const key=purchaseRuleKey(bank);
+    return validDebit(bank,budget)&&!!key&&(budget.bankPurchaseRules||[]).some(rule=>rule.key===key);
+  }
+  function setPurchaseRule(budget,bank,remember) {
+    const key=purchaseRuleKey(bank);
+    if(!validDebit(bank,budget)||!key)return false;
+    const rules=(budget.bankPurchaseRules||[]).filter(rule=>rule.key!==key);
+    if(remember)rules.push({key,label:bank.merchant_name||bank.description});
+    budget.bankPurchaseRules=rules;
+    return true;
+  }
+  function sameBillOccurrence(a,b,bill) {
+    if(a===b)return true;
+    return bill.frequency==='monthly'&&billId(a)===billId(b)&&
+      occurrenceDate(a).slice(0,7)===occurrenceDate(b).slice(0,7);
+  }
   function validDecision(entry, bank, budget) {
     if (!entry || !bank || bank.pending || !usd(bank) ||
         entry.signature !== signature(bank) || bank.account_id !== budget.bankAccountId) return false;
@@ -28,9 +54,48 @@
       return bank.amount < 0 && budget.paychecks?.some(row => String(row.id) === entry.target && !row.taxOnly);
     }
     if (entry.kind === 'bill') {
-      return bank.amount > 0 && budget.bills?.some(row => String(row.id) === entry.target.split('|')[0]);
+      return validDebit(bank,budget) && (entry.complete!==true || /^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate(entry.target))) &&
+        budget.bills?.some(row => String(row.id) === billId(entry.target));
     }
+    if(entry.kind==='purchase')return validDebit(bank,budget)&&(!entry.automatic||rememberedPurchase(bank,budget));
     return entry.kind === 'separate';
+  }
+  function billMatches(budget,banks,bill) {
+    return [...latest(budget.bankDecisions)].flatMap(([id,entry])=>{
+      const bank=banks.get(id);
+      return entry.kind==='bill'&&billId(entry.target)===String(bill.id)&&validDecision(entry,bank,budget)?[{entry,bank}]:[];
+    });
+  }
+  function billOccurrenceMatches(budget,banks,occurrence) {
+    return billMatches(budget,banks,occurrence.bill).filter(({entry})=>sameBillOccurrence(entry.target,occurrence.key,occurrence.bill));
+  }
+  function fullBillAmount(budget,banks,occurrence) {
+    const full=billOccurrenceMatches(budget,banks,occurrence).filter(({entry})=>entry.complete===true);
+    return full.length===1 ? cents(full[0].bank.amount)/100 : null;
+  }
+  // The latest scheduled occurrence wins even when an older payment is matched later.
+  // The original estimate is retained for Undo. Historical completed occurrences use their own bank amount.
+  function updateRecurringBillAmount(budget,banks,id,newMatch=false) {
+    const bill=budget.bills?.find(row=>String(row.id)===String(id));
+    if(!bill||!['daily','weekly','monthly'].includes(bill.frequency))return;
+    const source=bill.bankAmountSource;
+    const changed=source&&cents(bill.amount)!==source.amountCents;
+    if(changed&&!newMatch){delete bill.bankAmountSource;return;}
+    if(!source&&!newMatch)return;
+    const newest=billMatches(budget,banks,bill).filter(({entry})=>entry.complete===true)
+      .sort((a,b)=>occurrenceDate(b.entry.target).localeCompare(occurrenceDate(a.entry.target))||
+        b.bank.transaction_date.localeCompare(a.bank.transaction_date)||String(b.entry.at||'').localeCompare(String(a.entry.at||'')))[0];
+    if(!newest){
+      if(source&&!changed)bill.amount=source.baseCents/100;
+      delete bill.bankAmountSource;
+      return;
+    }
+    const amountCents=cents(newest.bank.amount);
+    const baseCents=source&&!changed?source.baseCents:cents(bill.amount);
+    if(!Number.isSafeInteger(baseCents))return;
+    bill.amount=amountCents/100;
+    bill.bankAmountSource={baseCents,amountCents,bankId:newest.bank.id,occurrenceKey:newest.entry.target,
+      postedDate:newest.bank.transaction_date};
   }
   // Display-only filtering; no classifications or decisions are written.
   function transactionMatchesFilter(tx, entry, budget, filter='all', query='') {
@@ -51,6 +116,7 @@
       case 'zelle':return /\bzelle\b/.test(words);
       case 'venmo':return /\bvenmo\b/.test(words);
       case 'recurring':return recurring;
+      case 'purchase':return matched&&entry.kind==='purchase';
       case 'review':return !tx.pending&&tx.currency==='USD'&&tx.account_id===budget.bankAccountId&&!matched;
       default:return true;
     }
@@ -62,6 +128,11 @@
     const results = [];
     for (const bank of posted) {
       const prior = decisions.get(bank.id);
+      // A remembered purchase is a review decision, never a balance debit or bill payment.
+      if(prior?.kind==='purchase'){
+        if(prior.automatic&&!validDecision(prior,bank,budget))results.push({bankId:bank.id,kind:'review'});
+        continue;
+      }
       if (prior && !prior.automatic) continue;
       const found = manual.filter(row => matches(row, bank));
       const unique = found.length === 1 && posted.filter(other => matches(found[0], other)).length === 1;
@@ -71,6 +142,8 @@
           entry.target === String(found[0].id))) {
         results.push({bankId: bank.id, signature: signature(bank), kind:'manual', target:String(found[0].id),
           manualSignature:manualSignature(found[0]), automatic: true});
+      } else if(!found.length && rememberedPurchase(bank,budget)) {
+        results.push({bankId:bank.id,signature:signature(bank),kind:'purchase',cash:'included',automatic:true});
       }
     }
     return results;
@@ -403,6 +476,8 @@
     return {flush,status,report,fits,close(){closed=true;}};
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
+    billId, occurrenceDate, sameBillOccurrence, billOccurrenceMatches, fullBillAmount, updateRecurringBillAmount,
+    purchaseRuleKey, rememberedPurchase, setPurchaseRule,
     availableBalanceAccount, availableFunds, transactionMatchesFilter, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, readWorkspacePages, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;
