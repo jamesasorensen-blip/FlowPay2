@@ -20,7 +20,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  const tone=(el,key)=>{el.dataset.tone=key;return el;};
  const chartColor=key=>getComputedStyle(map.view).getPropertyValue('--fp-'+key).trim();
  const map=page('money-map','Money Map','Plan where your money goes and see what’s left.');
- const upkeep=page('upkeep','Maintain what you own.','Track maintenance, costs, and what to set aside.');
+ const upkeep=page('upkeep','Upkeep','Plan maintenance, track costs, and take care of your assets.');
  const confirmations=new WeakMap(), retryMessages=new Map();
  window.addEventListener('private-workspace-saved',()=>{
   for(const [status,message] of retryMessages)status.textContent=message;
@@ -321,21 +321,83 @@ document.addEventListener('DOMContentLoaded',()=>{
  function changeReserve(reserve,fields,message){
   const data=db();return save({...data,reserves:data.reserves.map(r=>r.id===reserve.id?{...r,...fields}:r)},map.status,message);
  }
- const upkeepStats=make('div','','guest-plan-stats');upkeep.view.append(upkeepStats);
- const assets=section(upkeep.view,'Your assets',true), assetRows=make('div','','guest-plan-asset-grid');assets.append(assetRows);
- const assetDetail=make('section','','guest-plan-asset-detail');
- const assetHeading=make('h3'), assetSummary=make('div');
- assetHeading.tabIndex=-1;
- assetDetail.append(assetHeading,assetSummary);upkeep.view.append(assetDetail);
- const tasks=section(assetDetail,'Maintenance timeline',true), taskRows=make('div','','guest-plan-timeline');tasks.append(taskRows);
- let assetId, selectedAsset='';
+ // Upkeep has its own visible navigation; existing record editors remain unchanged.
+ const upHead=make('div','','fp-up-head'),upCopy=make('div');
+ const [upTitle,upCaption]=upkeep.view.children;
+ upCopy.append(upTitle,upCaption);upHead.append(upCopy);
+ const upAdd=button('Add asset',()=>startAsset());upAdd.classList.add('fp-primary','fp-up-primary');
+ upAdd.prepend(icon('fa-plus'));upHead.append(upAdd);upkeep.view.prepend(upHead);
+ upkeep.status.classList.add('fp-up-notice');
+ const upkeepStats=make('div','','guest-plan-stats fp-up-hero');upkeep.view.append(upkeepStats);
+ const upTabs=make('div','','fp-up-tabs');upTabs.setAttribute('role','tablist');upTabs.setAttribute('aria-label','Upkeep sections');
+ upkeep.view.append(upTabs);
+ const upFilter=make('div','','fp-up-filter'),upFilterText=make('span');
+ upFilter.append(upFilterText,button('Show all records',()=>{selectedAsset='';refresh();}));upFilter.hidden=true;upkeep.view.append(upFilter);
+ const upPanels={},upButtons={};
+ const upDefinitions=[
+  ['overview','Overview','fa-table-columns'],['assets','My assets','fa-boxes-stacked'],
+  ['maintenance','Maintenance','fa-calendar-days'],['history','Service history','fa-clock-rotate-left'],
+  ['quotes','Quotes & prices','fa-tags'],['compare','Repair vs. replace','fa-scale-balanced']
+ ];
+ let upTab='overview',assetId,selectedAsset='';
+ function showUpkeep(key,all=false){
+  if(all){selectedAsset='';refresh();}
+  upTab=key;
+  for(const name of Object.keys(upPanels)){
+   upPanels[name].hidden=name!==key;
+   upButtons[name].setAttribute('aria-selected',String(name===key));
+   upButtons[name].tabIndex=name===key?0:-1;
+  }
+  upFilter.hidden=key==='overview'||!db().assets.some(a=>a.id===selectedAsset);
+ }
+ for(const [key,label,symbol] of upDefinitions){
+  const b=button(label,()=>showUpkeep(key));b.classList.add('fp-up-tab');b.prepend(icon(symbol));
+  b.id='fp-up-tab-'+key;b.setAttribute('role','tab');b.setAttribute('aria-controls','fp-up-pane-'+key);
+  b.setAttribute('aria-selected',String(key==='overview'));b.tabIndex=key==='overview'?0:-1;
+  const panel=make('section','','fp-up-panel');panel.id='fp-up-pane-'+key;
+  panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',b.id);panel.hidden=key!=='overview';
+  upTabs.append(b);upkeep.view.append(panel);upPanels[key]=panel;upButtons[key]=b;
+  b.onkeydown=e=>{
+   const keys=upDefinitions.map(row=>row[0]),i=keys.indexOf(key);
+   let next=e.key==='ArrowRight'?keys[(i+1)%keys.length]:e.key==='ArrowLeft'?keys[(i+keys.length-1)%keys.length]:e.key==='Home'?keys[0]:e.key==='End'?keys.at(-1):'';
+   if(next){e.preventDefault();showUpkeep(next);upButtons[next].focus();}
+  };
+ }
+ function upHeading(host,title,action,go){
+  const header=make('div','','fp-up-section-head');header.append(make('h3',title));
+  if(action){const b=button(action,go);b.classList.add('fp-up-link');b.append(icon('fa-arrow-right'));header.append(b);}
+  host.append(header);return header;
+ }
+ function overviewTool(key,symbol,title,description,action){
+  const b=button('',()=>showUpkeep(key,true));b.classList.add('fp-up-tool');
+  const graphic=make('span','','fp-up-tool-icon');graphic.append(icon(symbol));
+  const go=make('span',action,'fp-up-tool-link');go.append(icon('fa-arrow-right'));
+  b.append(graphic,make('strong',title),make('span',description,'guest-plan-muted'),go);
+  return b;
+ }
+ const overview=upPanels.overview,overviewAssets=make('div','','guest-plan-asset-grid'),overviewTasks=make('div','','fp-up-preview-timeline');
+ upHeading(overview,'Your assets','View all assets',()=>showUpkeep('assets',true));overview.append(overviewAssets);
+ upHeading(overview,'Upcoming maintenance','Full timeline',()=>showUpkeep('maintenance',true));overview.append(overviewTasks);
+ upHeading(overview,'Maintenance tools');
+ const tools=make('div','','fp-up-tool-grid');
+ tools.append(overviewTool('history','fa-clipboard-list','Service history','Past repairs, providers, and what you paid.','View history'),
+  overviewTool('quotes','fa-tags','Quotes & prices','Compare service estimates in one place.','View quotes'),
+  overviewTool('compare','fa-scale-balanced','Repair vs. replace','Compare repair, replacement, and upgrade costs.','Compare options'));
+ overview.append(tools);
+ const assets=upPanels.assets,assetRows=make('div','','guest-plan-asset-grid');upHeading(assets,'My assets');assets.append(assetRows);
+ const assetDetail=make('section','','guest-plan-asset-detail fp-up-record-box');
+ const assetHeading=make('h3'),assetSummary=make('div');assetHeading.tabIndex=-1;
+ assetDetail.append(assetHeading,assetSummary);assets.append(assetDetail);
+ const tasks=upPanels.maintenance,taskRows=make('div','','guest-plan-timeline fp-up-full-timeline');
+ upHeading(tasks,'Maintenance timeline');tasks.append(taskRows);
+
  const assetIcons={Vehicle:'fa-car',Appliance:'fa-kitchen-set',Electronics:'fa-laptop',Phone:'fa-mobile-screen',
   Furniture:'fa-couch',Equipment:'fa-toolbox',Custom:'fa-box'};
  const assetTone={Vehicle:'upkeep',Appliance:'bills',Electronics:'savings',Phone:'goals',Furniture:'needs',Equipment:'tax'};
  const motionDuration=name=>Number.parseFloat(getComputedStyle(upkeep.view).getPropertyValue('--fp-motion-'+name));
  function chooseDetail(id){
-  selectedAsset=id;refresh();assetHeading.focus();
-  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)assetSummary.animate([{opacity:.55},{opacity:1}],{duration:motionDuration('panel')});
+  selectedAsset=id;showUpkeep('assets');refresh();
+  if(id){assetHeading.focus();if(!matchMedia('(prefers-reduced-motion: reduce)').matches)assetSummary.animate([{opacity:.55},{opacity:1}],{duration:motionDuration('panel')||180});}
  }
  assetSummary.before(button('Show all assets',()=>chooseDetail('')));
  const assetSpecs=[
@@ -358,6 +420,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   assetId=null;photoDraft=undefined;return true;
  });
  let photoDraft, photoRevision=0;
+ function startAsset(){
+  assetId=null;photoRevision++;photoDraft=undefined;selectedAsset='';
+  showUpkeep('assets');refresh();assetFields.name.form.reset();
+  assetFields.name.form.querySelector('button[type=submit]').disabled=false;
+  assetFields.name.closest('details').open=true;markCategory();assetFields.name.focus();
+ }
  const photoInput=field(assetFields.name.form,'Asset photo (optional)','file');
  photoInput.accept='image/jpeg,image/png,image/webp';
  const photoStatus=make('span','','guest-plan-muted');
@@ -432,7 +500,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  for(const label of ['Oil change','Tire pressure','Tire replacement','Tire rotation','Balancing','Inspection','Fluids','Brakes'])types.append(make('option',label));
  upkeep.view.append(types);taskFields.name.setAttribute('list',types.id);
 
- const history=section(assetDetail,'Service and provider history'), serviceRows=make('div');
+ const history=upPanels.history, serviceRows=make('div','','fp-up-record-box');upHeading(history,'Service and provider history');
  const providerFilter=field(history,'Filter by provider');history.append(serviceRows);
  const serviceFields=selectAsset(editor(history,'Record service',[
   chooseAsset,['name','Comparable service name','text',[],true],['provider','Business or mechanic','text',[],true],['location','Location'],
@@ -455,16 +523,16 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   return save({...data,services:[...data.services,row],tasks},upkeep.status,'Service recorded. No budget transaction was created.');
  }));
- const quotes=section(assetDetail,'Quotes and comparable prices'), quoteRows=make('div');quotes.append(quoteRows);
+ const quotes=upPanels.quotes, quoteRows=make('div','','fp-up-record-box');upHeading(quotes,'Quotes and comparable prices');quotes.append(quoteRows);
  selectAsset(editor(quotes,'Add manual quote',[
   chooseAsset,['name','Same service name as the historical record','text',[],true],['provider','Provider','text',[],true],
   ['date','Quote date','date',[],true],['cost','Total ($)','number'],['notes','Scope and warranty notes'],
   ['status','Price source','select',[['quote','User-entered quote'],['estimate','Estimate']]]
  ],f=>save({...db(),quotes:[...db().quotes,{id:id(),assetId:value(f.assetId),name:value(f.name),provider:value(f.provider),
   date:value(f.date),cost:cents(f.cost),notes:value(f.notes),status:value(f.status)}]},upkeep.status,'Quote saved.')));
- const compare=section(assetDetail,'Compare repair, replacement, and upgrade');
+ const compare=upPanels.compare;upHeading(compare,'Compare repair, replacement, and upgrade');
  const assetChoice=field(compare,'Asset','select',[['','Choose an asset']]);selectors.push(assetChoice);
- const comparison=make('div','','guest-plan-fields');compare.append(comparison);
+ const comparison=make('div','','guest-plan-fields fp-up-comparison');compare.append(comparison);
  const years=field(compare,'Compare over (years)','number');years.value=3;
  const factors=['Safety','Reliability','Repairability','Compatibility','Usefulness'];
  const alternatives=['Repair','Replace','Upgrade'].map(name=>{
@@ -493,7 +561,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
  }
  for(const control of [years,assetChoice,comparison])control.oninput=costs;
- if(model.samplesAllowed())upkeep.view.append(button('Load fictional assets',()=>{
+ if(model.samplesAllowed())assets.append(button('Load fictional assets',()=>{
   if(!model.samplesAllowed())return;
   const data=db();
   if(data.assets.length){upkeep.status.textContent='This workspace already has assets.';return;}
@@ -564,21 +632,65 @@ document.addEventListener('DOMContentLoaded',()=>{
 
   const open=data.tasks.filter(t=>!t.complete);
   const planned=data.reserves.filter(r=>r.kind==='upkeep'&&!r.expenseId&&r.date.slice(0,7)===day().slice(0,7)&&open.some(t=>t.id===r.sourceId));
-  stats(upkeepStats,[['Upcoming estimated cost',dollars(open.reduce((n,t)=>n+t.cost,0))],
-   ['Monthly planned reserve',dollars(planned.reduce((n,r)=>n+r.amount,0))],['Assets',String(data.assets.length)]]);
+  const today=day(), soon=plusDays(today,30);
+  const needsAttention=(t,a)=>/^(Overdue|Due today|Due)$/.test(model.taskStatus(t,a,today))||(t.due&&t.due<=soon);
+  const sortUpcoming=(a,b)=>Number(needsAttention(b,data.assets.find(x=>x.id===b.assetId)))-Number(needsAttention(a,data.assets.find(x=>x.id===a.assetId)))||(a.due||'9999-12-31').localeCompare(b.due||'9999-12-31');
+  const sortedOpen=[...open].sort(sortUpcoming);
+  const dueAssets=data.assets.filter(a=>open.some(t=>t.assetId===a.id&&needsAttention(t,a))).length;
+  const metricData=[
+   ['fa-calendar-days','Upcoming estimated cost',dollars(open.reduce((n,t)=>n+t.cost,0)),open.length+' open maintenance '+(open.length===1?'task':'tasks')],
+   ['fa-piggy-bank','Monthly planned reserve',dollars(planned.reduce((n,r)=>n+r.amount,0)),'Set aside for future upkeep'],
+   ['fa-boxes-stacked','Assets tracked',String(data.assets.length),dueAssets+' '+(dueAssets===1?'needs':'need')+' attention soon']
+  ];
+  upkeepStats.replaceChildren(...metricData.map(([symbol,label,amount,description])=>{
+   const metric=make('div'),caption=make('span',label,'fp-up-metric-label');caption.prepend(icon(symbol));
+   metric.append(caption,make('strong',amount),make('p',description));return metric;
+  }));
   const activeAsset=data.assets.find(row=>row.id===selectedAsset);
   assetHeading.textContent=activeAsset?activeAsset.name:'All asset records';
-  assetSummary.replaceChildren();
+  assetSummary.replaceChildren();assetDetail.hidden=!activeAsset;
   assetDetail.querySelector(':scope > button').hidden=!activeAsset;
-  list(assetRows,data.assets,a=>{
-   const count=open.filter(t=>t.assetId===a.id).length;
+  upFilter.hidden=upTab==='overview'||!activeAsset;
+  upFilterText.textContent=activeAsset?'Viewing records for '+activeAsset.name:'';
+  function upAssetCard(a){
+   const next=sortedOpen.find(t=>t.assetId===a.id),count=open.filter(t=>t.assetId===a.id).length;
    const card=tone(button('',()=>chooseDetail(a.id)),assetTone[a.category]??'upkeep');
-   card.classList.remove('fp-ui-btn');card.classList.add('guest-plan-asset-card');card.setAttribute('aria-pressed',String(a.id===selectedAsset));
-   const category=make('span',a.category,'guest-plan-muted');category.prepend(icon(assetIcons[a.category]??assetIcons.Custom));
+   card.classList.remove('fp-ui-btn');card.classList.add('guest-plan-asset-card','fp-up-asset');card.setAttribute('aria-pressed',String(a.id===selectedAsset));
+   const top=make('div','','fp-up-asset-top'),graphic=make('span','','fp-up-asset-icon');graphic.append(icon(assetIcons[a.category]??assetIcons.Custom));
+   const taskState=next?model.taskStatus(next,a,today):'';
+   const attention=next&&needsAttention(next,a);
+   const status=make('span',next?(/^(Overdue|Due today|Due)$/.test(taskState)?taskState:attention?'Due soon':'Scheduled'):'No tasks','fp-up-asset-status');
+   status.dataset.attention=String(!!attention);
+   status.prepend(icon(next?(attention?'fa-clock':'fa-calendar-check'):'fa-circle-check'));
+   top.append(graphic,status);card.append(top);
    if(a.photo)card.append(photoElement(a,''));
-   card.append(category,make('strong',a.name),make('span',count?count+' scheduled':(a.condition||'No tasks scheduled')));
+   card.append(make('strong',a.name),make('span',a.category+(next?' / '+next.name:a.condition?' / '+a.condition:''),'guest-plan-muted'));
+   const bottom=make('div','','fp-up-asset-bottom');
+   bottom.append(make('span',next?(next.due?'Due '+guestFormatDate(next.due):taskState):'No service scheduled'),make('b',next?dollars(next.cost):'', 'fp-up-asset-cost'));
+   card.append(bottom);
+   if(count>1)card.append(make('span',count+' open tasks','guest-plan-muted'));
    return card;
-  },'No assets yet.');
+  }
+  function emptyAssets(host){
+   const box=make('div','','fp-up-empty'),graphic=make('span','','fp-up-tool-icon');graphic.append(icon('fa-box-open'));
+   const action=button('Add asset',startAsset);action.classList.add('fp-primary');
+   box.append(graphic,make('strong','No assets yet'),make('p','Add something you own to start tracking maintenance and costs.','guest-plan-muted'),action);host.replaceChildren(box);
+  }
+  if(data.assets.length){list(assetRows,data.assets,upAssetCard,'No assets yet.');list(overviewAssets,data.assets.slice(0,3),upAssetCard,'No assets yet.');}
+  else{emptyAssets(assetRows);emptyAssets(overviewAssets);}
+  function upDateTile(t){
+   const tile=make('div','','fp-up-date');
+   if(t.due){const date=new Date(t.due+'T12:00:00');tile.append(make('span',date.toLocaleDateString('en-US',{month:'short'})),make('strong',t.due.slice(8,10)));}
+   else{tile.append(icon(t.mode==='mileage'?'fa-gauge-high':'fa-clock'));}
+   return tile;
+  }
+  function upPreviewTask(t){
+   const a=data.assets.find(x=>x.id===t.assetId),info=make('div','','fp-up-task-info'),amount=make('div','','fp-up-task-price');
+   info.append(make('strong',t.name),make('p',a.name+' / '+(t.due?guestFormatDate(t.due):model.taskStatus(t,a,today)),'guest-plan-muted'));
+   amount.append(make('strong',dollars(t.cost)),make('span','Estimate','guest-plan-muted'));
+   const row=make('div','','fp-up-preview-row');row.append(upDateTile(t),info,amount);return row;
+  }
+  list(overviewTasks,sortedOpen.slice(0,3),upPreviewTask,'No maintenance scheduled. Add a task from the Maintenance tab.');
   if(activeAsset){
    const a=activeAsset;
    if(a.photo)assetSummary.append(photoElement(a,'guest-plan-asset-photo'));
@@ -605,7 +717,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    if(!t.complete&&t.cost)actions.push(button('Propose reserve',()=>{
     if(propose('upkeep',t.id,asset.name+' — '+t.name,periodic))switchPage('money-map');
    }));
-   if(!t.complete)actions.push(button('Record service',()=>fill(serviceFields,{assetId:t.assetId,name:t.name,taskId:t.id,date:day(),usage:asset.usage})));
+   if(!t.complete)actions.push(button('Record service',()=>{showUpkeep('history');fill(serviceFields,{assetId:t.assetId,name:t.name,taskId:t.id,date:day(),usage:asset.usage});}));
    actions.push(button('Remove',async ()=>{if((await flowpayConfirm('Remove this schedule and its reserves?')))save({...db(),tasks:db().tasks.filter(x=>x.id!==t.id),
     reserves:db().reserves.filter(r=>r.kind!=='upkeep'||r.sourceId!==t.id)},upkeep.status,'Schedule removed.');}));
    const status=model.taskStatus(t,asset,day());
@@ -616,6 +728,7 @@ document.addEventListener('DOMContentLoaded',()=>{
    const price=make('strong',dollars(t.cost),'guest-plan-task-cost');price.setAttribute('aria-label','Estimated cost '+dollars(t.cost));
    const menu=make('details','','guest-plan-menu');menu.append(make('summary','Actions'),...actions);
    if(t.reference)menu.append(make('p',t.reference,'guest-plan-muted'));
+   row.classList.add('fp-up-task-row');row.firstElementChild.prepend(upDateTile(t));
    row.children[1].append(summary,price,menu);return row;
   },'No maintenance scheduled.');
   refreshHistory();
