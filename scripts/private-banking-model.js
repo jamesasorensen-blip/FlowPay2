@@ -37,6 +37,70 @@
     budget.bankPurchaseRules=rules;
     return true;
   }
+  // Rules are scoped to one account and debit/credit direction, never to a broad spending category.
+  // A description alias is useful when the bank omits the merchant name. Generic payment
+  // descriptions and network names are not safe identifiers for unrelated transactions.
+  function stableIdentity(value) {
+    const name=normalize(value);
+    if(!name||/^(?:zelle|venmo|paypal|cash app|square|stripe|ach|atm|pos)$/.test(name))return '';
+    const generic=/^(?:a|an|the|bank|card|debit|credit|pos|ach|atm|online|mobile|purchase|payment|transfer|transaction|deposit|withdrawal|check|checking|savings|direct|electronic|point|of|sale|recurring|authorized|posted|refund|reversal|visa|mastercard|ending|from|to|via|zelle|venmo|paypal|cash|app|square|stripe|x+|\d+)$/;
+    return name.split(' ').some(w=>!generic.test(w))?name:'';
+  }
+  function separateIdentity(bank) {
+    if(!bank?.account_id||bank.pending||!usd(bank)||!validDay(bank.transaction_date)||
+      !Number.isSafeInteger(cents(bank.amount))||!cents(bank.amount))return null;
+    const scope=[bank.account_id,Math.sign(cents(bank.amount))], merchant=stableIdentity(bank.merchant_name), desc=stableIdentity(bank.description);
+    const key=(type,value)=>value?JSON.stringify([...scope,type,value]):'';
+    const merchantKey=key('merchant',merchant), descriptionKey=key('description',desc);
+    return merchantKey||descriptionKey?{key:merchantKey||descriptionKey,merchantKey,descriptionKey,
+      label:merchant?bank.merchant_name:bank.description}:null;
+  }
+  function separateRuleKey(bank) { return separateIdentity(bank)?.key||''; }
+  const separateRulesCache=new WeakMap();
+  function separateRules(budget) {
+    const history=budget.bankDecisions, saved=budget.bankSeparateRules, cached=separateRulesCache.get(budget);
+    if(cached&&cached.history===history&&cached.length===(history||[]).length&&cached.saved===saved)return cached.rules;
+    const map=new Map();
+    // Existing explicit "keep separate" matches also count as user-confirmed examples.
+    for(const entry of latest(history).values()){
+      if(entry.kind!=='separate'||entry.automatic||entry.rememberSeparate===false)continue;
+      const rule=separateIdentity(originalBank(entry));
+      if(!rule)continue;
+      const prior=map.get(rule.key);
+      const aliases=[...new Set([...(prior?.aliases||[]),rule.descriptionKey].filter(Boolean))];
+      map.set(rule.key,{key:rule.key,label:rule.label,aliases});
+    }
+    // Explicit settings, including disabled rules, take precedence over historical examples.
+    for(const rule of saved||[]) {
+      const prior=map.get(rule.key);
+      if(rule.enabled===false)map.delete(rule.key);
+      else map.set(rule.key,{...rule,aliases:[...new Set([...(prior?.aliases||[]),...(rule.aliases||[])])]});
+    }
+    const rules=[...map.values()];
+    separateRulesCache.set(budget,{history,length:(history||[]).length,saved,rules});
+    return rules;
+  }
+  function rememberedSeparate(bank,budget,rules=separateRules(budget)) {
+    const identity=separateIdentity(bank);
+    if(!identity||bank.account_id!==budget.bankAccountId)return null;
+    const exact=rules.find(rule=>rule.key===identity.key);
+    if(exact)return exact;
+    // Do not use a merchant's description alias to match a different named merchant.
+    if(identity.merchantKey)return rules.find(rule=>rule.key===identity.descriptionKey)||null;
+    const matches=rules.filter(rule=>identity.descriptionKey&&rule.aliases?.includes(identity.descriptionKey));
+    return matches.length===1?matches[0]:null;
+  }
+  function setSeparateRule(budget,bank) {
+    const identity=separateIdentity(bank);
+    if(!identity||bank.account_id!==budget.bankAccountId)return false;
+    const prior=separateRules(budget).find(rule=>rule.key===identity.key);
+    budget.bankSeparateRules=[...(budget.bankSeparateRules||[]).filter(rule=>rule.key!==identity.key),
+      {key:identity.key,label:identity.label,aliases:[...new Set([...(prior?.aliases||[]),identity.descriptionKey].filter(Boolean))]}];
+    return true;
+  }
+  function disableSeparateRule(budget,key) {
+    budget.bankSeparateRules=[...(budget.bankSeparateRules||[]).filter(rule=>rule.key!==key),{key,enabled:false}];
+  }
   const recurringBill = bill => ['daily','weekly','monthly'].includes(bill?.frequency);
   function validDay(value) {
     if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -104,7 +168,8 @@
         budget.bills?.some(row => String(row.id) === billId(entry.target));
     }
     if(entry.kind==='purchase')return validDebit(bank,budget)&&(!entry.automatic||rememberedPurchase(bank,budget));
-    return entry.kind === 'separate';
+    if(entry.kind==='separate')return !entry.automatic||!!entry.separateRuleKey&&rememberedSeparate(bank,budget)?.key===entry.separateRuleKey;
+    return false;
   }
   function billMatches(budget,banks,bill) {
     return [...latest(budget.bankDecisions)].flatMap(([id,entry])=>{
@@ -233,9 +298,9 @@
       if(corrections.filter(c=>sameBillOccurrence(c.occurrence.key,occurrence.key,occurrence.bill)).length!==1)continue;
       results.push(entry);decisions.set(entry.bankId,entry);occupied.push(occurrence.key);
     }
-    const rules=billRules(budget,decisions), proposed=[], purchaseHistory=new Map();
+    const rules=billRules(budget,decisions), separate=separateRules(budget), proposed=[], purchaseHistory=new Map();
     for(const entry of decisions.values()){
-      if(entry.kind!=='purchase'||entry.automatic)continue;
+      if(!['purchase','separate'].includes(entry.kind)||entry.automatic)continue;
       const bank=originalBank(entry), key=purchaseRuleKey(bank);
       if(!key||!validDebit(bank,budget))continue;
       if(!purchaseHistory.has(key))purchaseHistory.set(key,[]);
@@ -245,7 +310,7 @@
       const prior = decisions.get(bank.id);
       // Explicit bill and purchase decisions keep their own validity rules, not manual-entry matching rules.
       if(prior?.kind==='bill')continue;
-      if(prior?.kind==='purchase'){
+      if(prior?.kind==='purchase'||prior?.kind==='separate'){
         if(prior.automatic&&!validDecision(prior,bank,budget))results.push({bankId:bank.id,kind:'review'});
         continue;
       }
@@ -259,10 +324,10 @@
         results.push({bankId: bank.id, signature: signature(bank), kind:'manual', target:String(found[0].id),
           manualSignature:manualSignature(found[0]), automatic: true});
       } else if(!found.length){
-        const group=rules.get(purchaseRuleKey(bank)), purchase=rememberedPurchase(bank,budget);
+        const group=rules.get(purchaseRuleKey(bank)), purchase=rememberedPurchase(bank,budget), separateMatch=rememberedSeparate(bank,budget,separate);
         if(group?.size){
           // A merchant that pays multiple bills, or is also remembered as a purchase, needs explicit review.
-          if(group.size!==1||purchase||!validDebit(bank,budget)||reversal(bank))continue;
+          if(group.size!==1||purchase||separateMatch||!validDebit(bank,budget)||reversal(bank))continue;
           const [{bill,bank:seed}]=group.values();
           if(autoBillDisabled(budget,bill)||bank.transaction_date<=seed.transaction_date)continue;
           const occurrence=preferredPostedOccurrence(bill,bank.transaction_date);
@@ -278,6 +343,13 @@
           if(!sameDescription&&!nearDue&&!nearObserved)continue;
           proposed.push({occurrence,entry:{bankId:bank.id,signature:signature(bank),kind:'bill',target:occurrence.key,
             complete:true,historical:!!occurrence.historical,cash:'included',amount:bank.amount,automatic:true,learnedFrom:seed.id}});
+        } else if(separateMatch) {
+          // A bank description without a merchant can also be a known bill's description.
+          // When the identifier could represent either, leave it for the user to review.
+          if(validDebit(bank,budget)&&!stableIdentity(bank.merchant_name)&&stableIdentity(bank.description)&&
+            [...rules.values()].some(group=>[...group.values()].some(({bank:seed})=>stableIdentity(seed.description)===stableIdentity(bank.description))))continue;
+          results.push({bankId:bank.id,signature:signature(bank),kind:'separate',cash:'included',amount:bank.amount,
+            automatic:true,separateRuleKey:separateMatch.key});
         } else if(purchase) {
           results.push({bankId:bank.id,signature:signature(bank),kind:'purchase',cash:'included',automatic:true});
         }
@@ -618,7 +690,7 @@
   }
   const model = {cents, signature, manualSignature, latest, matches, validDecision, automaticMatches, cashEstimate,
     billId, occurrenceDate, recurringBill, validDay, postedMonthRange, postedPeriodMatches, postedBillOccurrences, preferredPostedOccurrence, sameBillOccurrence, billOccurrenceMatches, fullBillAmount, historicalBillOccurrences, updateRecurringBillAmount, autoBillDisabled,
-    purchaseRuleKey, rememberedPurchase, setPurchaseRule,
+    purchaseRuleKey, rememberedPurchase, setPurchaseRule, separateRuleKey, separateRules, rememberedSeparate, setSeparateRule, disableSeparateRule,
     availableBalanceAccount, availableFunds, transactionMatchesFilter, persistableRecords, workspaceDataBytes, workspaceSaveQueue, coreKinds, budgetKey, hasCoreFields, splitCoreWorkspace, restoreCoreWorkspace, readWorkspacePages, validCoreChangeId, coreWorkspacePatch, prepareCoreSave, sameCoreWorkspace};
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.privateBankingModel = model;

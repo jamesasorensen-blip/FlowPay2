@@ -48,7 +48,7 @@
             <label class="private-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" id="private-transaction-search" aria-label="Search transactions" placeholder="Search transactions…"></label>
             <label class="private-filter"><i class="fa-solid fa-filter" aria-hidden="true"></i><select id="private-transaction-filter" aria-label="Filter transactions"><option value="all">All transactions</option><option value="deposit">Deposits</option><option value="withdrawal">Withdrawals</option><option value="cash">Cash deposits</option><option value="mobile">Mobile deposits</option><option value="reversed">Reversed payments</option><option value="zelle">Zelle</option><option value="venmo">Venmo</option><option value="recurring">Recurring Bills</option><option value="purchase">Purchases (not bills)</option><option value="review">Needs Review</option></select></label>
           </div>
-          <details id="private-purchase-rules-panel"><summary>Remembered purchases</summary><div id="private-purchase-rules"></div></details><p id="private-transaction-count" class="private-bank-muted" role="status" aria-live="polite"></p><div id="private-transactions"></div>
+          <details id="private-purchase-rules-panel"><summary>Remembered transactions</summary><div id="private-purchase-rules"></div></details><p id="private-transaction-count" class="private-bank-muted" role="status" aria-live="polite"></p><div id="private-transactions"></div>
         </section>
       </dialog>
       <details><summary>Transaction Match History</summary><div id="private-history"></div></details>
@@ -608,9 +608,10 @@
     if(learn&&!financialOnly){
       const bill=entries.some(entry=>entry.kind==='bill'&&entry.complete===true);
       const purchase=entries.some(entry=>entry.kind==='purchase'&&model.rememberedPurchase(transactions.get(entry.bankId),state));
-      if(bill||purchase){
+      const separate=entries.some(entry=>entry.kind==='separate'&&entry.rememberSeparate===true);
+      if(bill||purchase||separate){
         const additional=model.automaticMatches(state,[...transactions.values()]).filter(entry=>
-          (bill&&entry.kind==='bill')||(purchase&&entry.kind==='purchase'));
+          (bill&&entry.kind==='bill')||(purchase&&entry.kind==='purchase')||(separate&&entry.kind==='separate'));
         append(additional);
       }
     }
@@ -979,7 +980,8 @@
   function drawPurchaseRules() {
     const box=field('purchase-rules'), rules=state.bankPurchaseRules||[];
     box.replaceChildren();
-    if(!rules.length)line(box,'No remembered purchases yet.').className='private-bank-muted';
+    const separate=model.separateRules(state);
+    if(!rules.length&&!separate.length)line(box,'No remembered transactions yet.').className='private-bank-muted';
     for(const rule of rules){
       const row=document.createElement('div');box.append(row);
       let accountId;try{[accountId]=JSON.parse(rule.key)}catch{}
@@ -988,6 +990,17 @@
       btn(row,'Stop remembering',()=> {
         if(appendDecisions([],budget=>{budget.bankPurchaseRules=(budget.bankPurchaseRules||[]).filter(r=>r.key!==rule.key)}))
           status('Future matching purchases will need review. Previously confirmed purchases stay classified.');
+      });
+    }
+    for(const rule of separate){
+      const row=document.createElement('div');box.append(row);
+      let accountId,direction;try{[accountId,direction]=JSON.parse(rule.key)}catch{}
+      const account=accounts.find(a=>a.id===accountId);
+      line(row,(rule.label||'Transaction')+(account?' · '+account.name:'')+
+        (direction===1?' · Withdrawals':' · Deposits')+' · Separate transactions');
+      btn(row,'Stop remembering',()=>{
+        if(appendDecisions([],budget=>model.disableSeparateRule(budget,rule.key)))
+          status('Future matching transactions and automatic matches will need review. Your confirmed matches stay classified.');
       });
     }
   }
@@ -1026,7 +1039,7 @@
       if (model.validDecision(entry,tx,state)) {
         const bill=entry.kind==='bill'?state.bills?.find(b=>String(b.id)===entry.target.split('|')[0]):null;
         const message=entry.kind==='purchase'?'✓ Purchase · not a bill'+(entry.automatic?' (remembered)':''):
-          entry.kind==='separate'?'Kept separate':
+          entry.kind==='separate'?'✓ Kept separate'+(entry.automatic?' (remembered)':''):
           entry.kind==='bill'&&entry.complete===true?'✓ '+(bill?.name||'Bill')+' paid · '+money(tx.amount)+' posted'+(entry.automatic?' · Auto-matched':''):
           '✓ Matched to '+(bill?.name||entry.kind);
         line(row,message).className='private-match-status';
@@ -1065,7 +1078,7 @@
   }
   function reconciliationForm(box, tx, latest) {
     const form = document.createElement('form');
-    form.innerHTML = '<label>Record <select name="target" required></select></label><label hidden class="private-bill-mode">Payment type <select name="billMode"><option value="full">Full bill — mark paid and update recurring amount</option><option value="partial">Partial payment — keep recurring amount</option></select></label><label hidden class="private-purchase-remember"><input type="checkbox" name="remember"> Remember future purchases from this merchant on this account</label><p class="private-bank-muted" role="status"></p><label>Effect on this estimate <select name="cash" required><option value="">Choose an option</option><option value="included">Already included in the balance</option><option value="apply">Apply the amount to the balance</option></select></label><button class="fp-ui-btn">Confirm match</button>';
+    form.innerHTML = '<label>Record <select name="target" required></select></label><label hidden class="private-bill-mode">Payment type <select name="billMode"><option value="full">Full bill — mark paid and update recurring amount</option><option value="partial">Partial payment — keep recurring amount</option></select></label><label hidden class="private-purchase-remember"><input type="checkbox" name="remember"> <span>Remember matching transactions on this account</span></label><p class="private-bank-muted" role="status"></p><label>Effect on this estimate <select name="cash" required><option value="">Choose an option</option><option value="included">Already included in the balance</option><option value="apply">Apply the amount to the balance</option></select></label><button class="fp-ui-btn">Confirm match</button>';
     box.append(form);
     if (financialOnly) {
       form.elements.cash.value = 'included';
@@ -1108,8 +1121,11 @@
     function describe(){
       const [kind,target]=selectTarget(), o=candidateBills.get(target);
       billMode.parentElement.hidden=kind!=='bill';
-      remember.parentElement.hidden=kind!=='purchase'||!model.purchaseRuleKey(tx);
-      if(kind==='purchase'){
+      remember.parentElement.hidden=!(kind==='purchase'&&model.purchaseRuleKey(tx)||kind==='separate'&&model.separateRuleKey(tx));
+      remember.parentElement.querySelector('span').textContent=kind==='purchase'?'Remember future purchases from this merchant on this account':'Remember matching transactions on this account';
+      if(kind==='separate'){
+        note.textContent=!remember.parentElement.hidden&&remember.checked?'Matching posted transactions will be kept separate now and in the future, unless they could also be bills.':'This transaction will be kept separate without marking a bill paid.';
+      }else if(kind==='purchase'){
         note.textContent='This will remove the purchase from Needs Review without marking a bill paid.';
       }else if(kind==='bill'&&o){
         const priorPayments=model.billOccurrenceMatches(state,transactions,o);
@@ -1123,8 +1139,10 @@
           (model.autoBillDisabled(state,o.bill)?' Automatic matching for future payments is disabled.':' Future unambiguous payments from this merchant may be matched automatically.');
       }else note.textContent=tx.amount>0?(candidateBills.size?'Bill choices use the transaction’s posted month.':'No eligible unpaid or manually paid bill occurs in the transaction’s posted month. Check its first due date.'):'';
     }
-    form.elements.target.addEventListener('change',()=>{billMode.value='full';describe()});
-    billMode.addEventListener('change',describe);describe();
+    function resetRemember(){remember.checked=selectTarget()[0]==='separate'&&!!model.separateRuleKey(tx);}
+    form.elements.target.addEventListener('change',()=>{billMode.value='full';resetRemember();describe()});
+    remember.addEventListener('change',describe);
+    billMode.addEventListener('change',describe);resetRemember();describe();
     form.onsubmit = event => {
       event.preventDefault();
       const [kind,target]=selectTarget(), current=transactions.get(tx.id);
@@ -1147,13 +1165,15 @@
       if(kind==='manual')cash='included';
       if(kind==='paycheck'&&state.paychecks.some(p=>String(p.id)===target&&p.status==='received'))cash='included';
       const manualSignature=manual?model.manualSignature({...manual,bankAccountId:tx.account_id}):null;
+      const rememberSeparate=kind==='separate'&&remember.checked&&!!model.separateRuleKey(tx);
       const saved=saveDecision({bankId:tx.id,signature:model.signature(tx),kind,target,cash,amount:tx.amount,
-        ...(kind==='bill'?{complete,historical:!!candidateBills.get(target)?.historical}:{}),...(manual?{manualSignature}:{})},budget=>{
+        ...(kind==='separate'?{rememberSeparate}:{}),...(kind==='bill'?{complete,historical:!!candidateBills.get(target)?.historical}:{}),...(manual?{manualSignature}:{})},budget=>{
         if(manual)manual.bankAccountId=tx.account_id;
         if(kind==='purchase'&&remember.checked)model.setPurchaseRule(budget,tx,true);
+        if(rememberSeparate)model.setSeparateRule(budget,tx);
       });
       if(saved)status(kind==='bill'&&complete?'Bill marked paid using the posted bank amount. Recurring bills and cash-flow estimates updated.':
-        kind==='purchase'?'Purchase classified as not a bill.':'Transaction match saved.');
+        kind==='purchase'?'Purchase classified as not a bill.':rememberSeparate?'Separate transaction saved. Matching transactions remembered.':'Transaction match saved.');
     };
   }
   document.addEventListener('DOMContentLoaded', () => {
