@@ -36,10 +36,53 @@ document.addEventListener('DOMContentLoaded',()=>{
     return input;
   }
   function add(host,key,label,options){return fields[key]=field(host,label,options);}
-  function section(label){
-    const element=node('details','','space-y-3 border-t border-slate-300 dark:border-slate-600 pt-3');
-    element.append(node('summary',label,'cursor-pointer font-semibold text-sm py-2'));
-    form.append(element);
+  const toolsArea=node('section','','fp-pay-tools');
+  const tabs=node('div','','fp-pay-tabs');
+  tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Paycheck calculator tools');
+  const panels=node('div','','fp-pay-panels');
+  toolsArea.append(node('h3','Paycheck tools','fp-pay-tools-title'),tabs,panels);
+  const sections=[];
+  let activePanel=null;
+  function selectPanel(element,focus=false,recalculate=true){
+    if(!element||element._payTab.hidden)return;
+    activePanel=element;
+    for(const panel of sections){
+      const selected=panel===element;
+      panel.hidden=!selected;
+      panel._payTab.setAttribute('aria-selected',String(selected));
+      panel._payTab.tabIndex=selected?0:-1;
+    }
+    if(focus)element._payTab.focus();
+    if(recalculate)guestPayrollPreview?.();
+  }
+  function availability(element,available){
+    element._payTab.hidden=!available;
+    if(!available&&activePanel===element)selectPanel(sections[0],false,false);
+    element.hidden=!available||activePanel!==element;
+  }
+  function section(label,id,short,icon){
+    const element=node('section','','fp-pay-panel space-y-3');
+    const tab=node('button','','fp-pay-tab');
+    tab.type='button';tab.id='fp-pay-tab-'+id;tab.setAttribute('role','tab');
+    tab.setAttribute('aria-controls','fp-pay-pane-'+id);tab.setAttribute('aria-selected','false');tab.tabIndex=-1;
+    const image=node('i','','fa-solid '+icon);image.setAttribute('aria-hidden','true');
+    tab.append(image,node('span',short));
+    element.id='fp-pay-pane-'+id;element.setAttribute('role','tabpanel');element.setAttribute('aria-labelledby',tab.id);
+    element.tabIndex=0;element.hidden=true;element._payTab=tab;
+    element.append(node('h3',label,'fp-pay-panel-title'));
+    tabs.append(tab);panels.append(element);sections.push(element);
+    tab.onclick=()=>selectPanel(element);
+    tab.addEventListener('keydown',event=>{
+      const available=sections.filter(panel=>!panel._payTab.hidden);
+      const at=available.indexOf(element);
+      let next;
+      if(event.key==='ArrowRight'||event.key==='ArrowDown')next=(at+1)%available.length;
+      else if(event.key==='ArrowLeft'||event.key==='ArrowUp')next=(at+available.length-1)%available.length;
+      else if(event.key==='Home')next=0;
+      else if(event.key==='End')next=available.length-1;
+      else return;
+      event.preventDefault();selectPanel(available[next],true);
+    });
     return element;
   }
   function button(label,callback){
@@ -82,6 +125,19 @@ document.addEventListener('DOMContentLoaded',()=>{
   labelControl(overtime,'Overtime hours this pay period');
   labelControl(flat,'Gross pay this period ($)');
   const stateField=labelControl(states,'State where you work');
+  const residence=node('div','','fp-pay-residence');
+  const residenceTitle=node('label','Default residence state','fp-pay-residence-label');
+  residenceTitle.htmlFor='fp-pay-default-state';
+  const residenceState=node('select','',fieldClass);residenceState.id='fp-pay-default-state';
+  residenceState.replaceChildren(new Option('Choose your residence',''),...model.jurisdictions.map((code,index)=>new Option(stateNames[index],code)));
+  const residenceActions=node('div','','fp-pay-residence-actions');
+  const saveResidence=button('Save default',()=>void persistResidence(residenceState.value));
+  saveResidence.classList.add('fp-pay-save-default');saveResidence.id='fp-pay-save-default';
+  const clearResidence=button('Clear default',()=>void persistResidence(''));clearResidence.id='fp-pay-clear-default';
+  const residenceStatus=node('p','','fp-pay-residence-status');residenceStatus.setAttribute('role','status');
+  const residenceNote=node('p','Used as the starting work state unless an employer has a saved work state. Change the work state above when needed.','fp-pay-muted');
+  residenceActions.append(saveResidence,clearResidence);
+  residence.append(residenceTitle,residenceState,residenceActions,residenceStatus,residenceNote);
   const withholdingField=labelControl(exemption,'Federal withholding status');
   essential.prepend(labelControl(name,'Employer'),labelControl(date,'Payday'),labelControl(mode,'How are you paid?'),stateField);
   const hourlyInputs=$('mode-hourly-inputs'), flatInputs=$('mode-flat-inputs');
@@ -97,7 +153,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   form.prepend(preview,essential,hourlyInputs,flatInputs);
   oldBasics.remove();
   oldModes.remove();
-  const saveMode=section('How this paycheck appears in your budget');
+  form.append(toolsArea);
+  const saveMode=section('How this paycheck appears in your budget','budget','Budget','fa-wallet');
   saveMode.append(node('p','A potential paycheck is shown separately. A confirmed expected paycheck is included in projections.'),statusButtons);
   $('calc-type-actual-btn').textContent='Confirmed expected paycheck';
   $('calc-type-potential-btn').textContent='Potential paycheck';
@@ -112,11 +169,11 @@ document.addEventListener('DOMContentLoaded',()=>{
   submit.textContent='Save paycheck';
   const profileNotice=node('p','','text-sm');
   profileNotice.setAttribute('role','status');
-  const reuse=section('Employer profiles and saved tax settings');
+  const reuse=section('Employer profiles and saved tax settings','profiles','Saved profiles','fa-briefcase');
   reuse.append(node('p','To reuse an employer profile, choose a saved name in the Employer field. Save updated settings here when you want to use them again.'));
   const employerOptions=field(reuse,'Saved employer',{choices:[['','New employer']]});
-  reuse.append(node('p','Saved settings stay in this browser and are included in a workspace backup.'),profileNotice);
-  const work=section('Additional workweeks, rates and overtime settings');
+  reuse.append(node('p','Saved settings are kept in your workspace and included in its backup.'),profileNotice);
+  const work=section('Additional workweeks, rates and overtime settings','hours','Hours & overtime','fa-clock');
   const workSettings=grid();
   add(workSettings,'otMode','Overtime calculation',{choices:[['contract','Enter employer-paid overtime hours'],
     ['statutory','Federal weighted overtime by workweek']],value:'contract'});
@@ -162,7 +219,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   addWeek(true);
   work.append(button('Add workweek',()=>{if(weeks.length<6)addWeek();calcPreview();}));
 
-  const advanced=section('Advanced withholding, deductions and supplemental pay');
+  const advanced=section('Advanced withholding, deductions and supplemental pay','taxes','Taxes & deductions','fa-sliders');
   const w4=grid(), nc=grid(), deductions=grid(), supp=grid();
   w4.append(withholdingField);
   add(w4,'filing','Federal Form W-4 filing status',{choices:[['single','Single or married filing separately'],
@@ -206,7 +263,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     node('h3','Payroll deductions','font-bold text-sm'),deductions,
     node('h3','Other taxable earnings and bonus withholding','font-bold text-sm'),
     node('p','Allocate bonuses included in the overtime regular rate to their workweeks. For a separate bonus under the aggregate method, enter prior taxable wages and withholding, including earlier supplemental payments for the same reference period.'),supp,prior);
-  essential.after(manualStatePanel);
+  essential.after(residence,manualStatePanel);
   preview.className='guest-paycheck-estimate';
   preview.innerHTML='<h3>Estimated take-home pay</h3>'+
     '<p id="preview-net" class="guest-paycheck-net" hidden></p>'+
@@ -219,18 +276,30 @@ document.addEventListener('DOMContentLoaded',()=>{
   const live=node('p','','sr-only');
   live.setAttribute('role','status');
   preview.append(status,live);
-  const breakdown=section('Tax and deduction breakdown');
-  breakdown.append(itemized);
-  const glossary=section('Paycheck terms');
-  for(const term of Object.keys(guestFinancialDefinitions))glossary.append(guestFinancialDefinition(term));
-  actions.before(breakdown);
-  const compareBox=section('Compare two weekly checks with one biweekly check');
+  const breakdown=section('Tax and deduction breakdown','breakdown','Pay breakdown','fa-receipt');
+  const breakdownNotice=node('p','Enter your pay details above to see the tax and deduction breakdown.','fp-pay-muted');
+  breakdown.append(breakdownNotice,itemized);
+  const glossary=section('Paycheck terms','terms','Paycheck terms','fa-book-open');
+  const definitions=node('dl','','fp-pay-definitions');
+  for(const [term,description] of Object.entries(guestFinancialDefinitions)){
+    const card=node('div','','fp-pay-definition');
+    card.append(node('dt',term),node('dd',description));definitions.append(card);
+  }
+  glossary.append(definitions);
+
+  const compareBox=section('Compare two weekly checks with one biweekly check','compare','Compare pay','fa-scale-balanced');
   const compareFields=grid();
   add(compareFields,'week1','Week 1 gross taxable earnings ($)',{value:'400'});
   add(compareFields,'week2','Week 2 gross taxable earnings ($)',{value:'1600'});
   const compareOutput=node('div','','space-y-2');
   compareBox.append(compareFields,node('p','Comparison uses ordinary wages and splits entered paycheck deductions evenly. W-4 and NC-4 additional withholding applies to each check. Withholding differences do not determine annual tax liability.'),compareOutput);
-  compareBox.ontoggle=()=>calcPreview();
+  // Keep calculated sections in the same form; only their presentation changes.
+  form.append(toolsArea,actions);
+  selectPanel(saveMode);
+  form.addEventListener('invalid',event=>{
+    const panel=event.target.closest('.fp-pay-panel');
+    if(panel&&panel.hidden&&!panel._payTab.hidden)selectPanel(panel);
+  },true);
   const read=input=>input.value.trim()===''?0:Number(input.value);
   const amount=key=>read(fields[key]);
   const hidden=(element,hide)=>{element.hidden=hide;element.classList.toggle('hidden',hide);};
@@ -243,7 +312,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   function showCompare(input){
     compareOutput.replaceChildren();
-    if(!compareBox.open)return;
+    if(activePanel!==compareBox)return;
     if(input.state.code!=='NC'&&!model.noWageTax.has(input.state.code)){
       compareOutput.append(node('p','Frequency comparison requires a supported state withholding method.'));
       return;
@@ -265,7 +334,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     const statutory=fields.otMode.value==='statutory';
     const year=Number(date.value.slice(0,4));
     const code=states.value;
-    hidden($('mode-hourly-inputs'),!hourly);hidden($('mode-flat-inputs'),hourly);hidden(work,!hourly);
+    hidden($('mode-hourly-inputs'),!hourly);hidden($('mode-flat-inputs'),hourly);availability(work,hourly);
     hidden(nc,code!=='NC');
     hidden(prior,fields.bonusMethod.value!=='prior');
     for(const el of nc.querySelectorAll('input,select'))el.disabled=code!=='NC';
@@ -313,7 +382,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       $('preview-net').hidden=false;
       $('guest-paycheck-totals').hidden=false;
       preview.dataset.result=result.net>0?'positive':result.net<0?'negative':'zero';
-      breakdown.hidden=false;
+      breakdownNotice.hidden=true;
       submit.disabled=result.net<=0||form.dataset.paycheckSaving==='true';
       const filing=fields.filing.selectedOptions[0].textContent.toLowerCase();
       const assumptions=[
@@ -344,7 +413,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(const id of ['preview-gross','preview-deductions','preview-net'])$(id).textContent='';
       $('preview-net').hidden=true;
       $('guest-paycheck-totals').hidden=true;
-      breakdown.hidden=true;
+      breakdownNotice.hidden=false;
       $('btn-submit-paycheck').disabled=true;
       status.textContent=error.message;
       itemized.replaceChildren();compareOutput.replaceChildren();
@@ -395,6 +464,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     const changed=reset||activeEmployer!==next;
     if(changed){
       apply(preferences.employerFields,profile?.settings);
+      states.value=preferences.employmentState(state,profile);
       resetPaycheckInputs();
     }
     activeEmployer=next;
@@ -410,6 +480,35 @@ document.addEventListener('DOMContentLoaded',()=>{
     name.value=employerOptions.value;
     chooseEmployer(name.value,true);
   });
+  let residencePending=false;
+  function refreshResidence(message){
+    const saved=preferences.read(state).defaultState??'';
+    residenceState.value=saved;
+    clearResidence.hidden=!saved;
+    saveResidence.disabled=residencePending||!residenceState.value||residenceState.value===saved;
+    clearResidence.disabled=residencePending;
+    residenceState.disabled=residencePending;
+    residenceStatus.textContent=message??(saved?'Saved default: '+stateNames[model.jurisdictions.indexOf(saved)]+'.':'No default saved yet.');
+  }
+  residenceState.addEventListener('change',()=>{
+    saveResidence.disabled=residencePending||!residenceState.value||residenceState.value===preferences.read(state).defaultState;
+  });
+  async function persistResidence(code){
+    if(residencePending||guestBudgetBlocked)return;
+    if(code!==''&&!model.jurisdictions.includes(code))return;
+    const before=structuredClone(state);
+    state.payrollPreferences=preferences.saveDefaultState(state,code);
+    if(!guestPersistPayChange(before)){refreshResidence('Default could not be saved.');return;}
+    if(!states.value&&code){states.value=code;calcPreview();}
+    const message=code?'Saved default: '+stateNames[model.jurisdictions.indexOf(code)]+'.':'Default removed.';
+    if(window.privateConfirmSave){
+      residencePending=true;refreshResidence('Saving default...');
+      let confirmed=false;
+      try{confirmed=await window.privateConfirmSave();}catch{}
+      residencePending=false;
+      refreshResidence(confirmed?message:'Save not confirmed. Keep this tab open and check the workspace save status.');
+    }else refreshResidence(message);
+  }
   function savePreferences(kind,keys) {
     const employer=name.value.trim();
     if(kind==='employer'&&(!employer||!states.value||mode.value==='hourly'&&rate.value==='')){
@@ -432,18 +531,19 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   reuse.append(button('Save employer profile',()=>savePreferences('employer',preferences.employerFields)),
     button('Save tax settings',()=>savePreferences('tax',preferences.taxFields)));
-  document.addEventListener('guest-budget-loaded',()=>{
+  function loadPreferences(){
     const saved=preferences.read(state);
     apply(preferences.taxFields,saved.tax);
-    refreshEmployers();
+    refreshEmployers();refreshResidence();
     if(saved.lastEmployer)chooseEmployer(saved.lastEmployer,true);
-    else calcPreview();
-  });
+    else{states.value=preferences.employmentState(state,null);calcPreview();}
+  }
+  document.addEventListener('guest-budget-loaded',loadPreferences);
   form.addEventListener('input',calcPreview);
   form.addEventListener('change',()=>{
     calcPreview();
     live.textContent=$('preview-net').hidden?status.textContent:
       'Estimated take-home pay '+$('preview-net').textContent+'. '+status.textContent;
   });
-  calcPreview();
+  loadPreferences();
 });
